@@ -316,7 +316,7 @@ Exit codes are 0 for done, 1 for a problem with its next step printed, and 2 for
 - [Swarms](docs/guides/swarms.md), [swarm parameters](docs/guides/swarm-parameters.md) and [host load protection](docs/guides/host-load-protection.md) cover groups of agents and the host they run on.
 - [Run your own control plane](docs/guides/control-plane-setup.md) and [install a team fleet](docs/guides/team-fleet.md) cover a team's shared hosts.
 - [Message persistence](docs/concepts/message-persistence.md) and [agent tools](docs/reference/agent-tools.md) explain where messages live and what tools an agent gets.
-- [Changes from v0.15.29 to v0.15.56](docs/release-notes/changes-v0.15.29-to-v0.15.56.md) and [v0.7.0 to v0.15.28](docs/release-notes/changes-v0.7.0-to-v0.15.28.md) list what each release changed; [Stable releases](docs/stable-notes/README.md) holds promoted release notes.
+- [Changes from v0.15.29 to v0.15.58](docs/release-notes/changes-v0.15.29-to-v0.15.58.md) and [v0.7.0 to v0.15.28](docs/release-notes/changes-v0.7.0-to-v0.15.28.md) list what each release changed; [Stable releases](docs/stable-notes/README.md) holds promoted release notes.
 - [Troubleshooting](docs/troubleshooting.md) lists every message Dockingbird prints, by its id, with the next step.
 - [Third-party notices](docs/reference/third-party-notices.md) lists the licences and notices of the third-party software Dockingbird carries.
 - [Operator guide](docs/operator-guide.md) is the long form, with sign-ins, update, clean, licensing and what lives where.

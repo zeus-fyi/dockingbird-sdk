@@ -1,22 +1,26 @@
 ---
 title: Sign-in and API keys
-summary: Reuse the Claude and Codex logins already on your computer, sign in again or as someone else, use an API key, and sign out.
+summary: Reuse the Claude, Codex and Antigravity logins already on your computer, sign in again or as someone else, use an API key or Google Cloud ADC, and sign out.
 audience: first-day
 commands:
   - login claude
   - login claude --here
   - login codex
+  - login antigravity
+  - login antigravity --adc
   - login claude --api-key
   - login codex --api-key
+  - login antigravity --api-key
   - logout claude
   - logout codex
+  - logout antigravity
 ---
 
 > Part of the Dockingbird customer docs. The index for agents is [llms.txt](../../llms.txt).
 
 # Sign-in and API keys
 
-Agents need a Claude or a Codex sign-in, and Dockingbird has three ways to give one. It can follow the login that your own Claude Code or Codex already holds on this computer. It can run a separate sign-in inside Docker. Or it can store an API key. Whichever you set up last is the one in use, and each step below ends with the line that proves it.
+Agents need a Claude, Codex or Antigravity sign-in, and Dockingbird has four ways to give one. It can follow the login that your own Claude Code, Codex or Antigravity (`agy`) already holds on this computer. It can run a separate sign-in inside Docker. It can store an API key. For Antigravity, it can also import Google Cloud Application Default Credentials (ADC) from standard input. Whichever you set up last is the one in use, and each step below ends with the line that proves it.
 
 ## Before you start
 
@@ -53,6 +57,7 @@ Message id `LOGIN_HERE_DONE`. The copy leaves out the refresh token, which never
 ```bash
 dockingbird login claude
 dockingbird login codex
+dockingbird login antigravity
 ```
 
 This runs the tool's sign-in in a login container, for an expired or revoked sign-in or another account. The first line says what it will ask.
@@ -71,14 +76,15 @@ Message id `SIGNIN_DONE`. A sign-in that does not finish changes nothing, and na
 
 ## 4. Reuse a sign-in you made elsewhere
 
-For Claude, run `claude setup-token` in a terminal and copy the token it shows. For Codex, keep the file `auth.json` of a Codex sign-in.
+For Claude, run `claude setup-token` in a terminal and copy the token it shows. For Codex, keep the file `auth.json` of a Codex sign-in. For Antigravity, keep a Google Cloud Application Default Credentials (ADC) JSON file (`authorized_user`, `service_account`, `external_account` or `impersonated_service_account`).
 
 ```bash
 pbpaste | dockingbird login claude --oauth-token -
 cat auth.json | dockingbird login codex --auth-json -
+cat adc.json | dockingbird login antigravity --adc -
 ```
 
-Both forms read the value from the pipe only. It never appears in a command line, a log or a file on your computer. Clear the clipboard afterwards with `pbcopy < /dev/null`. Done when the line prints.
+All three forms read the value from the pipe only. It never appears in a command line, a log or a file on your computer. Clear the clipboard afterwards with `pbcopy < /dev/null`. Done when the line prints.
 
 ```text
 Saved. Claude will use this token.
@@ -92,7 +98,7 @@ Message id `LOGIN_IMPORTED`. A Claude token is the subscription's credential, no
 dockingbird login claude --api-key
 ```
 
-The command asks for an Anthropic API key and hides what you type. `dockingbird login codex --api-key` does the same for an OpenAI key. Without a terminal it reads the key from standard input.
+The command asks for an Anthropic API key and hides what you type. `dockingbird login codex --api-key` does the same for an OpenAI key, and `dockingbird login antigravity --api-key` does the same for a Gemini API key (Antigravity does not accept `--base-url`). Without a terminal it reads the key from standard input.
 
 ```text
 Paste your Anthropic API key (hidden):
@@ -123,6 +129,7 @@ Message id `SIGNIN_DONE_KEY_REMOVED`. `--api-key` in turn replaces the sign-in, 
 ```bash
 dockingbird logout claude
 dockingbird logout codex
+dockingbird logout antigravity
 ```
 
 This removes that tool's sign-in and saved API key from Dockingbird's store. When Dockingbird followed your computer's login, it stops following it and leaves your own login unchanged. Done when the line prints.

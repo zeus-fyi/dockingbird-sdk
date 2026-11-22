@@ -3009,7 +3009,7 @@ DEALINGS IN THE SOFTWARE.
 
 ## Programs served beside this package
 
-### dockingbird-gui 0.1.21
+### dockingbird-gui 0.1.22
 
 - addr2line 0.25.1: `Apache-2.0 OR MIT`.
 
