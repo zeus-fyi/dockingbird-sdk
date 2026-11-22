@@ -43,7 +43,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Give agents skills](docs/guides/skills.md): Give an agent skills its tool lists as its own, at one start, from a config, on a running agent or for a swarm role.
 - [Toolchains and dependencies](docs/guides/toolchains.md): See, install, lock and change the language versions agents get from your repo's mise.toml or .tool-versions.
 - [Trust and repo settings](docs/guides/trust-and-repo-settings.md): Decide which checkouts load their own settings, hooks, MCP servers, rules and dependency installs inside an agent, and add rules of your own for every agent.
-- [Sign-in and API keys](docs/guides/sign-in-and-api-keys.md): Reuse the Claude and Codex logins already on your computer, sign in again or as someone else, use an API key, and sign out.
+- [Sign-in and API keys](docs/guides/sign-in-and-api-keys.md): Reuse the Claude, Codex and Antigravity logins already on your computer, sign in again or as someone else, use an API key or Google Cloud ADC, and sign out.
 - [Egress and what agents can reach](docs/guides/egress-and-network.md): Choose how far an agent reaches on the network, with four egress modes, an allowlist, and what a blocked host sees.
 - [Hosts](docs/guides/hosts.md): Add a second computer or a cloud VM as a host, read every agent on every host, attach to one, and read one Mac's load.
 - [Licensing](docs/guides/licensing.md): Activate a computer, read its status, list and free seats, move a seat to a new laptop, give a seat back, start a trial, and read each license message.
@@ -147,6 +147,6 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Operator guide](docs/operator-guide.md): The long form of the Dockingbird docs, one section per topic, from install and sync to the fleet, configs, files and egress.
 - [Stable releases](docs/stable-notes/README.md): What a stable Dockingbird release is and where each promoted version's notes live.
 - [Next release, draft](docs/release-notes/next.md): The draft notes of the next Dockingbird release, written as its changes land.
-- [Dockingbird changes from v0.15.29 to v0.15.56](docs/release-notes/changes-v0.15.29-to-v0.15.56.md): One page of the customer-facing changes in each release from v0.15.29 to v0.15.56, newest first, with the upgrade step of each release that needs one.
+- [Dockingbird changes from v0.15.29 to v0.15.58](docs/release-notes/changes-v0.15.29-to-v0.15.58.md): One page of the customer-facing changes in each release from v0.15.29 to v0.15.58, newest first, with the upgrade step of each release that needs one.
 - [Dockingbird changes from v0.7.0 to v0.15.28](docs/release-notes/changes-v0.7.0-to-v0.15.28.md): One page of the changes a customer sees in each release from v0.7.0 to v0.15.28, newest first, with the upgrade step of each release that needs one.
 - [Dockingbird v0.6.5](docs/release-notes/v0.6.5.md): The notes of release v0.6.5, which adds fleet hosts set, rename and forget and places a swarm in the pool's host order.

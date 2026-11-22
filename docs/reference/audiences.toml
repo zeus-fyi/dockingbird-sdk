@@ -5,6 +5,7 @@
 [commands]
 ga = [
     "answer",
+    "antigravity",
     "claude",
     "clean",
     "codex",

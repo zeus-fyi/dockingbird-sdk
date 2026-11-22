@@ -1,8 +1,10 @@
 ---
-title: Dockingbird changes from v0.15.29 to v0.15.56
-summary: One page of the customer-facing changes in each release from v0.15.29 to v0.15.56, newest first, with the upgrade step of each release that needs one.
+title: Dockingbird changes from v0.15.29 to v0.15.58
+summary: One page of the customer-facing changes in each release from v0.15.29 to v0.15.58, newest first, with the upgrade step of each release that needs one.
 audience: daily
 commands:
+  - dockingbird antigravity
+  - dockingbird login antigravity
   - dockingbird update
   - dockingbird update --wait
   - dockingbird stop --for-pickup
@@ -18,14 +20,23 @@ commands:
 
 > Part of the Dockingbird customer docs. The index for agents is [llms.txt](../../llms.txt).
 
-# Dockingbird changes from v0.15.29 to v0.15.56
+# Dockingbird changes from v0.15.29 to v0.15.58
 
-This page lists the customer-facing changes across releases v0.15.29 through v0.15.56, newest first: new commands and flags, changed defaults, GUI updates and the upgrade step when a release needs one. Earlier releases are on [v0.7.0 to v0.15.28](changes-v0.7.0-to-v0.15.28.md) and [v0.6.5](v0.6.5.md); [the next release's draft](next.md) holds unreleased changes. [Updates](../guides/updates.md) explains `dockingbird update`, and [Commands](../reference/commands.md) lists every argument.
+This page lists the customer-facing changes across releases v0.15.29 through v0.15.58, newest first: new commands and flags, changed defaults, GUI updates and the upgrade step when a release needs one. Earlier releases are on [v0.7.0 to v0.15.28](changes-v0.7.0-to-v0.15.28.md) and [v0.6.5](v0.6.5.md); [the next release's draft](next.md) holds unreleased changes. [Updates](../guides/updates.md) explains `dockingbird update`, and [Commands](../reference/commands.md) lists every argument.
 
 Read these two notes before you jump across several releases:
 
-- **Kernel migrations cannot be undone:** v0.15.37 (`0035_session_renewal`), v0.15.40 (`0036_deliveries_successor`) and v0.15.41 (`0037_github_operations`). A home that applies a migration cannot run an older coordinator image (`SCHEMA_AHEAD`).
-- **Fleet-store migrations need `dockingbird org create` first:** run `dockingbird org create` as the fleet schema owner before restarting workers and the admitter on v0.15.33 (`0015_ledger_refused`, `0016_pinned_pairs`), v0.15.42 (`0017_host_sample_bytes`, `0018_agent_names_key_first`) and v0.15.47 (`0019_held_outcome`). Older workers keep running beside it until restarted.
+- **Kernel migrations cannot be undone:** v0.15.37 (`0035_session_renewal`), v0.15.40 (`0036_deliveries_successor`), v0.15.41 (`0037_github_operations`) and `0038_antigravity_harness`. A home that applies a migration cannot run an older coordinator image (`SCHEMA_AHEAD`).
+- **Fleet-store migrations need `dockingbird org create` first:** run `dockingbird org create` as the fleet schema owner before restarting workers and the admitter on v0.15.33 (`0015_ledger_refused`, `0016_pinned_pairs`), v0.15.42 (`0017_host_sample_bytes`, `0018_agent_names_key_first`), v0.15.47 (`0019_held_outcome`) and `0020_antigravity_harness`. Older workers keep running beside it until restarted.
+
+## v0.15.58
+
+- **Antigravity host-login refresh fix:** `dockingbird start` no longer refuses a followed Antigravity host login (`dockingbird login antigravity --here`) with `START_LOGIN_HERE_EXPIRED` when the host file's short-lived `access_token` expires, because Antigravity refreshes itself inside the container using its refresh token. Removed host logins still refuse with `START_LOGIN_HERE_GONE`.
+
+## v0.15.57
+
+- **Antigravity (`agy`) harness is now GA:** `dockingbird antigravity` is promoted to general availability alongside Claude Code and Codex, with container OAuth login (`dockingbird login antigravity`), Gemini API key (`dockingbird login antigravity --api-key`), and Google Cloud ADC (`dockingbird login antigravity --adc -`).
+- **GUI `0.1.22`:** Pins `dockingbird-gui` `0.1.22` with full GUI start, terminal reattach, and agent-pane parity for Antigravity.
 
 ## v0.15.56
 

@@ -33,7 +33,7 @@ SKIP_PREFIXES = ("docs/plan/", "docs/reference/third-party-notices.md")
 GLOBAL_FLAGS = frozenset(("--home", "--json", "--verbose", "-h", "-v", "--help", "--version"))
 GLOBAL_ALIASES = {"help": "--help", "version": "--version"}
 # Harness CLI names supported at GA (intersected with [commands].ga at runtime).
-KNOWN_GA_HARNESS_CANDIDATES = frozenset(("claude", "codex"))
+KNOWN_GA_HARNESS_CANDIDATES = frozenset(("claude", "codex", "antigravity"))
 # Placeholders used in command/flag templates rather than concrete names.
 PLACEHOLDER_WORDS = frozenset(("tool", "harness", "name", "role", "skill", "cmd", "command", "can", "is", "must", "takes", "sets"))
 # Example user-defined custom commands added via `dockingbird config add` in guides/examples.
