@@ -115,7 +115,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Troubleshooting index: benchmark jobs](docs/troubleshooting/benchmarks.md): The 51 message ids about Harbor benchmark jobs, each with when it appears.
 - [Troubleshooting index: sign-ins and the org store](docs/troubleshooting/sign-ins.md): The 91 message ids about signing in, API keys, signing out and the org login, each with when it appears.
 - [Troubleshooting index: updates](docs/troubleshooting/updates.md): The 57 message ids about checking for and installing updates, pins and the switch to a new version, each with when it appears.
-- [Troubleshooting index: the GUI, the MCP server and shell completion](docs/troubleshooting/gui-and-mcp.md): The 27 message ids about the GUI, the MCP server and shell completion, each with when it appears.
+- [Troubleshooting index: the GUI, the MCP server and shell completion](docs/troubleshooting/gui-and-mcp.md): The 28 message ids about the GUI, the MCP server and shell completion, each with when it appears.
 - [Troubleshooting](docs/troubleshooting.md): Every message Dockingbird prints, by id: when it appears, its text, the next step it gives and its exit status.
 
 ## Reference
@@ -147,6 +147,6 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Operator guide](docs/operator-guide.md): The long form of the Dockingbird docs, one section per topic, from install and sync to the fleet, configs, files and egress.
 - [Stable releases](docs/stable-notes/README.md): What a stable Dockingbird release is and where each promoted version's notes live.
 - [Next release, draft](docs/release-notes/next.md): The draft notes of the next Dockingbird release, written as its changes land.
-- [Dockingbird changes from v0.15.29 to v0.15.58](docs/release-notes/changes-v0.15.29-to-v0.15.58.md): One page of the customer-facing changes in each release from v0.15.29 to v0.15.58, newest first, with the upgrade step of each release that needs one.
 - [Dockingbird changes from v0.7.0 to v0.15.28](docs/release-notes/changes-v0.7.0-to-v0.15.28.md): One page of the changes a customer sees in each release from v0.7.0 to v0.15.28, newest first, with the upgrade step of each release that needs one.
 - [Dockingbird v0.6.5](docs/release-notes/v0.6.5.md): The notes of release v0.6.5, which adds fleet hosts set, rename and forget and places a swarm in the pool's host order.
+- [Dockingbird changes from v0.15.29 to v0.15.60](docs/release-notes/changes-v0.15.29-to-v0.15.60.md): One page of the customer-facing changes in each release from v0.15.29 to v0.15.60, newest first, with the upgrade step of each release that needs one.

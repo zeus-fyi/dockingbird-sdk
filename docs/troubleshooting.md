@@ -19167,6 +19167,18 @@ Next step, as the message gives it:
 
 Exit status: 1 (a problem Dockingbird printed).
 
+### GUI_INDEX_UNAVAILABLE
+
+When: You ran `dockingbird ui --install` or `dockingbird update` on an install from the Dockingbird package index, which does not distribute the desktop GUI yet. Nothing was fetched or written, and the command-line commands work without it.
+
+```text
+Dockingbird GUI is not on the package index yet; CLI commands work without it.
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
 ### COMPLETION_INSTALLED
 
 When: You ran `dockingbird completion --install`: Dockingbird wrote the completion script for your shell into its own folder and added the line that loads it to your shell's startup file (`~/.zshrc`, `~/.bashrc`, or fish's `~/.config/fish/conf.d/dockingbird.fish`). Open a new terminal to use it. The one-line form comes from `dockingbird update`, which rewrote an installed script for the version it installed.

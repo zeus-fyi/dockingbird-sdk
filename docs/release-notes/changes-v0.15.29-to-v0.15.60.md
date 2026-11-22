@@ -1,6 +1,6 @@
 ---
-title: Dockingbird changes from v0.15.29 to v0.15.58
-summary: One page of the customer-facing changes in each release from v0.15.29 to v0.15.58, newest first, with the upgrade step of each release that needs one.
+title: Dockingbird changes from v0.15.29 to v0.15.60
+summary: One page of the customer-facing changes in each release from v0.15.29 to v0.15.60, newest first, with the upgrade step of each release that needs one.
 audience: daily
 commands:
   - dockingbird antigravity
@@ -20,14 +20,25 @@ commands:
 
 > Part of the Dockingbird customer docs. The index for agents is [llms.txt](../../llms.txt).
 
-# Dockingbird changes from v0.15.29 to v0.15.58
+# Dockingbird changes from v0.15.29 to v0.15.60
 
-This page lists the customer-facing changes across releases v0.15.29 through v0.15.58, newest first: new commands and flags, changed defaults, GUI updates and the upgrade step when a release needs one. Earlier releases are on [v0.7.0 to v0.15.28](changes-v0.7.0-to-v0.15.28.md) and [v0.6.5](v0.6.5.md); [the next release's draft](next.md) holds unreleased changes. [Updates](../guides/updates.md) explains `dockingbird update`, and [Commands](../reference/commands.md) lists every argument.
+This page lists the customer-facing changes across releases v0.15.29 through v0.15.60, newest first: new commands and flags, changed defaults, GUI updates and the upgrade step when a release needs one. Earlier releases are on [v0.7.0 to v0.15.28](changes-v0.7.0-to-v0.15.28.md) and [v0.6.5](v0.6.5.md); [the next release's draft](next.md) holds unreleased changes. [Updates](../guides/updates.md) explains `dockingbird update`, and [Commands](../reference/commands.md) lists every argument.
 
 Read these two notes before you jump across several releases:
 
 - **Kernel migrations cannot be undone:** v0.15.37 (`0035_session_renewal`), v0.15.40 (`0036_deliveries_successor`), v0.15.41 (`0037_github_operations`) and `0038_antigravity_harness`. A home that applies a migration cannot run an older coordinator image (`SCHEMA_AHEAD`).
 - **Fleet-store migrations need `dockingbird org create` first:** run `dockingbird org create` as the fleet schema owner before restarting workers and the admitter on v0.15.33 (`0015_ledger_refused`, `0016_pinned_pairs`), v0.15.42 (`0017_host_sample_bytes`, `0018_agent_names_key_first`), v0.15.47 (`0019_held_outcome`) and `0020_antigravity_harness`. Older workers keep running beside it until restarted.
+
+## v0.15.60
+
+- **GUI `0.1.24` (silent by default):** Pins `dockingbird-gui` `0.1.24`, which removes the built-in notification sound files so notification audio stays silent unless you configure custom audio paths.
+- **Public documentation and issue links:** `dockingbird --help` and bug-report messages now point directly to this public repository (`github.com/zeus-fyi/dockingbird-sdk` and its `/issues`).
+
+## v0.15.59
+
+- **Package-index `update` & `ui --install`:** On a package-index install, `dockingbird update` and `dockingbird ui --install` skip the desktop GUI download cleanly (printing `GUI_INDEX_UNAVAILABLE` and exiting `0`) until the release index distributes the desktop GUI.
+- **Pinned license client notices:** Verifies the SHA-256 of `zeusfyi-license` `0.1.3` notices and installs `NOTICES.txt` beside the binary under `bin/zeusfyi-license.legal/`.
+- **GUI `0.1.23`:** Pins `dockingbird-gui` `0.1.23` with updated Rust dependencies and `tokio::signal` handling on Unix.
 
 ## v0.15.58
 
