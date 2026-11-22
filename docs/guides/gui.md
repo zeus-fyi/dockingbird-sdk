@@ -33,8 +33,8 @@ dockingbird ui --install
 ```
 
 ```text
-Getting dockingbird-gui 0.1.22 from GUI_REPO ...
-Installed dockingbird-gui 0.1.22:
+Getting dockingbird-gui 0.1.24 from GUI_REPO ...
+Installed dockingbird-gui 0.1.24:
   ~/.local/share/dockingbird/bin/dockingbird-gui
   On your PATH: ~/.local/bin/dockingbird-gui
   Licences: ~/.local/share/dockingbird/bin/dockingbird-gui.legal
@@ -57,7 +57,7 @@ The file lands in `bin/dockingbird-gui` of your Dockingbird folder. A link to it
 dockingbird ui
 ```
 
-`ui` opens the GUI that `dockingbird ui --install` put in Dockingbird's folder, else a `dockingbird-gui` on your `PATH`. It runs only the version this Dockingbird pins, 0.1.22 for Dockingbird 0.15.58. Another version stops with `GUI_WRONG_VERSION` and the install command.
+`ui` opens the GUI that `dockingbird ui --install` put in Dockingbird's folder, else a `dockingbird-gui` on your `PATH`. It runs only the version this Dockingbird pins, 0.1.24 for Dockingbird 0.15.60. Another version stops with `GUI_WRONG_VERSION` and the install command.
 
 ```bash
 dockingbird ui stop
@@ -108,7 +108,7 @@ When the GUI is not connected to its server, the keys and clicks you send a pane
 
 ## How it is updated
 
-Dockingbird pins one GUI version. Dockingbird 0.15.58 pins 0.1.22. `dockingbird update` keeps the GUI at the pin on a Mac and does nothing about it elsewhere.
+Dockingbird pins one GUI version. Dockingbird 0.15.60 pins 0.1.24. `dockingbird update` keeps the GUI at the pin on a Mac and does nothing about it elsewhere.
 
 - With no GUI at `bin/dockingbird-gui`, once Dockingbird is set up, `update` installs the pinned one after its own last line.
 - With a GUI at another version, one that gives no version or one that cannot start, `update` replaces it with the pin.
