@@ -40,6 +40,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: python .github/scripts/check_queries.py
 
+      - name: Check customer docs against exported GA audiences
+        if: ${{ !cancelled() }}
+        run: python .github/scripts/check_audiences.py
+
       # Runs only when every step above passed.
       - name: Commit the generated files
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

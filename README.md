@@ -268,12 +268,12 @@ Every command here only reads.
 | Command | What it does | Guide |
 |---|---|---|
 | `dockingbird update --check` | Says whether a newer release is out | [Updates](docs/guides/updates.md) |
-| `dockingbird update` | Gets the latest release; with agents running, the new one takes over when they end | [Updates](docs/guides/updates.md) |
+| `dockingbird update` | Gets the latest release; with agents running, the new one takes over in place (`--wait` waits for the roll) | [Updates](docs/guides/updates.md) |
 | `dockingbird pin claude 2.1.285` | Runs one version of Claude Code or Codex; `pin --clear claude` follows the latest again | [Updates](docs/guides/updates.md) |
 | `dockingbird clean` | Frees disk space | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
 | `dockingbird clean claude-1` | Deletes that stopped agent, its kept copy, results and history | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
 | `dockingbird clean --all` | Removes everything Dockingbird made | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
-| `dockingbird repo release --repository R` | Drops one repository's registration; the next start in its folder copies the branch again | [Home layout](docs/reference/files/home-layout.md) |
+| `dockingbird repo release --repository R` | Drops one repository's registration; `repo forget PATH` or `--missing` drops a home record | [Home layout](docs/reference/files/home-layout.md) |
 | `uv tool uninstall dockingbird` | Removes the command; run it after `clean --all` | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
 | `dockingbird completion zsh` | Prints the completion script for `zsh`, `bash` or `fish` | [Install](docs/getting-started/install.md) |
 
@@ -316,7 +316,8 @@ Exit codes are 0 for done, 1 for a problem with its next step printed, and 2 for
 - [Swarms](docs/guides/swarms.md), [swarm parameters](docs/guides/swarm-parameters.md) and [host load protection](docs/guides/host-load-protection.md) cover groups of agents and the host they run on.
 - [Run your own control plane](docs/guides/control-plane-setup.md) and [install a team fleet](docs/guides/team-fleet.md) cover a team's shared hosts.
 - [Message persistence](docs/concepts/message-persistence.md) and [agent tools](docs/reference/agent-tools.md) explain where messages live and what tools an agent gets.
-- [Changes from v0.7.0 to v0.15.28](docs/release-notes/changes-v0.7.0-to-v0.15.28.md) lists what each release changed.
+- [Changes from v0.15.29 to v0.15.56](docs/release-notes/changes-v0.15.29-to-v0.15.56.md) and [v0.7.0 to v0.15.28](docs/release-notes/changes-v0.7.0-to-v0.15.28.md) list what each release changed; [Stable releases](docs/stable-notes/README.md) holds promoted release notes.
 - [Troubleshooting](docs/troubleshooting.md) lists every message Dockingbird prints, by its id, with the next step.
+- [Third-party notices](docs/reference/third-party-notices.md) lists the licences and notices of the third-party software Dockingbird carries.
 - [Operator guide](docs/operator-guide.md) is the long form, with sign-ins, update, clean, licensing and what lives where.
 - [llms.txt](llms.txt) indexes every page, one line each, for a coding agent.

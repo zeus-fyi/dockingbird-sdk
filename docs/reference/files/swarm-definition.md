@@ -82,7 +82,7 @@ Each `[[role]]` is one kind of agent.
 | `name` | slug | required | the role's name |
 | `harness` | `claude` or `codex` | required, or from the library role or project file | the tool the agents run |
 | `model`, `effort` | string | [where they come from](#where-a-roles-model-and-effort-come-from) | override only; a role none of the sources gives one is refused |
-| `count` | integer or `"{{N}}"` | required | agents of the role at the start; at most 24 per home |
+| `count` | integer or `"{{N}}"` | required | agents of the role at the start; at most 48 per home |
 | `min` | integer | the role's `count` | the fewest agents a retire leaves; the fleet admits a swarm once every role's `min` fits; a role that reviews or tests keeps at least 1 |
 | `max` | integer | the role's `count` | the most agents an add reaches |
 | `brief` | path | required, or from the library role | the Markdown file of the first task, read under the definition's folder |
@@ -92,6 +92,7 @@ Each `[[role]]` is one kind of agent.
 | `use` | string | none | `"NAME"` names `.dockingbird/roles/NAME.toml`; `"dockingbird/NAME"` names a shipped role |
 | `instructions` | path | none | text the agents get after Dockingbird's rules and the project's |
 | `connections` | list of names | none | the home's connections the agents are granted at start; each must name an enabled connection at submit |
+| `folders` | table of connection name to `"read"` or `"write"` | none | sets read-only or read-write mount access for folder connections listed in `connections`; naming a connection outside `connections` or any other access word is refused at submit |
 | `[role.subagents.<name>]` | table | none | one helper kind, at most one table per role: `instructions` (required), `model`, `effort`, `max` and `tools`, as [the subagent block](roles-and-connections.md#subagent-block) gives them |
 | `send_to` | list of role names | any agent of the project | the roles the agents may message beside their parent; `[]` allows the parent alone |
 | `workspace`, `egress`, `allow`, `env` | as in a config | as in a config | session settings, as [`app.toml`](app-config.md) takes them |
@@ -99,7 +100,7 @@ Each `[[role]]` is one kind of agent.
 | `tools` | `bus`, `full` or a list | as in a config | A config takes `bus` (messages and files, the default), `default` (claims and commits) or `full` (both); a swarm role takes `bus`, `full` or a list that keeps every bus tool; a list that drops a bus tool gives `refused: role[N].tools: drops a tool of the bus set` |
 | `harness_config` | a path, or a table by harness | none | the harness's own settings file, the base under Dockingbird's own keys, read under the definition's folder or the library role's; never expanded |
 | `compact_at` | `500000`, `500k` or `auto` | the library role's: `300k` for `coordinator` and `hands`, `500k` for the other four; else `500000` for a fleet-started agent | the point at which the agent's context compacts; `--set ROLE.compact_at=POINT` overrides it at submit |
-| `session_hours` | integer, 1 to 168 | 48 for a fleet-started agent | how long each agent may run |
+| `session_hours` | integer, 1 to 8760 | 48 for a fleet-started agent | how long each agent may run; the home still holds each start to its own `DOCKINGBIRD_CONFIG_SESSION_HOURS_MAX` ceiling |
 | `needs` | cpus, memory and pids, each with `request` and `limit` | measured | the role's resource reservation |
 | `args` | list from a closed set of start words | none | extra words a start takes |
 | `hosts` | list of host names | the placement's hosts | the hosts of `[placement]` its agents may take, in order; the roles that publish commits (each role that reviews, and each role another reviews or tests) share one host, and in a swarm without `spread = true` every role does, else `hosts-apart` |

@@ -23,7 +23,7 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`LOGOUT_NOT_SIGNED_IN`](../troubleshooting.md#logout_not_signed_in) | You ran `dockingbird logout` for a tool that had no sign-in and no saved key. |
 | [`LOGOUT_AGENTS_RUNNING`](../troubleshooting.md#logout_agents_running) | You ran `dockingbird logout` while an agent of that tool is running. |
 | [`LOGOUT_FAILED`](../troubleshooting.md#logout_failed) | Signing out didn't finish, or the saved API key couldn't be removed. |
-| [`LOGIN_AGENTS_RUNNING`](../troubleshooting.md#login_agents_running) | You ran `dockingbird login` for a tool while one of its agents is running: a Claude agent keeps Claude's sign-in fresh, and a Codex agent could put its own sign-in back, so stop it first. |
+| [`LOGIN_AGENTS_RUNNING`](../troubleshooting.md#login_agents_running) | You ran `dockingbird login` for a tool while one of its agents is running: a Claude agent keeps Claude's sign-in fresh, and a Codex or Antigravity agent could put its own sign-in back, so stop it first. |
 | [`LOGIN_NEEDS_TERMINAL`](../troubleshooting.md#login_needs_terminal) | You ran `dockingbird login` without a terminal, as in a script. |
 | [`SIGNIN_FAILED`](../troubleshooting.md#signin_failed) | The tool's sign-in failed or didn't finish. |
 | [`SIGNIN_NOT_SAVED`](../troubleshooting.md#signin_not_saved) | The sign-in finished, but Dockingbird couldn't keep it. |

@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting index: updates"
-summary: "The 49 message ids about checking for and installing updates, pins and the switch to a new version, each with when it appears."
+summary: "The 57 message ids about checking for and installing updates, pins and the switch to a new version, each with when it appears."
 audience: daily
 commands: []
 ---
@@ -9,7 +9,7 @@ commands: []
 
 # Troubleshooting index: updates
 
-Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 49 ids about checking for and installing updates, pins and the switch to a new version.
+Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 57 ids about checking for and installing updates, pins and the switch to a new version.
 
 | Id | When it appears |
 |---|---|
@@ -18,7 +18,7 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`VERSION_UNREADABLE`](../troubleshooting.md#version_unreadable) | You ran a `dockingbird` command, and the Dockingbird running in this home doesn't say which version it is, or says something that isn't a version (a container made or changed outside Dockingbird), so the command can't use it. |
 | [`STATE_NEWER`](../troubleshooting.md#state_newer) | A newer Dockingbird last wrote the files Dockingbird keeps for you (`state.json` in its folder), and the `dockingbird` command you ran is older, so it reads them but won't change them. |
 | [`STATE_FILE_REFUSED`](../troubleshooting.md#state_file_refused) | Dockingbird keeps its records of your agents, sign-ins and kept copies in `state.json` in its folder, and reads that file only when it is a plain file within its size limit. |
-| [`STATE_FILE_NOT_UPDATED`](../troubleshooting.md#state_file_not_updated) | A command did what you asked, but the record of it couldn't go into `state.json`: the file is over its size limit, a link, a folder or a file Dockingbird can't open, or this record would have taken it past the limit. |
+| [`STATE_FILE_NOT_UPDATED`](../troubleshooting.md#state_file_not_updated) | A command did what you asked, but the record of it couldn't go into `state.json` (for `dockingbird clean`, the drop of each copy it removed from the record of kept copies): the file is over its size limit, a link, a folder or a file Dockingbird can't open, or this record would have taken it past the limit. |
 | [`UPDATE_GETTING`](../troubleshooting.md#update_getting) | You ran `dockingbird update`: the first step gets the latest Dockingbird, and its line ends with the versions before and after. |
 | [`UPDATE_REBUILDING`](../troubleshooting.md#update_rebuilding) | `dockingbird update` rebuilds Dockingbird, with an estimate from the last build when a build runs, and none when the new version is already built; then it gets the tools' latest releases, one line each. |
 | [`UPDATE_DONE`](../troubleshooting.md#update_done) | You ran `dockingbird update`, and there was nothing to change: no newer Dockingbird to install and nothing to rebuild. |
@@ -36,7 +36,7 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`UPDATE_RELEASE_AVAILABLE`](../troubleshooting.md#update_release_available) | You installed Dockingbird from a release tag (`uv tool install git+...@v0.1.0`), and `dockingbird update --check` found a newer release tag; `dockingbird update` moves to it. |
 | [`UPDATE_FINISHING`](../troubleshooting.md#update_finishing) | You upgraded the command yourself (with uv), so the next command finishes the update by rebuilding Dockingbird. |
 | [`UPDATE_UV_FAILED`](../troubleshooting.md#update_uv_failed) | Installing the new Dockingbird with uv failed. |
-| [`UPDATE_CHECK_FAILED`](../troubleshooting.md#update_check_failed) | `dockingbird update --check` (or, for an install from a release tag, `dockingbird update`, which reads the source's release tags first) couldn't read the source's versions from the source repository: the network is down, or git on this Mac can't read that private repository over https (the operator guide's Install section gives the one-time git line for it); or the source lists no release tag at all. |
+| [`UPDATE_CHECK_FAILED`](../troubleshooting.md#update_check_failed) | `dockingbird update --check` (or, for an install from a release tag, `dockingbird update`, which reads the source's release tags first) couldn't read the source's versions from the source repository: the network is down, or git on this computer can't read that private repository over https (the operator guide's Install section gives the one-time git line for it); or the source lists no release tag at all. |
 | [`UPDATE_SCRIPT_FAILED`](../troubleshooting.md#update_script_failed) | `dockingbird update` got the new version, but the new version couldn't start its rebuild. |
 | [`UPDATE_PROGRAM_IN_USE`](../troubleshooting.md#update_program_in_use) | You ran `dockingbird update` while an earlier update still uses the folder the new version goes into (it is installing or removing it), so nothing changed. |
 | [`UPDATE_POINTER_FAILED`](../troubleshooting.md#update_pointer_failed) | `dockingbird update` installed the new version in a folder of its own but couldn't point your `dockingbird` command at it: a file or a folder stands where the link goes, uv named no folder for its commands, or a rename failed. |
@@ -48,6 +48,14 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`UPDATE_PLACING`](../troubleshooting.md#update_placing) | You ran `dockingbird update` on a Dockingbird installed the earlier way, straight into uv's own folder: before it updates, it places the version you have in a folder of its own, points your `dockingbird` command at it and runs the update again from there. |
 | [`UPDATE_MIGRATES`](../troubleshooting.md#update_migrates) | You ran `dockingbird update`, and the new version changes the records Dockingbird keeps. |
 | [`UPDATE_ROLLING`](../troubleshooting.md#update_rolling) | You ran `dockingbird update`: the new version takes over now, and each agent the line names takes it at its next stopping point, between its turns, keeping its conversation; agents at a terminal keep theirs until their terminal closes. |
+| [`UPDATE_ROLL_ENDED`](../troubleshooting.md#update_roll_ended) | You ran `dockingbird update --wait` or `dockingbird update wait`, and the update ended: every agent here runs the new version, or the line names the agents that stay on their own code, or the working agents that take it at the end of their current turn. |
+| [`UPDATE_ROLL_SUPERSEDED`](../troubleshooting.md#update_roll_superseded) | You waited for an update, and a newer `dockingbird update` replaced it before it ended. |
+| [`UPDATE_ROLL_FAILED`](../troubleshooting.md#update_roll_failed) | You waited for an update, and it failed; the version that ran before keeps serving. |
+| [`UPDATE_ROLL_SWITCHER_GONE`](../troubleshooting.md#update_roll_switcher_gone) | You waited for an update, and the process that hands the new version to the agents was not running. |
+| [`UPDATE_WAIT_TIMEOUT`](../troubleshooting.md#update_wait_timeout) | You waited for an update, and it has not ended within the longest time an update can take. |
+| [`UPDATE_NOTHING_TO_WAIT_FOR`](../troubleshooting.md#update_nothing_to_wait_for) | You ran `dockingbird update wait`, and no update to that version is running here, nor has one ended or been replaced; or the update waits for the agents to end, which is no roll to wait for. |
+| [`UPDATE_OPTION_MISPLACED`](../troubleshooting.md#update_option_misplaced) | You gave `dockingbird update` an option where it doesn't go: `--to` goes with `update wait`, and `--wait`, like `wait`, goes with `update` alone. |
+| [`UPDATE_OPTION_INVALID`](../troubleshooting.md#update_option_invalid) | You ran `dockingbird update wait --to` with a value that is no version: a version starts with a letter, a digit or _, and has only letters, digits, _, . |
 | [`UPDATE_NO_ROLL_FLOOR`](../troubleshooting.md#update_no_roll_floor) | You ran `dockingbird update` while agents are working, and the Dockingbird that runs is too old to give its agents a new version in place. |
 | [`UPDATE_VERSION_UNKNOWN`](../troubleshooting.md#update_version_unknown) | You ran `dockingbird update`, and the Dockingbird running in this home doesn't say which version it is, or says something that isn't a version, so `update` can't tell whether the new version is newer or older. |
 | [`UPDATE_DOWNGRADE_RUNS`](../troubleshooting.md#update_downgrade_runs) | You ran `dockingbird update` from a program older than the Dockingbird running in this home while agents are working, each named with the version it runs: an older version can't take over from a newer one while agents work. |

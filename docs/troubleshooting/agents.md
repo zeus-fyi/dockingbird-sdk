@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting index: agents, status, sync and clean"
-summary: "The 330 message ids about starting agents, their status, sync, stop and clean, each with when it appears."
+summary: "The 343 message ids about starting agents, their status, sync, stop and clean, each with when it appears."
 audience: daily
 commands: []
 ---
@@ -9,7 +9,7 @@ commands: []
 
 # Troubleshooting index: agents, status, sync and clean
 
-Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 330 ids about starting agents, their status, sync, stop and clean.
+Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 343 ids about starting agents, their status, sync, stop and clean.
 
 | Id | When it appears |
 |---|---|
@@ -36,13 +36,18 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`START_CPU_SHARES_INVALID`](../troubleshooting.md#start_cpu_shares_invalid) | You gave `start --cpu-shares` (or a config's command) a value that isn't a whole CPU weight from 2 to 262144, such as `1024`. |
 | [`START_PIDS_LIMIT_INVALID`](../troubleshooting.md#start_pids_limit_invalid) | You gave `start --pids-limit` a value that isn't a whole count of processes from 1 to 4194304, such as `512`. |
 | [`START_COMPACT_AT_INVALID`](../troubleshooting.md#start_compact_at_invalid) | You gave `start --compact-at` (or a config's command) a value in no form Claude Code's own `/autocompact` takes (`auto`, a token count, `500k`, `1M`, or `500` for 500 thousand), or outside the agent's range: for a Claude Code agent 100K to 1M, the range its docs give (another value it would clamp or ignore without a word); for a Codex agent any count of tokens, since Codex documents no range. |
-| [`START_SESSION_HOURS_INVALID`](../troubleshooting.md#start_session_hours_invalid) | You gave `start --session-hours` (or a config's command) a value that isn't a whole number of hours from 1 to 168, such as `48`: the most the agent may run before it ends itself. |
+| [`START_SESSION_HOURS_INVALID`](../troubleshooting.md#start_session_hours_invalid) | You gave `start --session-hours` (or a config's command) a value that isn't a whole number of hours from 0 to 8760, such as `48`: the most the agent may run before it ends itself, 0 for no time limit. |
+| [`START_SESSION_HOURS_CEILING`](../troubleshooting.md#start_session_hours_ceiling) | The hours the agent may run, from `--session-hours`, its config's `[limits]` table, the default or the life an `--as NAME` pick-up recorded, are past this home's ceiling, the setting the message names (168 hours unless set), or are 0, no time limit, under a ceiling. |
 | [`START_WAIT_INVALID`](../troubleshooting.md#start_wait_invalid) | You gave `dockingbird start --wait` a value that isn't a time: a whole number followed by its unit, `s`, `m` or `h` (`30m`, `2h`), no longer than the message says; a bare number isn't read as seconds. |
 | [`START_SWARM_INVALID`](../troubleshooting.md#start_swarm_invalid) | You gave `start --swarm` (or a config's command) a name that isn't a swarm's name: lowercase letters, digits and `-`, up to 63 characters, the same rule as an agent's name in `--as`. |
 | [`START_ROLE_INVALID`](../troubleshooting.md#start_role_invalid) | You gave `start --role` a name that isn't a role's name: lowercase letters, digits and `-`, up to 63 characters. |
 | [`START_ROLE_NEEDS_SWARM`](../troubleshooting.md#start_role_needs_swarm) | You gave `start --role` (or the engine's own `--engine`) without `--swarm`. |
 | [`START_ENGINE_INVALID`](../troubleshooting.md#start_engine_invalid) | You gave `start --engine`, the fleet engine's own mark, a value that isn't a workload's id (a UUID). |
 | [`START_CONFIG_NEEDS_ENGINE`](../troubleshooting.md#start_config_needs_engine) | You gave `start --config` without `--engine`. |
+| [`START_USE_EXCLUSIVE`](../troubleshooting.md#start_use_exclusive) | You gave `start --use` beside `--command`, `--config`, `--engine` or `--swarm`. |
+| [`START_USE_NEEDS_BUS`](../troubleshooting.md#start_use_needs_bus) | You gave `start --use` without `--bus`. |
+| [`START_USE_NEEDS_TASK`](../troubleshooting.md#start_use_needs_task) | You gave `start --use` without a task. |
+| [`START_USE_REFUSED`](../troubleshooting.md#start_use_refused) | The role you named with `start --use` is one the role library refuses, by the rule the line names: no such role in your project's `.dockingbird/roles/` or the shipped ones, a key its file may not hold, or `skills`, which only the engine copies (pass `--skills` instead). |
 | [`START_SEND_TO_NEEDS_ROLE`](../troubleshooting.md#start_send_to_needs_role) | You gave `start --send-to` without `--role`. |
 | [`START_SEND_TO_INVALID`](../troubleshooting.md#start_send_to_invalid) | You gave `start --send-to` a word that is neither `-` nor role names joined by commas. |
 | [`START_FALLBACK_NO_HARNESS`](../troubleshooting.md#start_fallback_no_harness) | `dockingbird start` (or a config's command) was given `--fallback-model` or `--fallback-effort`, the model or effort of the tool an agent moves to when a rule of its fallback table asks, but no fallback tool: neither `--fallback TOOL` nor a harness in the config's `[fallback]` table. |
@@ -151,6 +156,7 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`STATUS_SIGNED_IN`](../troubleshooting.md#status_signed_in) | The sign-in line of `status` while Dockingbird is off or Docker answers slowly: which tools are signed in or use an API key, and the command for one that isn't yet. |
 | [`STATUS_HOST_LOGIN`](../troubleshooting.md#status_host_login) | A line of `status`: the tools whose login on this computer Dockingbird follows, set by `dockingbird login claude --here` or a first start. |
 | [`STATUS_HOST_LOGIN_NOT_COPIED`](../troubleshooting.md#status_host_login_not_copied) | A line of `status` after the one that says a tool uses this computer's login: the last read of that login, after it changed on this computer or at a command, made no copy for the agents; how long ago and why. |
+| [`STATUS_SIGNIN_ANTIGRAVITY`](../troubleshooting.md#status_signin_antigravity) | A line of `status` after the sign-in lines, shown once this computer has an Antigravity sign-in or agent: whether Dockingbird has a copy of this computer's `agy` sign-in, or why its last read made none. |
 | [`STATUS_OFF_KEPT`](../troubleshooting.md#status_off_kept) | The heading of the agents' kept work on the screen `status` shows while Dockingbird is off. |
 | [`STATUS_HEADER`](../troubleshooting.md#status_header) | The first line of `status`: Dockingbird's version, signed in to both tools. |
 | [`STATUS_SIGNED_IN_ONE`](../troubleshooting.md#status_signed_in_one) | The first line of `status` when only one tool, or neither, is signed in, with the command for the other. |
@@ -196,6 +202,8 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`STATUS_RESUME_ROW`](../troubleshooting.md#status_resume_row) | In `status NAME`: how an agent started with `--as NAME` picked up: its own conversation (its tool's saved state restored), or a summary of it when that state was missing or over its bound. |
 | [`STATUS_PENDING_ROW`](../troubleshooting.md#status_pending_row) | In `status NAME`: the requests waiting in the agent's inbox, the tasks and review requests sent to it that it has not settled yet, how long the oldest has waited and who sent it. |
 | [`DETAIL_REPORTED`](../troubleshooting.md#detail_reported) | In `status NAME`: what the agent itself reported about its task when it acknowledged it. |
+| [`DETAIL_ASKS`](../troubleshooting.md#detail_asks) | In `status NAME`: the agent waits for answers to questions it asked you, counted as its `status` row counts them. |
+| [`DETAIL_QUESTION`](../troubleshooting.md#detail_question) | In `status NAME`: a question the agent's tool asked (a choice or a plan to approve) is open in its screen, and messages to the agent wait until it closes. |
 | [`DETAIL_REFUSED`](../troubleshooting.md#detail_refused) | In `status NAME`: a share of this agent that Dockingbird refused or has not settled yet, one row each, oldest first: its status and the reason Dockingbird recorded (a stale share was based on a commit that is no longer the branch's head), the commit it sent and the head it was checked against. |
 | [`DETAIL_CONNECTIONS`](../troubleshooting.md#detail_connections) | In `status NAME`: the connections the agent's start granted it, by name, from a config you added. |
 | [`DETAIL_NOT_SHARED`](../troubleshooting.md#detail_not_shared) | In `status NAME`: how many commits the agent hasn't shared yet. |
@@ -217,6 +225,8 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`STATUS_SIDECAR_BEHIND`](../troubleshooting.md#status_sidecar_behind) | `dockingbird status` when an agent's browser or proxy still runs an older Dockingbird version than the agent itself, because the agent was updated in place. |
 | [`STATUS_HOST_PROCESS_BEHIND`](../troubleshooting.md#status_host_process_behind) | `dockingbird status` when a program of this home on your computer still runs an older Dockingbird version than the home: a `dockingbird serve`, or an agent's login courier or solve watcher, named with its process id. |
 | [`STATUS_STRAGGLER_RUNS`](../troubleshooting.md#status_straggler_runs) | One agent inside a line of `dockingbird status` about an update, with the Dockingbird version it runs, such as `claude-1 on 0.10.3`. |
+| [`STATUS_UPDATE_SUPERSEDED`](../troubleshooting.md#status_update_superseded) | `dockingbird status` while an update runs that replaced an earlier update before that one ended, as when `dockingbird update` ran again for a newer version. |
+| [`STATUS_UPDATE_DEFERRED`](../troubleshooting.md#status_update_deferred) | `dockingbird status` after an update that kept the agents' base ended while an agent was in a turn: the agent, named with the version it runs, takes the new version by itself when its turn ends. |
 | [`STATUS_NO_AGENTS`](../troubleshooting.md#status_no_agents) | `status` while no agent is working. |
 | [`STATUS_START_FAILED`](../troubleshooting.md#status_start_failed) | Under "Needs your attention": the last start of an agent on this branch stopped because Dockingbird couldn't make the agents' copy of the branch. |
 | [`NEEDS_ATTENTION`](../troubleshooting.md#needs_attention) | The heading in `status` over what only you can fix. |
@@ -230,6 +240,7 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`SET_NOT_RUNNING`](../troubleshooting.md#set_not_running) | You ran `dockingbird set` for an agent that isn't running. |
 | [`SET_LOCAL_MODEL`](../troubleshooting.md#set_local_model) | You ran `dockingbird set` with `--model` for an agent that runs a local model, which the config you added names and Docker Model Runner on this Mac serves. |
 | [`SET_CODEX_TERMINAL`](../troubleshooting.md#set_codex_terminal) | You ran `dockingbird set` for a Codex agent you work with at a terminal, where Codex takes no typed command for a change and reads its harness config file only as it starts. |
+| [`SET_ANTIGRAVITY_TERMINAL`](../troubleshooting.md#set_antigravity_terminal) | You ran `dockingbird set` for an Antigravity agent you work with at a terminal, where Antigravity takes no typed command for a change and reads its harness config file only as it starts. |
 | [`SET_SKILLS_DONE`](../troubleshooting.md#set_skills_done) | You ran `dockingbird set NAME --skills PATHS`: the skills in those folders were added to the running agent, each replacing its skill of the same name, and the line names them. |
 | [`SET_SKILLS_REFUSED`](../troubleshooting.md#set_skills_refused) | You ran `dockingbird set NAME --skills`, and Dockingbird couldn't use what it names (an empty path between commas, a path with no skill, a link, a skill named twice, a skill folder named `synced`, or a file it can't read safely), or the agent's skills with those added would be more, or larger, than an agent may have. |
 | [`SET_EFFORT_INVALID`](../troubleshooting.md#set_effort_invalid) | You ran `dockingbird set --effort` for a Claude Code agent with a word that isn't one of its levels. |
@@ -285,6 +296,7 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`DETAIL_CONNECTION_LAST`](../troubleshooting.md#detail_connection_last) | In `status NAME`, after its connections: the agent's newest request through them, a fetch or a push of the connected repo, a query of a database or a run of a service, and whether it waits, runs, is done, was cancelled, failed or ended with an unknown result, with how long ago. |
 | [`STATUS_PUSH_UNRESOLVED`](../troubleshooting.md#status_push_unresolved) | Under "Needs your attention" in `status`: an agent's push stopped midway, and Dockingbird couldn't tell from the server, GitHub for a GitHub repo, whether it landed. |
 | [`START_USING_DEFAULT`](../troubleshooting.md#start_using_default) | You ran `dockingbird start` without a command, in a repo whose `.dockingbird/` folder marks one command as its default: that command runs, and the line names it and its file. |
+| [`START_CONFIG_SKIPPED`](../troubleshooting.md#start_config_skipped) | You ran `dockingbird start` without a command, in a repo whose `.dockingbird/` folder has a config Dockingbird refuses: the line names the file, the key and why. |
 | [`START_COMMAND_UNKNOWN`](../troubleshooting.md#start_command_unknown) | You named a command no config here gives. |
 | [`START_NO_SIGNIN_BUS`](../troubleshooting.md#start_no_signin_bus) | You started an agent without a terminal for a tool that isn't signed in and has no API key saved: nobody would see its sign-in, so nothing was started. |
 | [`START_LOGIN_HERE_EXPIRED`](../troubleshooting.md#start_login_here_expired) | You started an agent of a tool whose login on this computer Dockingbird follows, and that login has expired here. |
@@ -331,6 +343,7 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`HOST_OVERLOADED`](../troubleshooting.md#host_overloaded) | You started an agent, here or through Dockingbird's MCP server, on a host of the fleet whose last reading is past one of its lines, counting the agents started since that reading, or whose reading is too old or can't be read, so no agent starts on it until it reads green; `dockingbird start --wait TIME` waits for that. |
 | [`HOST_AGENT_CAP`](../troubleshooting.md#host_agent_cap) | You started an agent in a home that already runs as many agents as one home may, counting the ones started since the host's last reading. |
 | [`STATUS_PREPARING`](../troubleshooting.md#status_preparing) | `dockingbird status` shows an agent whose container runs but whose tool hasn't started yet: it is setting up its environment or installing dependencies, with the time so far, and how long it has printed nothing when it is quiet for a while. |
+| [`STATUS_SWITCHING`](../troubleshooting.md#status_switching) | `dockingbird status` while an agent restarts on a new version in a new container: the agent keeps its conversation, and the row shows how long the restart has taken so far. |
 | [`DETAIL_TOOLCHAIN`](../troubleshooting.md#detail_toolchain) | `dockingbird status NAME` shows the tool versions the agent runs, with `(locked)` when `mise.lock` names them, or the image's versions when the repo names none. |
 | [`CLEAN_TOOLCHAIN_REMOVED`](../troubleshooting.md#clean_toolchain_removed) | `dockingbird clean` removed a downloaded tool version that no running agent uses and no repo Dockingbird has read names. |
 | [`AGENT_NAME_RESERVED`](../troubleshooting.md#agent_name_reserved) | You started an agent on the control plane's home with a name whose first part is a joined computer's label (its agents' fleet names start that way). |

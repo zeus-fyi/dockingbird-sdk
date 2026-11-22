@@ -17,11 +17,11 @@ Where a config or a flag changes a bound, the row says which one, and a bound wi
 
 | Bound | Figure | What it limits | Explained in |
 |---|---|---|---|
-| Session of a bus agent | 12 hours by default, 1 to 168 | how long an agent runs before it ends itself; set with `--session-hours` or `[limits] session_hours` | [app-config.md](files/app-config.md) |
+| Session of a bus agent | 12 hours by default; `0` (no time limit) or 1 to 168 (up to 8760 for a swarm role) | how long an agent runs before it ends itself; set with `--session-hours` or `[limits] session_hours`, or a role's `session_hours` | [app-config.md](files/app-config.md) |
 | Turn deadline | none | a turn runs until it ends, unless a config sets `[limits] turn_minutes` (at least 1) | [app-config.md](files/app-config.md) |
 | Idle stop | 30 minutes | Dockingbird turns itself off after this long with no agent; the next command turns it back on | [daily-loop.md](../guides/daily-loop.md) |
 | Agent numbers | 9999 per tool or command | past it a start without `--as` starts nothing and exits 1 | [delegating-tasks.md](../guides/delegating-tasks.md) |
-| Agents per home | 24 | the running agents one home holds, the default home included; the next start refuses with `HOST_AGENT_CAP`, and more agents on one computer need a second home | [host-load-protection.md](../guides/host-load-protection.md) |
+| Agents per home | 48 | the running agents one home holds, the default home included; the next start refuses with `HOST_AGENT_CAP`, and more agents on one computer need a second home | [host-load-protection.md](../guides/host-load-protection.md) |
 | Host reading for the start guard | 180 seconds | on a host of the pool, a start is refused with the stale form of `HOST_OVERLOADED` while the worker's `guard.json` is older than this or does not parse; the worker writes it every 30 seconds | [host-load-protection.md](../guides/host-load-protection.md#3-read-the-hosts-load) |
 | `start --wait` | 1 second to one day | a whole number with `s`, `m` or `h`, such as `30m`; a start waits this long for room, and a value without a unit is refused with `START_WAIT_INVALID` | [host-load-protection.md](../guides/host-load-protection.md#2-wait-for-room) |
 | Container limits | none unless set | `--cpus`, `--memory` and `[limits] cpus` and `memory` set them | [commands.md](commands.md) |
@@ -91,7 +91,7 @@ P0 must stay below P1, and P1 below P2.
 | Parameters | 32 | the entries of one definition's `[params]` | [swarm-definition.md](files/swarm-definition.md#parameters) |
 | Parameter name | 32 characters | letters, digits and `-` | [swarm-definition.md](files/swarm-definition.md#parameters) |
 | `text` parameter value | 120 characters, or the parameter's `max_chars` | one printable line | [swarm-definition.md](files/swarm-definition.md#parameters) |
-| Agents of a swarm at its start | 24 | the roles' counts together, and each role's `count` and `max` | [swarm-definition.md](files/swarm-definition.md#role-keys) |
+| Agents of a swarm at its start | 48 | the roles' counts together, and each role's `count` and `max` | [swarm-definition.md](files/swarm-definition.md#role-keys) |
 | Helpers at once | 20 | a role's subagent `max` | [roles-and-connections.md](files/roles-and-connections.md#subagent-block) |
 
 ## License
@@ -117,7 +117,8 @@ P0 must stay below P1, and P1 below P2.
 | Messages waiting for one fleet agent | 200 | messages to a fleet agent whose home is asleep, held on the control plane's store | [team-fleet.md](../guides/team-fleet.md) |
 | Hub connections | 1024 | one for each member and one for the control plane | [team-fleet.md](../guides/team-fleet.md) |
 | Store connection | 5 seconds | how long each fleet scheduler command waits for the database; then it ends 69 | [exit-codes.md](integration/exit-codes.md) |
-| Agent cap of a pool host | 24 by default, at most 24 | `fleet hosts add` and `fleet hosts policy` take `--agent-cap N` up to the cap of a home | [fleet-scheduler.md](../guides/fleet-scheduler.md) |
+| Agent cap of a pool host | 48 by default, at most 48 | `fleet hosts add` and `fleet hosts policy` take `--agent-cap N` up to the cap of a home | [fleet-scheduler.md](../guides/fleet-scheduler.md) |
+| Host sample size | 16,384 bytes | the size of one host's running-agents sample in the fleet store | [fleet-scheduler.md](../guides/fleet-scheduler.md) |
 | Lease headroom | none unless set | `--lease-headroom CORES,SIZE` on `fleet hosts add` or `fleet hosts policy` is the part of the host's reservable share that swarms may not reserve into; a value above the share is refused | [fleet-scheduler.md](../guides/fleet-scheduler.md) |
 | Lease priority | P2 by default | `fleet run --priority P` records the lease with that priority, P0 to P3, the words of `fleet set` | [fleet-scheduler.md](../guides/fleet-scheduler.md) |
 | Pending lease read | every 5 seconds | how often `fleet run` reads its lease while it waits for a host, so a short check starts within seconds of its admission | [fleet-scheduler.md](../guides/fleet-scheduler.md) |

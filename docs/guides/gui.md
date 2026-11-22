@@ -33,8 +33,8 @@ dockingbird ui --install
 ```
 
 ```text
-Getting dockingbird-gui 0.1.20 from GUI_REPO ...
-Installed dockingbird-gui 0.1.20:
+Getting dockingbird-gui 0.1.21 from GUI_REPO ...
+Installed dockingbird-gui 0.1.21:
   ~/.local/share/dockingbird/bin/dockingbird-gui
   On your PATH: ~/.local/bin/dockingbird-gui
 Open it: dockingbird ui
@@ -42,7 +42,7 @@ Open it: dockingbird ui
 
 The first line is `GUI_INSTALLING`, with the repository's name in place of `GUI_REPO`. The last four lines are `GUI_INSTALLED`. The install needs no terminal, so it runs in a script too.
 
-Dockingbird compares the file's SHA-256 with the checksum it pins for that version before it writes anything. A different checksum installs nothing ([`GUI_CHECKSUM_MISMATCH`](../troubleshooting.md#gui_checksum_mismatch)), and a build with no pinned checksum is not installed at all.
+Dockingbird compares the file's SHA-256 with the checksum it pins for that version before it writes anything, and writes the GUI's `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.txt` (each verified against its pinned checksum) into `bin/dockingbird-gui.legal/` beside the binary. A different checksum installs nothing ([`GUI_CHECKSUM_MISMATCH`](../troubleshooting.md#gui_checksum_mismatch)), and a build with no pinned checksum is not installed at all.
 
 The file lands in `bin/dockingbird-gui` of your Dockingbird folder. A link to it goes beside `dockingbird` on your `PATH`, so `dockingbird-gui` also works as a command. Run bare, that command opens herdr's default session, not Dockingbird's: use `dockingbird ui`. A file of your own where the link would go is left as it is ([`GUI_LINK_IN_THE_WAY`](../troubleshooting.md#gui_link_in_the_way)), and a folder that refuses the link is named ([`GUI_LINK_REFUSED`](../troubleshooting.md#gui_link_refused)). The GUI is installed either way, and `dockingbird ui` runs it.
 
@@ -54,7 +54,7 @@ The file lands in `bin/dockingbird-gui` of your Dockingbird folder. A link to it
 dockingbird ui
 ```
 
-`ui` opens the GUI that `dockingbird ui --install` put in Dockingbird's folder, else a `dockingbird-gui` on your `PATH`. It runs only the version this Dockingbird pins, 0.1.20 for Dockingbird 0.15.28. Another version stops with `GUI_WRONG_VERSION` and the install command.
+`ui` opens the GUI that `dockingbird ui --install` put in Dockingbird's folder, else a `dockingbird-gui` on your `PATH`. It runs only the version this Dockingbird pins, 0.1.21 for Dockingbird 0.15.56. Another version stops with `GUI_WRONG_VERSION` and the install command.
 
 ```bash
 dockingbird ui stop
@@ -105,7 +105,7 @@ When the GUI is not connected to its server, the keys and clicks you send a pane
 
 ## How it is updated
 
-Dockingbird pins one GUI version. Dockingbird 0.15.28 pins 0.1.20. `dockingbird update` keeps the GUI at the pin on a Mac and does nothing about it elsewhere.
+Dockingbird pins one GUI version. Dockingbird 0.15.56 pins 0.1.21. `dockingbird update` keeps the GUI at the pin on a Mac and does nothing about it elsewhere.
 
 - With no GUI at `bin/dockingbird-gui`, once Dockingbird is set up, `update` installs the pinned one after its own last line.
 - With a GUI at another version, one that gives no version or one that cannot start, `update` replaces it with the pin.
