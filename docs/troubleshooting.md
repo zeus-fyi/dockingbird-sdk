@@ -910,6 +910,20 @@ Next step, as the message gives it:
 
 Exit status: 1 (a problem Dockingbird printed).
 
+### COORDINATOR_NOT_RUNNING
+
+When: A Dockingbird command ran with `DOCKINGBIRD_NO_START` set, as the fleet worker's reads run, and Dockingbird wasn't running on this home: it was stopped (`stopped`), Docker gave no list of its containers (`no-listing`), or another release of it runs (`mismatch`). Nothing was started; the next read tries again. Run the command without `DOCKINGBIRD_NO_START` to start Dockingbird first.
+
+```text
+Dockingbird isn't running on this home ({reason}), and DOCKINGBIRD_NO_START
+asks this command to start nothing. Run it without DOCKINGBIRD_NO_START
+to start Dockingbird first.
+```
+
+Next step: none; it only informs.
+
+Exit status: 1 (a problem Dockingbird printed).
+
 ### HOME_SETUP_TOOK_TOO_LONG
 
 When: Dockingbird sets up each tool's home the first time it starts, and this took longer than Dockingbird waits, usually because the computer was busy. The next run sets it up again. When Docker couldn't remove the step's container, the message names it.
@@ -1033,6 +1047,14 @@ Or:
 
 ```text
 Making {name}'s dependency cache took longer than {bound},
+so Dockingbird stopped waiting.
+Run this again when this computer is less busy.
+```
+
+Or:
+
+```text
+Making {name}'s scratch volumes took longer than {bound},
 so Dockingbird stopped waiting.
 Run this again when this computer is less busy.
 ```
@@ -1193,7 +1215,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### STATE_FILE_NOT_UPDATED
 
-When: A command did what you asked, but the record of it couldn't go into `state.json`: the file is over its size limit, a link, a folder or a file Dockingbird can't open, or this record would have taken it past the limit. What the command did stands; Dockingbird left the file as it was.
+When: A command did what you asked, but the record of it couldn't go into `state.json` (for `dockingbird clean`, the drop of each copy it removed from the record of kept copies): the file is over its size limit, a link, a folder or a file Dockingbird can't open, or this record would have taken it past the limit. What the command did stands; Dockingbird left the file as it was.
 
 ```text
 Dockingbird's state file is {size_bytes:byte|bytes}, past its limit of {limit_bytes:byte|bytes},
@@ -1719,7 +1741,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### TOOL_PIN_INVALID
 
-When: Your `versions.toml` (in your Dockingbird folder) couldn't be read: one line per tool, `claude` or `codex`, then a quoted version like "2.1.285", or "latest", or (Claude Code only) "stable"; nothing else, and the file must be a plain file of yours. Fix it, or remove it to run the latest.
+When: Your `versions.toml` (in your Dockingbird folder) couldn't be read: one line per tool, `claude`, `codex` or `antigravity`, then a quoted version like "2.1.285", or "latest", or (Claude Code only) "stable"; nothing else, and the file must be a plain file of yours. Fix it, or remove it to run the latest.
 
 ```text
 {path}: the {key} line isn't a version, latest or stable.
@@ -1743,7 +1765,14 @@ Fix it, or remove it to use the latest.
 Or:
 
 ```text
-{path} isn't TOML: one line each, claude or codex, equals,
+{path}: Antigravity has no stable channel, so antigravity can't be stable.
+Fix it, or remove it to use the latest.
+```
+
+Or:
+
+```text
+{path} isn't TOML: one line each, claude, codex or antigravity, equals,
 then a quoted version, latest or stable.
 Fix it, or remove it to use the latest.
 ```
@@ -2164,11 +2193,11 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### UPDATE_CHECK_FAILED
 
-When: `dockingbird update --check` (or, for an install from a release tag, `dockingbird update`, which reads the source's release tags first) couldn't read the source's versions from the source repository: the network is down, or git on this Mac can't read that private repository over https (the operator guide's Install section gives the one-time git line for it); or the source lists no release tag at all. Nothing changed. For an install from the release index, the index's listing couldn't be read: the network, or a license that is no longer active (the index refuses it); `dockingbird license status` says which.
+When: `dockingbird update --check` (or, for an install from a release tag, `dockingbird update`, which reads the source's release tags first) couldn't read the source's versions from the source repository: the network is down, or git on this computer can't read that private repository over https (the operator guide's Install section gives the one-time git line for it); or the source lists no release tag at all. Nothing changed. For an install from the release index, the index's listing couldn't be read: the network, or a license that is no longer active (the index refuses it); `dockingbird license status` says which.
 
 ```text
 Dockingbird couldn't read versions from {source_url}.
-Check the network, and that git on this Mac can read that repository
+Check the network, and that git on this computer can read that repository
 (see Install in the operator guide),
 then run dockingbird update --check again.
 ```
@@ -2177,7 +2206,7 @@ Or:
 
 ```text
 Dockingbird couldn't read versions from {source_url}.
-Check the network, and that git on this Mac can read that repository
+Check the network, and that git on this computer can read that repository
 (see Install in the operator guide),
 then run dockingbird update again.
 ```
@@ -2535,6 +2564,154 @@ Next step: none; it only informs.
 
 Exit status: 0 (done).
 
+### UPDATE_ROLL_ENDED
+
+When: You ran `dockingbird update --wait` or `dockingbird update wait`, and the update ended: every agent here runs the new version, or the line names the agents that stay on their own code, or the working agents that take it at the end of their current turn.
+
+```text
+Dockingbird {version} runs every agent here ({switched} switched).
+```
+
+Or:
+
+```text
+Dockingbird {version} runs here; {count} agents stay on their code: {names}.
+```
+
+Or:
+
+```text
+Dockingbird {version} runs here; {count} agents take it at their next turn end: {names}.
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### UPDATE_ROLL_SUPERSEDED
+
+When: You waited for an update, and a newer `dockingbird update` replaced it before it ended. Nothing is wrong: wait for the newer one with the command the line gives.
+
+```text
+The update to Dockingbird {old} was replaced by the update to {new};
+wait for that one: dockingbird update wait --to {new}
+```
+
+Next step: dockingbird update wait --to {new}
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### UPDATE_ROLL_FAILED
+
+When: You waited for an update, and it failed; the version that ran before keeps serving. The line says why; `dockingbird status` says more.
+
+```text
+The update to Dockingbird {version} failed: {cause}.
+See: dockingbird status
+```
+
+Or:
+
+```text
+The update to Dockingbird {version} failed.
+See: dockingbird status
+```
+
+Next step: dockingbird status
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### UPDATE_ROLL_SWITCHER_GONE
+
+When: You waited for an update, and the process that hands the new version to the agents was not running. The wait started it once; it was gone again. Check the log the line names, then run `dockingbird update` again.
+
+```text
+The update to Dockingbird {version} has no switcher running, twice.
+Log: {log}
+Then run dockingbird update again.
+```
+
+Next step: dockingbird update
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### UPDATE_WAIT_TIMEOUT
+
+When: You waited for an update, and it has not ended within the longest time an update can take. The process that hands the new version to the agents is likely not running; check the log the line names, and `dockingbird status`.
+
+```text
+Waited {bound} for the update to Dockingbird {version};
+its record still reads {state} (stragglers for {since}).
+Log: {log}
+```
+
+Or:
+
+```text
+Waited {bound} for the update to Dockingbird {version};
+its record still reads {state}.
+Log: {log}
+```
+
+Next step: none; it only informs.
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### UPDATE_NOTHING_TO_WAIT_FOR
+
+When: You ran `dockingbird update wait`, and no update to that version is running here, nor has one ended or been replaced; or the update waits for the agents to end, which is no roll to wait for. Without `--to`, no update is running here. Check the version, or run `dockingbird status`.
+
+```text
+No update to Dockingbird {version} is running or ended here.
+See: dockingbird status
+```
+
+Or:
+
+```text
+No update to Dockingbird is running here.
+See: dockingbird status
+```
+
+Or:
+
+```text
+No roll to Dockingbird {version} runs here:
+the update waits for the last running agent to end.
+See: dockingbird status
+```
+
+Next step: dockingbird status
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### UPDATE_OPTION_MISPLACED
+
+When: You gave `dockingbird update` an option where it doesn't go: `--to` goes with `update wait`, and `--wait`, like `wait`, goes with `update` alone.
+
+```text
+{option} works only with {other}.
+See: dockingbird update -h
+```
+
+Next step: dockingbird update -h
+
+Exit status: 2 (usage).
+
+### UPDATE_OPTION_INVALID
+
+When: You ran `dockingbird update wait --to` with a value that is no version: a version starts with a letter, a digit or _, and has only letters, digits, _, . and -. Nothing was read.
+
+```text
+--to takes a version word: a letter, a digit or _ first,
+then letters, digits, _, . and - only.
+See: dockingbird update -h
+```
+
+Next step: dockingbird update -h
+
+Exit status: 2 (usage).
+
 ### UPDATE_NO_ROLL_FLOOR
 
 When: You ran `dockingbird update` while agents are working, and the Dockingbird that runs is too old to give its agents a new version in place. The agents, each named with the version it runs, keep it until they end; then Dockingbird switches by itself. Once the new version runs, later updates reach working agents at their stopping points.
@@ -2712,6 +2889,36 @@ Next step, as the message gives it:
 
 - dockingbird update
 - Fix it; the next command here resumes the roll.
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### CODE_BASE_DIFFERS
+
+When: A command found Dockingbird's code here put through an image of another base, or an image tagged by hand under another base's key. Nothing was written; the line names the way out.
+
+```text
+Dockingbird's code here was put through an image built for another base,
+so this image can't run it (code {code}, built for {held}; this image is {image}).
+Only an image tagged by hand under another key does this.
+Start the code store over, which removes every agent and copy here:
+dockingbird clean --all
+Or, once a release this store doesn't hold is out: dockingbird update
+```
+
+Or:
+
+```text
+The image {tag} was built for another base,
+so Dockingbird won't put its code through it.
+Only an image tagged by hand under another key does this.
+Remove the tag and run this again; Dockingbird builds the image afresh:
+docker image rm {tag}
+```
+
+Next step, as the message gives it:
+
+- dockingbird clean --all
+- docker image rm {tag}
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -3282,6 +3489,101 @@ Next step: dockingbird status
 
 Exit status: 1 (a problem Dockingbird printed).
 
+### REPO_FORGOTTEN
+
+When: You ran `dockingbird repo forget PATH`, or `dockingbird repo forget --missing`, and Dockingbird dropped that repository from this home's list. The repository's registration and the link in its checkout's `.git/config` stay: `dockingbird repo release` drops the registration.
+
+```text
+This home no longer lists {path} ({name}, {count:branch|branches}).
+Its registration and the checkout's own link stay;
+dockingbird repo release drops the registration.
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### REPO_FORGET_NOT_RECORDED
+
+When: You ran `dockingbird repo forget PATH` on a folder this home doesn't list, by that path or the real path it leads to. Nothing changed.
+
+```text
+{path} is not a repository this home lists.
+```
+
+Next step: none; it only informs.
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### REPO_FORGET_RUNNING
+
+When: You ran `dockingbird repo forget` on a repository an agent works on now. Dockingbird keeps its record until the agent stops; nothing changed.
+
+```text
+{agent} runs on {path}, so Dockingbird keeps its record.
+Stop it first: dockingbird stop {agent}
+```
+
+Next step: dockingbird stop {agent}
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### REPO_FORGET_KEPT
+
+When: You ran `dockingbird repo forget` on a repository an agent that stopped kept its copy of. Dockingbird keeps its record until `dockingbird clean NAME --yes` removes the copy, which drops it from the record at once. Under `--missing`, that repository is kept and named, and the others are forgotten.
+
+```text
+{agent}'s kept copy is on {path}, so Dockingbird keeps its record.
+Remove the copy first: dockingbird clean {agent} --yes
+```
+
+Or:
+
+```text
+{agent}'s kept copy is on {path}, so its record stays.
+```
+
+Next step, as the message gives it:
+
+- dockingbird clean {agent} --yes
+- none, where the message only informs
+
+Exit status: 0 (done) or 1 (a problem Dockingbird printed), as "When:" says.
+
+### REPO_FORGET_NOTHING_MISSING
+
+When: You ran `dockingbird repo forget --missing`, and every folder this home lists is still there. Nothing changed.
+
+```text
+Every repository this home lists is still on disk: nothing to forget.
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### REPO_FORGET_ASK
+
+When: You ran `dockingbird repo forget --missing`, and some folders this home lists are gone. Dockingbird asks before it forgets them; the answer is no unless you type y. Without a terminal to ask in, it forgets nothing and says to add `--yes`.
+
+```text
+Forget {count:repository|repositories} whose folder is gone? {paths:and} [y/N]
+```
+
+Or:
+
+```text
+Dockingbird asks before it forgets, and there is no terminal to ask in.
+To forget them: dockingbird repo forget --missing --yes
+```
+
+Next step, as the message gives it:
+
+- answer y to go on; anything else is no
+- dockingbird repo forget --missing --yes
+
+Exit status: 0 (done) or 1 (a problem Dockingbird printed), as "When:" says.
+
 ### LINK_NO_ANSWER
 
 When: Dockingbird didn't answer while it linked the branch. Nothing was linked.
@@ -3570,6 +3872,12 @@ Or:
 {name} ran as neither a Claude nor a Codex, so nothing here continues it.
 Pick another name for this {harness}.
 Or delete its copy, results and history: dockingbird clean {name} --yes
+```
+
+Or:
+
+```text
+{name} is a name for another tool's agent. Pick another name for this {harness}.
 ```
 
 Or, if you deleted that branch:
@@ -3932,23 +4240,45 @@ auto, or a count of tokens in these forms:
 See: dockingbird {command} -h
 ```
 
-Next step: dockingbird {command} -h
-
-Exit status: 2 (usage).
-
-### START_SESSION_HOURS_INVALID
-
-When: You gave `start --session-hours` (or a config's command) a value that isn't a whole number of hours from 1 to 168, such as `48`: the most the agent may run before it ends itself. Nothing was started.
+Or:
 
 ```text
-dockingbird {command}: {field} (--session-hours), the hours the agent may
-run, must be a whole number from 1 to 168, such as 48.
+dockingbird {command}: {field} (--compact-at): Antigravity takes no compact point
+in this release; drop it.
 See: dockingbird {command} -h
 ```
 
 Next step: dockingbird {command} -h
 
 Exit status: 2 (usage).
+
+### START_SESSION_HOURS_INVALID
+
+When: You gave `start --session-hours` (or a config's command) a value that isn't a whole number of hours from 0 to 8760, such as `48`: the most the agent may run before it ends itself, 0 for no time limit. Nothing was started.
+
+```text
+dockingbird {command}: {field} (--session-hours), the hours the agent may
+run, must be a whole number from 0 to 8760, such as 48.
+See: dockingbird {command} -h
+```
+
+Next step: dockingbird {command} -h
+
+Exit status: 2 (usage).
+
+### START_SESSION_HOURS_CEILING
+
+When: The hours the agent may run, from `--session-hours`, its config's `[limits]` table, the default or the life an `--as NAME` pick-up recorded, are past this home's ceiling, the setting the message names (168 hours unless set), or are 0, no time limit, under a ceiling. Ask for fewer hours, or export that setting as 0 (no ceiling) or a higher ceiling and run `dockingbird stop`, so Dockingbird starts again with it. Nothing was started.
+
+```text
+This home's ceiling refuses the hours the agent may run.
+It takes 1 to DOCKINGBIRD_CONFIG_SESSION_HOURS_MAX hours (168 unless set).
+Set that to 0 to take any hours, and 0 for no time limit.
+```
+
+Next step: none; it only informs.
+
+Exit status: 1 (a problem Dockingbird printed).
 
 ### START_WAIT_INVALID
 
@@ -4030,6 +4360,58 @@ See: dockingbird {command} -h
 Next step: dockingbird {command} -h
 
 Exit status: 2 (usage).
+
+### START_USE_EXCLUSIVE
+
+When: You gave `start --use` beside `--command`, `--config`, `--engine` or `--swarm`. The role's rendering is the start's one config and the agent joins no swarm, so drop the other option. Nothing was started.
+
+```text
+dockingbird {command}: --use renders its role's config and takes no {option}.
+See: dockingbird {command} -h
+```
+
+Next step: dockingbird {command} -h
+
+Exit status: 2 (usage).
+
+### START_USE_NEEDS_BUS
+
+When: You gave `start --use` without `--bus`. A library role started by hand runs on the bus, as the fleet engine starts it; add `--bus`. Nothing was started.
+
+```text
+dockingbird {command}: --use works only with --bus, the agent on the bus.
+See: dockingbird {command} -h
+```
+
+Next step: dockingbird {command} -h
+
+Exit status: 2 (usage).
+
+### START_USE_NEEDS_TASK
+
+When: You gave `start --use` without a task. Give the role's first task as the last word, or `--task -` to read it from standard input. Nothing was started.
+
+```text
+dockingbird {command}: --use needs a task, as the last word or with
+--task - to read it from standard input.
+See: dockingbird {command} -h
+```
+
+Next step: dockingbird {command} -h
+
+Exit status: 2 (usage).
+
+### START_USE_REFUSED
+
+When: The role you named with `start --use` is one the role library refuses, by the rule the line names: no such role in your project's `.dockingbird/roles/` or the shipped ones, a key its file may not hold, or `skills`, which only the engine copies (pass `--skills` instead). Fix the role file or name another role. Nothing was started.
+
+```text
+refused: --use {role}: {rule}
+```
+
+Next step: none; it only informs.
+
+Exit status: 1 (a problem Dockingbird printed).
 
 ### START_SEND_TO_NEEDS_ROLE
 
@@ -4465,6 +4847,14 @@ Reconnecting to {name} (still running from an earlier terminal).
   Stop this one:          dockingbird stop {name}
 ```
 
+Or:
+
+```text
+Reconnecting to {name} (still running from an earlier terminal).
+  Another Antigravity instead:  dockingbird {tool} --new
+  Stop this one:                dockingbird stop {name}
+```
+
 Next step: none; it only informs.
 
 Exit status: 0 (done).
@@ -4667,6 +5057,14 @@ Its screen is still drawing.
 Or:
 
 ```text
+This message has waited {elapsed} for {name}.
+It waits on its own open question.
+Answer it in its screen: dockingbird {tool} --as {name}
+```
+
+Or:
+
+```text
 Cleared unsent text left in {name}'s screen.
 This message had waited {elapsed}.
 ```
@@ -4691,7 +5089,7 @@ Exit status: 0 (done).
 
 ### TURN_UNSIGNALLED
 
-When: A message you or another agent sent went into a Codex agent's screen, and no sign came that its work was done: nothing was drawn after it for the time a tool takes to show it took a message, or what was drawn then stopped for that long. Dockingbird stops waiting for that one message and says which, in its own thread; the agent goes on, and sits idle when it has nothing to do.
+When: A message you or another agent sent went into a Codex agent's screen, and no sign came that its work was done: nothing was drawn after it for the time a tool takes to show it took a message, or what was drawn then stopped for that long. When nothing was drawn at all after the message's paste, Dockingbird typed no Enter, since a picker or menu may hold the screen; it empties the box, restarts the agent's tool once and types the message again. Dockingbird stops waiting for that one message and says which, in its own thread; the agent goes on, and sits idle when it has nothing to do.
 
 ```text
 No completion signal; nothing drawn for {elapsed} after the paste.
@@ -4720,6 +5118,14 @@ Or:
 ```text
 No prompt named the paste within {elapsed}; Enter was typed again,
 and the box emptied unless a person typed in it.
+```
+
+Or:
+
+```text
+Nothing drawn for {elapsed} after the paste, so no Enter was typed:
+a dialog may hold the screen.
+The tool is restarted once and the message typed again.
 ```
 
 Next step: none; it only informs.
@@ -5575,6 +5981,15 @@ Or:
 ```text
 {name} crashed {ago} ago, probably out of memory (more memory: Docker
 Desktop > Settings > Resources). Its copy is kept and may hold work:
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+Log: {log}
+```
+
+Or:
+
+```text
+{name} crashed {ago} ago, probably out of memory (more memory: Docker
+Desktop > Settings > Resources). Its copy is kept and may hold work:
 git switch {branch}, then dockingbird {subcommand} --as {name}
 Log: {log}
 ```
@@ -5645,6 +6060,7 @@ Log: {log}
 Next step, as the message gives it:
 
 - dockingbird {subcommand} --as {name}
+- dockingbird fleet why {id}
 - git switch {branch}, then dockingbird {subcommand} --as {name}
 - cd {checkout}, then dockingbird {subcommand} --as {name}
 - cd {checkout}, then git switch {branch}, then dockingbird {subcommand} --as {name}
@@ -5660,6 +6076,14 @@ If you deleted that branch, the message says `({branch}, no longer in your check
 ```text
 {name} stopped unexpectedly {ago} ago. Its work is kept:
 dockingbird {subcommand} --as {name}
+Log: {log}
+```
+
+Or:
+
+```text
+{name} stopped unexpectedly {ago} ago. Its work is kept:
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
 Log: {log}
 ```
 
@@ -5698,6 +6122,7 @@ Log: {log}
 Next step, as the message gives it:
 
 - dockingbird {subcommand} --as {name}
+- dockingbird fleet why {id}
 - git switch {branch}, then dockingbird {subcommand} --as {name}
 - cd {checkout}, then dockingbird {subcommand} --as {name}
 - cd {checkout}, then git switch {branch}, then dockingbird {subcommand} --as {name}
@@ -5713,7 +6138,17 @@ When: The agent's container stopped as it started, before any of the agent ran: 
 Start it again: dockingbird {subcommand} --as {name}
 ```
 
-Next step: dockingbird {subcommand} --as {name}
+Or:
+
+```text
+{name} didn't start: its container stopped {ago} ago, unable to run Dockingbird's code.
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Next step, as the message gives it:
+
+- dockingbird {subcommand} --as {name}
+- dockingbird fleet why {id}
 
 Exit status: 0 (done).
 
@@ -6904,7 +7339,7 @@ Exit status: 0 (done).
 
 ### SIGNIN_NEEDED
 
-When: The tool isn't signed in. Either there was no terminal to sign in on, or its sign-in screen showed and didn't finish (you quit, or never used the link). The message gives both routes: a sign-in or an API key.
+When: The tool isn't signed in. Either there was no terminal to sign in on, or its sign-in screen showed and didn't finish (you quit, or never used the link). The message gives both routes: a sign-in or an API key. For Antigravity, the one route is to sign in to `agy` on this computer, then run `dockingbird login antigravity --here`.
 
 ```text
 {harness} isn't signed in yet. Sign in first: dockingbird login {tool}
@@ -6917,10 +7352,18 @@ Or:
 Or use an API key: dockingbird login {tool} --api-key
 ```
 
+Or:
+
+```text
+Antigravity isn't signed in yet. Sign in to agy on this computer, then:
+dockingbird login antigravity --here
+```
+
 Next step, as the message gives it:
 
 - dockingbird login {tool}
 - dockingbird {tool}
+- dockingbird login antigravity --here
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -7080,7 +7523,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### LOGIN_AGENTS_RUNNING
 
-When: You ran `dockingbird login` for a tool while one of its agents is running: a Claude agent keeps Claude's sign-in fresh, and a Codex agent could put its own sign-in back, so stop it first.
+When: You ran `dockingbird login` for a tool while one of its agents is running: a Claude agent keeps Claude's sign-in fresh, and a Codex or Antigravity agent could put its own sign-in back, so stop it first.
 
 ```text
 {name} is still running and keeps Claude's sign-in fresh.
@@ -7112,6 +7555,20 @@ Or:
 
 ```text
 {names:and} are still running and could put their Codex sign-in back.
+Stop them first, by name: dockingbird stop {names:first}
+```
+
+Or:
+
+```text
+{name} is still running and could put its own Antigravity sign-in back.
+Stop it first: dockingbird stop {name}
+```
+
+Or:
+
+```text
+{names:and} are still running and could put their Antigravity sign-in back.
 Stop them first, by name: dockingbird stop {names:first}
 ```
 
@@ -7388,7 +7845,7 @@ Exit status: 0 (done).
 
 ### LOGIN_IMPORT_FORM
 
-When: You gave `login` an import form of the other tool, or two forms at once (`--here` is one of them).
+When: You gave `login` an import form of the other tool, or two forms at once (`--here` is one of them). For Antigravity, `--here` is the only form: sign in to `agy` on this computer, then run `dockingbird login antigravity --here`.
 
 ```text
 --oauth-token is Claude's.
@@ -7409,7 +7866,17 @@ Or:
 Give one of --here, --api-key, --oauth-token - and --auth-json -, not two.
 ```
 
-Next step: none; it only informs.
+Or:
+
+```text
+Antigravity signs in only from this computer's own agy sign-in.
+Sign in to agy here, then: dockingbird login antigravity --here
+```
+
+Next step, as the message gives it:
+
+- none, where the message only informs
+- dockingbird login antigravity --here
 
 Exit status: 2 (usage).
 
@@ -7453,7 +7920,7 @@ Exit status: 0 (done).
 
 ### LOGIN_HERE_NOT_FOUND
 
-When: You ran `dockingbird login claude --here` (or `codex`), and this computer has no login of that tool: sign in with Claude Code or Codex here first, or sign in for Dockingbird only with `dockingbird login claude`. When `~/.claude/settings.json` was skipped on the way (a link, or a file others may write, say), the message names it and the rule, since that file may hold your only Claude login: make it a plain file of yours (not a link) that only you can write, readable and under 64 KiB, then run it again. Nothing changed.
+When: You ran `dockingbird login claude --here` (or `codex`), and this computer has no login of that tool: sign in with Claude Code or Codex here first, or sign in for Dockingbird only with `dockingbird login claude`. When `~/.claude/settings.json` was skipped on the way (a link, or a file others may write, say), the message names it and the rule, since that file may hold your only Claude login: make it a plain file of yours (not a link) that only you can write, readable and under 64 KiB, then run it again. For `antigravity`, sign in with `agy` here first. Nothing changed.
 
 ```text
 There's no {harness} login on this computer to use. Nothing changed.
@@ -7468,6 +7935,13 @@ There's no {harness} login on this computer Dockingbird can use:
 Nothing changed.
 Make it a plain file of yours (not a link) that only you can write, readable
 and under 64 KiB, then: dockingbird login {tool} --here
+```
+
+Or:
+
+```text
+There's no {harness} login on this computer to use. Nothing changed.
+Sign in with agy here first, then: dockingbird login {tool} --here
 ```
 
 Next step, as the message gives it:
@@ -7492,7 +7966,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### LOGIN_HERE_UNAVAILABLE
 
-When: You ran `dockingbird login claude --here` (or `codex`), and the login on this computer couldn't be read: the Keychain refused or didn't answer in time (macOS may be asking you to allow it), the login file is a link or readable by others, the login has nothing Dockingbird can use, or the shell's `HOME` isn't your home folder (Dockingbird reads your login only from a shell whose `HOME` is your own). Nothing changed.
+When: You ran `dockingbird login claude --here` (or `codex`), and the login on this computer couldn't be read: the Keychain refused or didn't answer in time (macOS may be asking you to allow it), the login file is a link or readable by others, the login has nothing Dockingbird can use, or the shell's `HOME` isn't your home folder (Dockingbird reads your login only from a shell whose `HOME` is your own). For `antigravity`, the file is `agy`'s sign-in in your home folder, which must hold its refresh token. Nothing changed.
 
 ```text
 This computer's Keychain didn't give Dockingbird the {harness} login. Nothing changed.
@@ -7529,6 +8003,29 @@ HOME isn't your home folder, so Dockingbird can't read this computer's
 {harness} login from here. Nothing changed.
 From a normal shell: dockingbird login {tool} --here.
 Or sign in for Dockingbird only: dockingbird login {tool}
+```
+
+Or:
+
+```text
+This computer's {harness} login file isn't one Dockingbird reads: it must be
+a file of yours that only you can read, not a link. Nothing changed.
+Fix it, or sign in with agy again, then: dockingbird login {tool} --here
+```
+
+Or:
+
+```text
+This computer's {harness} login isn't one Dockingbird can use. Nothing changed.
+Sign in with agy here again, then: dockingbird login {tool} --here
+```
+
+Or:
+
+```text
+HOME isn't your home folder, so Dockingbird can't read this computer's
+{harness} login from here. Nothing changed.
+From a normal shell: dockingbird login {tool} --here
 ```
 
 Next step, as the message gives it:
@@ -7870,6 +8367,35 @@ The agents keep the earlier copy.
 ```
 
 Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### STATUS_SIGNIN_ANTIGRAVITY
+
+When: A line of `status` after the sign-in lines, shown once this computer has an Antigravity sign-in or agent: whether Dockingbird has a copy of this computer's `agy` sign-in, or why its last read made none. `dockingbird login antigravity --here` reads it again.
+
+```text
+Antigravity uses this computer's agy sign-in.
+```
+
+Or:
+
+```text
+Antigravity isn't signed in. Sign in to agy on this computer, then:
+dockingbird login antigravity --here
+```
+
+Or:
+
+```text
+Dockingbird couldn't copy Antigravity's sign-in {ago} ago: {why}.
+To read it again: dockingbird login antigravity --here
+```
+
+Next step, as the message gives it:
+
+- none, where the message only informs
+- dockingbird login antigravity --here
 
 Exit status: 0 (done).
 
@@ -8373,6 +8899,48 @@ Or:
 Pick it up: dockingbird {subcommand} --as {name}
 ```
 
+Or:
+
+```text
+{name} stopped with {count:commit|commits} not shared yet.
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name} stopped with {count:file|files} not committed.
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name} stopped; its copy may hold work.
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name} crashed; its copy may hold work.
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+A restart stopped {name}; its copy may hold work.
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name} stopped; it can pick up where it left off.
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
 Or, if you deleted that branch:
 
 ```text
@@ -8386,6 +8954,7 @@ Next step, as the message gives it:
 - git switch {branch}, then dockingbird {subcommand} --as {name}
 - cd {checkout}, then dockingbird {subcommand} --as {name}
 - cd {checkout}, then git switch {branch}, then dockingbird {subcommand} --as {name}
+- dockingbird fleet why {id}
 
 Exit status: 0 (done).
 
@@ -8610,7 +9179,7 @@ When: Under "Needs your attention": a running agent's last turn failed, for exam
 {name}'s last turn failed: {error}.
 Recover it: dockingbird send {name} TEXT
 It keeps what it works on and its jobs. If it fails again:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 ```
 
 Or:
@@ -8619,7 +9188,7 @@ Or:
 {name}'s last turn failed: {error}
 Recover it: dockingbird send {name} TEXT
 It keeps what it works on and its jobs. If it fails again:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 ```
 
 Or:
@@ -8628,7 +9197,7 @@ Or:
 {name}'s last turn failed; its tool gave no error text.
 Recover it: dockingbird send {name} TEXT
 It keeps what it works on and its jobs. If it fails again:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 ```
 
 Or:
@@ -8637,7 +9206,7 @@ Or:
 {name}'s last turn failed: {error}.
 It keeps its Claude token until it stops, so a send fails the same way.
 Recover it: claude setup-token, then stop it, save the token and pick it up:
-dockingbird stop {name}
+dockingbird stop {name} --for-pickup
 pbpaste | dockingbird login claude --oauth-token -
 dockingbird {subcommand} --as {name}
 ```
@@ -8648,7 +9217,7 @@ Or:
 {name}'s last turn failed: {error}
 It keeps its Claude token until it stops, so a send fails the same way.
 Recover it: claude setup-token, then stop it, save the token and pick it up:
-dockingbird stop {name}
+dockingbird stop {name} --for-pickup
 pbpaste | dockingbird login claude --oauth-token -
 dockingbird {subcommand} --as {name}
 ```
@@ -8659,8 +9228,41 @@ Or:
 {name}'s last turn failed; its tool gave no error text.
 It keeps its Claude token until it stops, so a send fails the same way.
 Recover it: claude setup-token, then stop it, save the token and pick it up:
-dockingbird stop {name}
+dockingbird stop {name} --for-pickup
 pbpaste | dockingbird login claude --oauth-token -
+dockingbird {subcommand} --as {name}
+```
+
+Or:
+
+```text
+{name}'s last turn failed: {error}.
+Its API key was refused, so a send fails the same way until a new key is saved.
+Recover it: make a new API key, then stop it, save the key and pick it up:
+dockingbird stop {name} --for-pickup
+dockingbird login claude --api-key
+dockingbird {subcommand} --as {name}
+```
+
+Or:
+
+```text
+{name}'s last turn failed: {error}
+Its API key was refused, so a send fails the same way until a new key is saved.
+Recover it: make a new API key, then stop it, save the key and pick it up:
+dockingbird stop {name} --for-pickup
+dockingbird login claude --api-key
+dockingbird {subcommand} --as {name}
+```
+
+Or:
+
+```text
+{name}'s last turn failed; its tool gave no error text.
+Its API key was refused, so a send fails the same way until a new key is saved.
+Recover it: make a new API key, then stop it, save the key and pick it up:
+dockingbird stop {name} --for-pickup
+dockingbird login claude --api-key
 dockingbird {subcommand} --as {name}
 ```
 
@@ -8671,7 +9273,7 @@ Or:
 It keeps its Claude token until it stops, so a send fails the same way.
 Recover it: renew Claude's login here, which Dockingbird follows
 (run claude here once, or your account tool), then stop it and pick it up:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 ```
 
 Or:
@@ -8681,7 +9283,7 @@ Or:
 It keeps its Claude token until it stops, so a send fails the same way.
 Recover it: renew Claude's login here, which Dockingbird follows
 (run claude here once, or your account tool), then stop it and pick it up:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 ```
 
 Or:
@@ -8691,7 +9293,7 @@ Or:
 It keeps its Claude token until it stops, so a send fails the same way.
 Recover it: renew Claude's login here, which Dockingbird follows
 (run claude here once, or your account tool), then stop it and pick it up:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 ```
 
 Or:
@@ -8700,7 +9302,7 @@ Or:
 {name}'s last turn failed ({error_class}): {error}.
 Recover it: dockingbird send {name} TEXT
 It keeps what it works on and its jobs. If it fails again:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 ```
 
 Or:
@@ -8709,7 +9311,7 @@ Or:
 {name}'s last turn failed ({error_class}): {error}
 Recover it: dockingbird send {name} TEXT
 It keeps what it works on and its jobs. If it fails again:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 ```
 
 Or:
@@ -8718,7 +9320,7 @@ Or:
 {name}'s last turn failed ({error_class}); its tool gave no error text.
 Recover it: dockingbird send {name} TEXT
 It keeps what it works on and its jobs. If it fails again:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 ```
 
 Or:
@@ -8727,7 +9329,7 @@ Or:
 {name}'s last turn failed ({error_class}): {error}.
 It keeps its Claude token until it stops, so a send fails the same way.
 Recover it: claude setup-token, then stop it, save the token and pick it up:
-dockingbird stop {name}
+dockingbird stop {name} --for-pickup
 pbpaste | dockingbird login claude --oauth-token -
 dockingbird {subcommand} --as {name}
 ```
@@ -8738,7 +9340,7 @@ Or:
 {name}'s last turn failed ({error_class}): {error}
 It keeps its Claude token until it stops, so a send fails the same way.
 Recover it: claude setup-token, then stop it, save the token and pick it up:
-dockingbird stop {name}
+dockingbird stop {name} --for-pickup
 pbpaste | dockingbird login claude --oauth-token -
 dockingbird {subcommand} --as {name}
 ```
@@ -8749,8 +9351,41 @@ Or:
 {name}'s last turn failed ({error_class}); its tool gave no error text.
 It keeps its Claude token until it stops, so a send fails the same way.
 Recover it: claude setup-token, then stop it, save the token and pick it up:
-dockingbird stop {name}
+dockingbird stop {name} --for-pickup
 pbpaste | dockingbird login claude --oauth-token -
+dockingbird {subcommand} --as {name}
+```
+
+Or:
+
+```text
+{name}'s last turn failed ({error_class}): {error}.
+Its API key was refused, so a send fails the same way until a new key is saved.
+Recover it: make a new API key, then stop it, save the key and pick it up:
+dockingbird stop {name} --for-pickup
+dockingbird login claude --api-key
+dockingbird {subcommand} --as {name}
+```
+
+Or:
+
+```text
+{name}'s last turn failed ({error_class}): {error}
+Its API key was refused, so a send fails the same way until a new key is saved.
+Recover it: make a new API key, then stop it, save the key and pick it up:
+dockingbird stop {name} --for-pickup
+dockingbird login claude --api-key
+dockingbird {subcommand} --as {name}
+```
+
+Or:
+
+```text
+{name}'s last turn failed ({error_class}); its tool gave no error text.
+Its API key was refused, so a send fails the same way until a new key is saved.
+Recover it: make a new API key, then stop it, save the key and pick it up:
+dockingbird stop {name} --for-pickup
+dockingbird login claude --api-key
 dockingbird {subcommand} --as {name}
 ```
 
@@ -8761,7 +9396,7 @@ Or:
 It keeps its Claude token until it stops, so a send fails the same way.
 Recover it: renew Claude's login here, which Dockingbird follows
 (run claude here once, or your account tool), then stop it and pick it up:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 ```
 
 Or:
@@ -8771,7 +9406,7 @@ Or:
 It keeps its Claude token until it stops, so a send fails the same way.
 Recover it: renew Claude's login here, which Dockingbird follows
 (run claude here once, or your account tool), then stop it and pick it up:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 ```
 
 Or:
@@ -8781,14 +9416,273 @@ Or:
 It keeps its Claude token until it stops, so a send fails the same way.
 Recover it: renew Claude's login here, which Dockingbird follows
 (run claude here once, or your account tool), then stop it and pick it up:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
+```
+
+Or:
+
+```text
+{name}'s last turn failed: {error}.
+Recover it: dockingbird send {name} TEXT
+It keeps what it works on and its jobs. If it fails again:
+dockingbird stop {name} --for-pickup
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed: {error}
+Recover it: dockingbird send {name} TEXT
+It keeps what it works on and its jobs. If it fails again:
+dockingbird stop {name} --for-pickup
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed; its tool gave no error text.
+Recover it: dockingbird send {name} TEXT
+It keeps what it works on and its jobs. If it fails again:
+dockingbird stop {name} --for-pickup
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed: {error}.
+It keeps its Claude token until it stops, so a send fails the same way.
+Recover it: claude setup-token, then stop it and save the token:
+dockingbird stop {name} --for-pickup
+pbpaste | dockingbird login claude --oauth-token -
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed: {error}
+It keeps its Claude token until it stops, so a send fails the same way.
+Recover it: claude setup-token, then stop it and save the token:
+dockingbird stop {name} --for-pickup
+pbpaste | dockingbird login claude --oauth-token -
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed; its tool gave no error text.
+It keeps its Claude token until it stops, so a send fails the same way.
+Recover it: claude setup-token, then stop it and save the token:
+dockingbird stop {name} --for-pickup
+pbpaste | dockingbird login claude --oauth-token -
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed: {error}.
+Its API key was refused, so a send fails the same way until a new key is saved.
+Recover it: make a new API key, then stop it and save the key:
+dockingbird stop {name} --for-pickup
+dockingbird login claude --api-key
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed: {error}
+Its API key was refused, so a send fails the same way until a new key is saved.
+Recover it: make a new API key, then stop it and save the key:
+dockingbird stop {name} --for-pickup
+dockingbird login claude --api-key
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed; its tool gave no error text.
+Its API key was refused, so a send fails the same way until a new key is saved.
+Recover it: make a new API key, then stop it and save the key:
+dockingbird stop {name} --for-pickup
+dockingbird login claude --api-key
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed: {error}.
+It keeps its Claude token until it stops, so a send fails the same way.
+Recover it: renew Claude's login here, which Dockingbird follows
+(run claude here once, or your account tool), then stop it:
+dockingbird stop {name} --for-pickup
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed: {error}
+It keeps its Claude token until it stops, so a send fails the same way.
+Recover it: renew Claude's login here, which Dockingbird follows
+(run claude here once, or your account tool), then stop it:
+dockingbird stop {name} --for-pickup
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed; its tool gave no error text.
+It keeps its Claude token until it stops, so a send fails the same way.
+Recover it: renew Claude's login here, which Dockingbird follows
+(run claude here once, or your account tool), then stop it:
+dockingbird stop {name} --for-pickup
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed ({error_class}): {error}.
+Recover it: dockingbird send {name} TEXT
+It keeps what it works on and its jobs. If it fails again:
+dockingbird stop {name} --for-pickup
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed ({error_class}): {error}
+Recover it: dockingbird send {name} TEXT
+It keeps what it works on and its jobs. If it fails again:
+dockingbird stop {name} --for-pickup
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed ({error_class}); its tool gave no error text.
+Recover it: dockingbird send {name} TEXT
+It keeps what it works on and its jobs. If it fails again:
+dockingbird stop {name} --for-pickup
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed ({error_class}): {error}.
+It keeps its Claude token until it stops, so a send fails the same way.
+Recover it: claude setup-token, then stop it and save the token:
+dockingbird stop {name} --for-pickup
+pbpaste | dockingbird login claude --oauth-token -
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed ({error_class}): {error}
+It keeps its Claude token until it stops, so a send fails the same way.
+Recover it: claude setup-token, then stop it and save the token:
+dockingbird stop {name} --for-pickup
+pbpaste | dockingbird login claude --oauth-token -
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed ({error_class}); its tool gave no error text.
+It keeps its Claude token until it stops, so a send fails the same way.
+Recover it: claude setup-token, then stop it and save the token:
+dockingbird stop {name} --for-pickup
+pbpaste | dockingbird login claude --oauth-token -
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed ({error_class}): {error}.
+Its API key was refused, so a send fails the same way until a new key is saved.
+Recover it: make a new API key, then stop it and save the key:
+dockingbird stop {name} --for-pickup
+dockingbird login claude --api-key
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed ({error_class}): {error}
+Its API key was refused, so a send fails the same way until a new key is saved.
+Recover it: make a new API key, then stop it and save the key:
+dockingbird stop {name} --for-pickup
+dockingbird login claude --api-key
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed ({error_class}); its tool gave no error text.
+Its API key was refused, so a send fails the same way until a new key is saved.
+Recover it: make a new API key, then stop it and save the key:
+dockingbird stop {name} --for-pickup
+dockingbird login claude --api-key
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed ({error_class}): {error}.
+It keeps its Claude token until it stops, so a send fails the same way.
+Recover it: renew Claude's login here, which Dockingbird follows
+(run claude here once, or your account tool), then stop it:
+dockingbird stop {name} --for-pickup
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed ({error_class}): {error}
+It keeps its Claude token until it stops, so a send fails the same way.
+Recover it: renew Claude's login here, which Dockingbird follows
+(run claude here once, or your account tool), then stop it:
+dockingbird stop {name} --for-pickup
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s last turn failed ({error_class}); its tool gave no error text.
+It keeps its Claude token until it stops, so a send fails the same way.
+Recover it: renew Claude's login here, which Dockingbird follows
+(run claude here once, or your account tool), then stop it:
+dockingbird stop {name} --for-pickup
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
 ```
 
 Next step, as the message gives it:
 
 - dockingbird send {name} TEXT
 - claude setup-token
-- dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+- dockingbird stop {name} --for-pickup
+- dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 
 Exit status: 0 (done).
 
@@ -9025,44 +9919,62 @@ Or:
 Or:
 
 ```text
-  {label}   failed: {error}.   {options}   Recover it: claude setup-token, then dockingbird stop {name}
+  {label}   failed: {error}.   {options}   Recover it: claude setup-token, then dockingbird stop {name} --for-pickup
 ```
 
 Or:
 
 ```text
-  {label}   failed: {error}   {options}   Recover it: claude setup-token, then dockingbird stop {name}
+  {label}   failed: {error}   {options}   Recover it: claude setup-token, then dockingbird stop {name} --for-pickup
 ```
 
 Or:
 
 ```text
-  {label}   failed, no error text from its tool.   {options}   Recover it: claude setup-token, then dockingbird stop {name}
+  {label}   failed, no error text from its tool.   {options}   Recover it: claude setup-token, then dockingbird stop {name} --for-pickup
 ```
 
 Or:
 
 ```text
-  {label}   failed: {error}.   {options}   Recover it: renew Claude's login here, then dockingbird stop {name}
+  {label}   failed: {error}.   {options}   Recover it: renew Claude's login here, then dockingbird stop {name} --for-pickup
 ```
 
 Or:
 
 ```text
-  {label}   failed: {error}   {options}   Recover it: renew Claude's login here, then dockingbird stop {name}
+  {label}   failed: {error}   {options}   Recover it: renew Claude's login here, then dockingbird stop {name} --for-pickup
 ```
 
 Or:
 
 ```text
-  {label}   failed, no error text from its tool.   {options}   Recover it: renew Claude's login here, then dockingbird stop {name}
+  {label}   failed, no error text from its tool.   {options}   Recover it: renew Claude's login here, then dockingbird stop {name} --for-pickup
+```
+
+Or:
+
+```text
+  {label}   failed: {error}.   {options}   Recover it: a new API key, then dockingbird stop {name} --for-pickup
+```
+
+Or:
+
+```text
+  {label}   failed: {error}   {options}   Recover it: a new API key, then dockingbird stop {name} --for-pickup
+```
+
+Or:
+
+```text
+  {label}   failed, no error text from its tool.   {options}   Recover it: a new API key, then dockingbird stop {name} --for-pickup
 ```
 
 Next step, as the message gives it:
 
 - dockingbird send {name} TEXT
 - claude setup-token
-- dockingbird stop {name}
+- dockingbird stop {name} --for-pickup
 
 Exit status: 0 (done).
 
@@ -9145,6 +10057,24 @@ Or:
 Or:
 
 ```text
+  {label}   stopped, {count:commit|commits} not shared yet: the fleet engine's agent; its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+  {label}   stopped, {count:file|files} not committed: the fleet engine's agent; its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+  {label}   stopped, may hold work: the fleet engine's agent; its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
   {label}   stopped, {count:commit|commits} not shared yet: git switch {branch}, then dockingbird {subcommand} --as {name}
 ```
 
@@ -9205,6 +10135,7 @@ Or, if you deleted that branch:
 Next step, as the message gives it:
 
 - dockingbird {subcommand} --as {name}
+- dockingbird fleet why {id}
 - git switch {branch}, then dockingbird {subcommand} --as {name}
 - cd {checkout}, then dockingbird {subcommand} --as {name}
 - cd {checkout}, then git switch {branch}, then dockingbird {subcommand} --as {name}
@@ -9221,6 +10152,12 @@ One row of a table; its cells line up with the rows around it.
 
 ```text
   {label}   restart stopped it, may hold work: dockingbird {subcommand} --as {name}
+```
+
+Or:
+
+```text
+  {label}   restart stopped it, may hold work: the fleet engine's agent; its state and next step: dockingbird fleet why {id}
 ```
 
 Or:
@@ -9250,6 +10187,7 @@ Or, if you deleted that branch:
 Next step, as the message gives it:
 
 - dockingbird {subcommand} --as {name}
+- dockingbird fleet why {id}
 - git switch {branch}, then dockingbird {subcommand} --as {name}
 - cd {checkout}, then dockingbird {subcommand} --as {name}
 - cd {checkout}, then git switch {branch}, then dockingbird {subcommand} --as {name}
@@ -9266,6 +10204,12 @@ One row of a table; its cells line up with the rows around it.
 
 ```text
   {label}   crashed, its copy may hold work: dockingbird {subcommand} --as {name}
+```
+
+Or:
+
+```text
+  {label}   crashed, its copy may hold work: the fleet engine's agent; its state and next step: dockingbird fleet why {id}
 ```
 
 Or:
@@ -9295,6 +10239,7 @@ Or, if you deleted that branch:
 Next step, as the message gives it:
 
 - dockingbird {subcommand} --as {name}
+- dockingbird fleet why {id}
 - git switch {branch}, then dockingbird {subcommand} --as {name}
 - cd {checkout}, then dockingbird {subcommand} --as {name}
 - cd {checkout}, then git switch {branch}, then dockingbird {subcommand} --as {name}
@@ -9815,6 +10760,34 @@ Next step: none; it only informs.
 
 Exit status: 0 (done).
 
+### DETAIL_ASKS
+
+When: In `status NAME`: the agent waits for answers to questions it asked you, counted as its `status` row counts them. `dockingbird questions` lists them and `dockingbird answer` answers one.
+
+One row of a table; its cells line up with the rows around it.
+
+```text
+  asks you   {count:question|questions}, see them: dockingbird questions
+```
+
+Next step: dockingbird questions
+
+Exit status: 0 (done).
+
+### DETAIL_QUESTION
+
+When: In `status NAME`: a question the agent's tool asked (a choice or a plan to approve) is open in its screen, and messages to the agent wait until it closes. Open the screen with the command the row names and answer it there, or press Esc to dismiss it.
+
+One row of a table; its cells line up with the rows around it.
+
+```text
+  question   open in its screen for {elapsed}, answer it there: dockingbird {tool} --as {name}
+```
+
+Next step: dockingbird {tool} --as {name}
+
+Exit status: 0 (done).
+
 ### DETAIL_REFUSED
 
 When: In `status NAME`: a share of this agent that Dockingbird refused or has not settled yet, one row each, oldest first: its status and the reason Dockingbird recorded (a stale share was based on a commit that is no longer the branch's head), the commit it sent and the head it was checked against.
@@ -9992,6 +10965,12 @@ Or:
 Or:
 
 ```text
+  the fleet engine's agent   dockingbird fleet why {id}
+```
+
+Or:
+
+```text
   pick it up   git switch {branch}, then dockingbird {subcommand} --as {name}
 ```
 
@@ -10022,19 +11001,49 @@ Or:
 Or:
 
 ```text
-  recover   dockingbird send {name} TEXT, or dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+  recover   dockingbird send {name} TEXT, or dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 ```
 
 Or:
 
 ```text
-  recover   claude setup-token, then dockingbird stop {name}, then pbpaste | dockingbird login claude --oauth-token -, then dockingbird {subcommand} --as {name}
+  recover   claude setup-token, then dockingbird stop {name} --for-pickup, then pbpaste | dockingbird login claude --oauth-token -, then dockingbird {subcommand} --as {name}
 ```
 
 Or:
 
 ```text
-  recover   renew Claude's login here, then dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+  recover   renew Claude's login here, then dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
+```
+
+Or:
+
+```text
+  recover   a new API key, then dockingbird stop {name} --for-pickup, then dockingbird login claude --api-key, then dockingbird {subcommand} --as {name}
+```
+
+Or:
+
+```text
+  recover   dockingbird send {name} TEXT, or dockingbird stop {name} --for-pickup; the fleet engine's agent; its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+  recover   claude setup-token, then dockingbird stop {name} --for-pickup, then pbpaste | dockingbird login claude --oauth-token -; the fleet engine's agent; its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+  recover   renew Claude's login here, then dockingbird stop {name} --for-pickup; the fleet engine's agent; its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+  recover   a new API key, then dockingbird stop {name} --for-pickup, then dockingbird login claude --api-key; the fleet engine's agent; its state and next step: dockingbird fleet why {id}
 ```
 
 Or, if you deleted that branch:
@@ -10047,12 +11056,14 @@ Next step, as the message gives it:
 
 - dockingbird {tool} --as {name}
 - dockingbird {subcommand} --as {name}
+- dockingbird fleet why {id}
 - git switch {branch}, then dockingbird {subcommand} --as {name}
 - cd {checkout}, then dockingbird {subcommand} --as {name}
 - cd {checkout}, then git switch {branch}, then dockingbird {subcommand} --as {name}
 - dockingbird send {name} TEXT
 - claude setup-token
-- dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+- dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
+- dockingbird stop {name} --for-pickup
 
 Exit status: 0 (done).
 
@@ -10350,7 +11361,7 @@ Exit status: 0 (done).
 
 ### STATUS_UPDATE_STRAGGLERS
 
-When: `dockingbird status` after a new version took over while some agents kept another one, each named with the version it runs. Agents that can still take it do so at their next stopping point, or keep theirs until they end; agents that couldn't restart on it keep theirs until they end, and `dockingbird update` asks them again; agents at a terminal keep theirs until it closes; agents that run a newer version keep theirs until they end; agents that couldn't take it keep theirs until they end, and `dockingbird update` asks them again; agents Dockingbird couldn't ask keep theirs until they end, and `dockingbird update` asks them again. A line goes once its agents end or take the new version.
+When: `dockingbird status` after a new version took over while some agents kept another one, each named with the version it runs. Agents that can still take it do so at their next stopping point, or keep theirs until they end; agents that couldn't restart on it keep theirs until they end, and `dockingbird update` asks them again; agents at a terminal keep theirs until it closes; agents that run a newer version keep theirs until they end; agents that couldn't take it keep theirs until they end, and `dockingbird update` asks them again; agents Dockingbird couldn't ask keep theirs until they end, and `dockingbird update` asks them again. Agents that were asked the most times Dockingbird asks and never finished the hand-over need the host fixed first; an agent that couldn't restart on it for a reason says the reason. A line goes once its agents end or take the new version.
 
 ```text
 Dockingbird {new} is in place.
@@ -10377,6 +11388,40 @@ Or:
 ```text
 Dockingbird {new} is in place.
 {runs} couldn't restart on it, so it keeps its own until it ends.
+To try again: dockingbird update
+```
+
+Or:
+
+```text
+Dockingbird {new} is in place.
+{runs:and} were asked {n} times to restart on it,
+but no Dockingbird finished the hand-over; they keep theirs until they end.
+Fix the host, then: dockingbird update
+```
+
+Or:
+
+```text
+Dockingbird {new} is in place.
+{runs} was asked {n} times to restart on it,
+but no Dockingbird finished the hand-over; it keeps its own until it ends.
+Fix the host, then: dockingbird update
+```
+
+Or:
+
+```text
+Dockingbird {new} is in place.
+{runs:and} couldn't restart on it ({reason}), so they keep theirs until they end.
+To try again: dockingbird update
+```
+
+Or:
+
+```text
+Dockingbird {new} is in place.
+{runs} couldn't restart on it ({reason}), so it keeps its own until it ends.
 To try again: dockingbird update
 ```
 
@@ -10454,10 +11499,10 @@ When: `dockingbird status` when an agent's browser or proxy still runs an older 
 ```text
 {name}'s {sidecars:and} run Dockingbird {old} since {name} started; they take {new} at {name}'s next start.
 To take {new} now:
-dockingbird stop {name}, then start the agent again
+dockingbird stop {name} --for-pickup, then start it again with --as {name}
 ```
 
-Next step: dockingbird stop {name}, then start the agent again
+Next step: dockingbird stop {name} --for-pickup, then start it again with --as {name}
 
 Exit status: 0 (done).
 
@@ -10475,13 +11520,13 @@ Or:
 ```text
 {name}'s {process} (process {pid}) runs Dockingbird {old}; this home runs {new}.
 It takes {new} when {name} starts again:
-dockingbird stop {name}, then start the agent again
+dockingbird stop {name} --for-pickup, then start it again with --as {name}
 ```
 
 Next step, as the message gives it:
 
 - If it stays on {old}, restart it.
-- dockingbird stop {name}, then start the agent again
+- dockingbird stop {name} --for-pickup, then start it again with --as {name}
 
 Exit status: 0 (done).
 
@@ -10491,6 +11536,36 @@ When: One agent inside a line of `dockingbird status` about an update, with the 
 
 ```text
 {name} on {version}
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### STATUS_UPDATE_SUPERSEDED
+
+When: `dockingbird status` while an update runs that replaced an earlier update before that one ended, as when `dockingbird update` ran again for a newer version. The earlier update ends there; the line goes once the newer one ends.
+
+```text
+The update to Dockingbird {old} was replaced by the update to {new} before it ended.
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### STATUS_UPDATE_DEFERRED
+
+When: `dockingbird status` after an update that kept the agents' base ended while an agent was in a turn: the agent, named with the version it runs, takes the new version by itself when its turn ends. The line goes once it has, or once it ends.
+
+```text
+{name} on Dockingbird {version} takes {new} at its next turn's end.
+```
+
+Or:
+
+```text
+{name} takes Dockingbird {new} at its next turn's end.
 ```
 
 Next step: none; it only informs.
@@ -10541,10 +11616,17 @@ Or:
   {repo} ({branch})   the last start failed {ago} ago: {why}. Try again: dockingbird {subcommand} --as {agent}
 ```
 
+Or:
+
+```text
+  {repo} ({branch})   the last start failed {ago} ago: {why}. It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
 Next step, as the message gives it:
 
 - dockingbird {subcommand}
 - dockingbird {subcommand} --as {agent}
+- dockingbird fleet why {id}
 
 Exit status: 0 (done).
 
@@ -10812,10 +11894,11 @@ When: You ran `dockingbird set NAME --switch-code` for an agent at a terminal. S
 
 ```text
 {name} runs at a terminal, which keeps its Dockingbird until it closes.
-Stop it: dockingbird stop {name}
+It takes the version installed here when it starts again:
+dockingbird stop {name} --for-pickup, then start it again with --as {name}
 ```
 
-Next step: dockingbird stop {name}
+Next step: dockingbird stop {name} --for-pickup, then start it again with --as {name}
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -10833,12 +11916,28 @@ Exit status: 2 (usage).
 
 ### SWITCH_NO_SPEC
 
-When: You ran `dockingbird set NAME --switch-code KEY` with a key that changes Dockingbird's engine. Taking such a key restarts the agent in place and keeps its conversation, which needs the note Dockingbird keeps of how the agent started; there is none for this agent's start (it started before Dockingbird kept one), so nothing was asked. The agent keeps the version it runs until it ends, and its next start runs the version installed here.
+When: You ran `dockingbird set NAME --switch-code KEY` with a key that changes Dockingbird's engine. Taking such a key restarts the agent in place and keeps its conversation, which needs the note Dockingbird keeps of how the agent started; there is none for this agent's start (it started before Dockingbird kept one), the one kept is an earlier agent's of the same name, or it can't be read whole (damaged, or written by a later release), so nothing was asked. The agent keeps the version it runs until it ends, and its next start runs the version installed here.
 
 ```text
 {name} can't take Dockingbird {key}: it changes Dockingbird's engine, and
 {name} started before Dockingbird could restart an agent in place. It keeps
 {version} until it ends.
+```
+
+Or:
+
+```text
+{name} can't take Dockingbird {key}: it changes Dockingbird's engine, and
+the record of how {name} started is an earlier agent's of that name.
+It keeps {version} until it ends.
+```
+
+Or:
+
+```text
+{name} can't take Dockingbird {key}: it changes Dockingbird's engine, and
+Dockingbird can't read the record of how {name} started.
+It keeps {version} until it ends.
 ```
 
 Next step: none; it only informs.
@@ -10879,7 +11978,7 @@ When: You ran `dockingbird set` for a Codex agent you work with at a terminal, w
 ```text
 {name} runs at a terminal, where Codex takes no command for a change:
 it applies at its next pick-up. Pick it up with it:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name} -- {words}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name} -- {words}
 ```
 
 Or:
@@ -10887,7 +11986,7 @@ Or:
 ```text
 {name} runs at a terminal, where Codex takes no command for a change:
 auto is Codex's own default, which its next pick-up runs with:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 ```
 
 Or:
@@ -10895,7 +11994,7 @@ Or:
 ```text
 {name} runs at a terminal, where Codex takes no command for a change:
 it applies at its next pick-up. Pick it up with it:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name} --harness-config {path}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name} --harness-config {path}
 ```
 
 Or:
@@ -10903,15 +12002,58 @@ Or:
 ```text
 {name} runs at a terminal, where Codex takes no command for a change:
 it applies at its next pick-up. Pick it up with it:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name} --harness-config {path} -- {words}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name} --harness-config {path} -- {words}
 ```
 
 Next step, as the message gives it:
 
-- dockingbird stop {name}, then dockingbird {subcommand} --as {name} -- {words}
-- dockingbird stop {name}, then dockingbird {subcommand} --as {name}
-- dockingbird stop {name}, then dockingbird {subcommand} --as {name} --harness-config {path}
-- dockingbird stop {name}, then dockingbird {subcommand} --as {name} --harness-config {path} -- {words}
+- dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name} -- {words}
+- dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
+- dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name} --harness-config {path}
+- dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name} --harness-config {path} -- {words}
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### SET_ANTIGRAVITY_TERMINAL
+
+When: You ran `dockingbird set` for an Antigravity agent you work with at a terminal, where Antigravity takes no typed command for a change and reads its harness config file only as it starts. The line names the pick-up that applies it: stop the agent, then pick it up with Antigravity's own flags (`--model`, `--effort`) after `--`, and with `--harness-config` and that file when you gave one.
+
+```text
+{name} runs at a terminal, where Antigravity takes no command for a change:
+it applies at its next pick-up. Pick it up with it:
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name} -- {words}
+```
+
+Or:
+
+```text
+{name} runs at a terminal, where Antigravity takes no command for a change:
+it applies at its next pick-up. Pick it up with it:
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
+```
+
+Or:
+
+```text
+{name} runs at a terminal, where Antigravity takes no command for a change:
+it applies at its next pick-up. Pick it up with it:
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name} --harness-config {path}
+```
+
+Or:
+
+```text
+{name} runs at a terminal, where Antigravity takes no command for a change:
+it applies at its next pick-up. Pick it up with it:
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name} --harness-config {path} -- {words}
+```
+
+Next step, as the message gives it:
+
+- dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name} -- {words}
+- dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
+- dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name} --harness-config {path}
+- dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name} --harness-config {path} -- {words}
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -10979,6 +12121,13 @@ Or:
 ```text
 The compact point must be auto, or a count of tokens in these forms:
 600000, 600k, 1M, or 600 for 600 thousand.
+See: dockingbird set -h
+```
+
+Or:
+
+```text
+Antigravity takes no compact point in this release; drop --compact-at.
 See: dockingbird set -h
 ```
 
@@ -12295,7 +13444,7 @@ Exit status: 0 (done).
 
 ### CONNECT_ARGUMENTS_REQUIRED
 
-When: You ran `dockingbird connect` without the GitHub repo, the database or the folder and the name it needs, or without a reviewed JSON file, or with both the GitHub repo and the reviewed file, or with `--database` or `--folder` and another of the forms, or with both `--agent` and `--key`, or with `--folder` and `--to`: a folder reaches an agent only when the agent starts, so connect it without `--to` and name it in the agent's config. The message shows what to type.
+When: You ran `dockingbird connect` without the GitHub repo, the database or the folder and the name it needs, or without a reviewed JSON file, or with both the GitHub repo and the reviewed file, or with `--database` or `--folder` and another of the forms, or with both `--agent` and `--key`, or with `--folder` and `--to`: a folder reaches an agent only when the agent starts, so connect it without `--to` and name it in the agent's config; or with `--pulls` and no `--base`: a pull request needs a base branch it may be opened against. The message shows what to type.
 
 ```text
 Inside the repo, use dockingbird connect NAME --github OWNER/REPO,
@@ -12329,6 +13478,13 @@ Or:
 ```text
 A folder reaches an agent only when it starts.
 Connect it without --to, and name it in a config.
+```
+
+Or:
+
+```text
+Use --pulls with one --base PATTERN at least: a branch pull requests may
+be opened against.
 ```
 
 Next step, as the message gives it:
@@ -12904,6 +14060,128 @@ Next step: none; it only informs.
 
 Exit status: 2 (usage).
 
+### CONNECT_GITHUB_PATTERN_INVALID
+
+When: A value after `--push-to`, `--base` or `--merge-into` isn't a branch name, nor a prefix that ends in `/`, `-`, `.` or `_` followed by one `*`; or a value is given twice to the same option; or one option has more values than a connection keeps. `*` alone and `m*` are refused, so no pattern matches `main` but `main` itself. Nothing is asked or saved.
+
+```text
+{option} {value} is no branch pattern. Use a branch name (feat/x),
+or a prefix ending in /, -, . or _ followed by * (feat/*).
+```
+
+Or:
+
+```text
+{option} {value} is given twice. Give each once.
+```
+
+Or:
+
+```text
+{option} takes at most {count} values.
+```
+
+Next step: none; it only informs.
+
+Exit status: 2 (usage).
+
+### CONNECT_GITHUB_TOKEN
+
+When: You ran `dockingbird connect NAME --github OWNER/REPO --pulls` at a terminal: Dockingbird asks for the GitHub token its agents' pull requests go through, without showing what you type. Without a terminal it reads the token from stdin.
+
+```text
+GitHub token for {repo}:
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### CONNECT_GITHUB_TOKEN_SHORT
+
+When: The token you gave `connect --pulls` is empty, too long, or has a space, a control character or a character outside ASCII, which no GitHub token has: one newline at its end is dropped, any other is refused. Copy the token again. Nothing is saved.
+
+```text
+A GitHub token cannot be empty.
+Run this again and give the token.
+```
+
+Or:
+
+```text
+Dockingbird can't send that token: it must be at most {limit} of letters,
+digits and punctuation, with no space.
+Copy the token again, then run this again.
+```
+
+Next step, as the message gives it:
+
+- Run this again and give the token.
+- Copy the token again, then run this again.
+
+Exit status: 2 (usage).
+
+### CONNECT_GITHUB_PULLS_DONE
+
+When: After `connect --pulls` connected the repo: the token passed Dockingbird's check of the repo and is kept in Dockingbird's own store, never in a file of yours, until you disconnect the connection.
+
+```text
+Dockingbird keeps the token for {repo}'s pull requests
+until you disconnect.
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### CONNECT_GITHUB_PULLS_REFUSED
+
+When: Dockingbird checked the token from its container, through the same path its agents' pull requests take, and GitHub didn't let it read the repo and its pull requests with push rights: GitHub couldn't be reached, refused the token, gave it no push right, answered for the repo under another name, or refused the check. The connection is removed again; fix what the message names and run connect again.
+
+```text
+Dockingbird couldn't reach GitHub's API from its container.
+Check this computer's network, then run this again.
+```
+
+Or:
+
+```text
+GitHub refused the token for {repo}.
+Make one that may read and write {repo}'s pull requests and contents.
+Then run this again.
+```
+
+Or:
+
+```text
+The token can read {repo} but not push to it.
+Give it Contents and Pull requests read and write on {repo}.
+Then run this again.
+```
+
+Or:
+
+```text
+GitHub answers for {repo} under another name: was it renamed or moved?
+Use its name now after --github.
+Then run this again.
+```
+
+Or:
+
+```text
+GitHub refused Dockingbird's check of {repo}.
+Check the token and the repo's name.
+Then run this again.
+```
+
+Next step, as the message gives it:
+
+- Check this computer's network, then run this again.
+- Then run this again.
+
+Exit status: 1 (a problem Dockingbird printed).
+
 ### CONNECT_KEY_UNREADABLE
 
 When: The key file `--key` names (or one a reviewed catalog names) is missing, is a link, a folder or a pipe, can be read by someone else, is inside Dockingbird's own folder, or isn't text. Dockingbird shows nothing of its content.
@@ -13095,7 +14373,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### CONNECT_KEY_CHANGED
 
-When: You ran `dockingbird connect` again, and the key file it names now has a different key than the copy Dockingbird keeps, such as a key made again at the same path. Dockingbird keeps the copy it has; to use the new key, disconnect the connection, then connect it again. For a database, you ran `dockingbird connect NAME --database URL --password` again with a password other than the one Dockingbird keeps for the role, such as a new one after you changed it on the server: Dockingbird keeps the one it has, so the agents' queries still use it. Disconnect the connection, then connect it again with `--password`. For a vault, you ran `dockingbird connect NAME --vault gopass` again with the same logins and a passphrase other than the one Dockingbird keeps for its store, such as a new one after you changed it in gopass: Dockingbird keeps the one it has. Disconnect the connection, then connect it again.
+When: You ran `dockingbird connect` again, and the key file it names now has a different key than the copy Dockingbird keeps, such as a key made again at the same path. Dockingbird keeps the copy it has; to use the new key, disconnect the connection, then connect it again. For a database, you ran `dockingbird connect NAME --database URL --password` again with a password other than the one Dockingbird keeps for the role, such as a new one after you changed it on the server: Dockingbird keeps the one it has, so the agents' queries still use it. Disconnect the connection, then connect it again with `--password`. For a vault, you ran `dockingbird connect NAME --vault gopass` again with the same logins and a passphrase other than the one Dockingbird keeps for its store, such as a new one after you changed it in gopass: Dockingbird keeps the one it has. Disconnect the connection, then connect it again. For a repo's pull requests, you ran `connect --pulls` again with a token, or a key, other than the one Dockingbird keeps: disconnect the connection, then connect it again.
 
 ```text
 {name} already keeps a different key for {where}.
@@ -13116,6 +14394,14 @@ Or:
 ```text
 {name} already keeps a passphrase for the store {store}.
 To use the one you typed: dockingbird disconnect {name}
+Then run this again.
+```
+
+Or:
+
+```text
+{name} already keeps another token, or key, for {repo}.
+To use the ones you gave: dockingbird disconnect {name}
 Then run this again.
 ```
 
@@ -13309,6 +14595,36 @@ Next step: none; it only informs.
 
 Exit status: 0 (done).
 
+### CONNECTION_LIST_PUSH_TO
+
+When: Under a connection in `dockingbird connections` made with `--push-to`: the branches, or the prefixes of branches, its agents may push to beside the connection's own branch.
+
+```text
+  Push also to {aliases}
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### CONNECTION_LIST_GITHUB
+
+When: Under a connection in `dockingbird connections` made with `--pulls`: the repo whose pull requests its agents may open, the base branches they may open them against and, with `--merge-into`, the branches a merge may land in and the methods it may use.
+
+```text
+  Pull requests on {repo}: open against {aliases}
+```
+
+Or:
+
+```text
+  Pull requests on {repo}: open against {aliases}; merge into {other} by {value}
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
 ### STATUS_CONNECTIONS
 
 When: In `status`, after the sign-in line, while connections exist: the heading `Connections` and a row under it for each one.
@@ -13386,7 +14702,7 @@ Exit status: 0 (done).
 
 ### DETAIL_CONNECTION_LAST
 
-When: In `status NAME`, after its connections: the agent's newest request through them, a fetch or a push of the connected repo, a query of a database or a run of a service, and whether it waits, runs, is done, was cancelled, failed or ended with an unknown result, with how long ago. A push with nothing new to push (the host already has its commit) says so, not that it failed. A service's request waits until you run `dockingbird serve` with the connection's name. A failure says why, in one of these words, where `{host}` is GitHub for a GitHub repo and the server's own name for another: `{host}'s {branch} is ahead: merge it, share, push; fetch again if it moved` (the branch has commits the agents haven't shared: an agent merges its newest fetch of the branch into its work and shares it, then pushes; when the branch moved since that fetch, it fetches again first), `{host} already has this commit`, `a fetch must come first`, `its known_hosts has another key (or none); fix it, disconnect, connect again` (the server's key changed, or the file never had it: put its current key in the known_hosts file, run `dockingbird disconnect NAME`, then connect it again with that file) (for a GitHub repo, `GitHub's SSH host key isn't the one Dockingbird knows: dockingbird update`), `{host} refused the key; add its .pub there with write access` (for a GitHub repo, `GitHub refused the key; add its .pub as a deploy key with write access`), `{host} couldn't be reached`, `{host} refused the request`, `the connections' relay isn't running; run any dockingbird command`, `an answer was too large to read`, `it took too long`, `Dockingbird stopped while it ran`, `another push hasn't finished`, `the agent had ended`, `its access was revoked`, `the connection changed; start the agent again`, `the connection has no key; connect it again`, `Dockingbird couldn't read {host}'s answer; check its {branch} yourself`, `Dockingbird's own checks refused it before anything was sent`, `git failed on Dockingbird's side before anything was sent`, `Docker's disk was full; free some of it, or give it more` or `your Mac's ssh-agent isn't reachable; dockingbird stop, then any command`; for a connection on your Mac's ssh-agent, a refused key reads `{host} refused your ssh-agent's keys; load the right key with ssh-add`. A database's or a service's request says why in one of these: `the role can write, so Dockingbird won't use it; connect a read-only role`, `the database refused the statement; only one read that returns rows runs`, `the query ran past its time limit`, `the result is over its size limit`, `the database couldn't be reached from Dockingbird`, `the database refused the role's password; connect again`, `the request's parameters don't fit the connection`, `dockingbird serve stopped before the result came back`, `the program ended with an error; its output is in the agent's log folder`, `the program ran past the service's time limit`, `the service's checkout isn't at its pinned commit`, `the service's program isn't where it was connected`, `the runner was too slow to start it; it takes the next request`, `the arguments don't fit the service's declaration`, `a connection this service uses isn't connected here; connect it again` (the service's `uses` names a connection you disconnected, or one never connected in this home) or `the database allows prepared transactions, so Dockingbird won't use it`. A browser's request says why in one of these: `the browser's remote control is off; dockingbird serve names the switch`, `the browser, or macOS, didn't allow the connection`, `the browser couldn't be reached`, `the browser isn't installed`, `Firefox isn't installed`, `Firefox couldn't be reached`, `Firefox is open on your profile but can't be lent; quit it, then ask again`, `Firefox has no default profile; open Firefox once`, `the agent's container had stopped` or `the browser relay couldn't start in the agent's container`. A sign-in to a site, typed from a vault connection, says why in one of these: `no browser is lent to this agent right now; open one first`, `the page isn't on the login's site, so nothing was typed`, `the named field isn't a password field, so nothing was typed`, `the page has no code field by that name, so nothing was typed`, `the page has no username field by that name, so nothing was typed; check it`, `the page has no sign-in button by that name, so nothing was typed; check it`, `the vault has no entry, or no time-based code, for that login`, `the stored password has a control or formatting character Dockingbird won't type`, `the vault couldn't be read; check its store and its passphrase`, `the site didn't accept the sign-in; the field was cleared`, `sign-ins run only in a temporary profile: open a browser with profile temporary`, `that login's second factor is a counter (HOTP); use a time-based code`, `the browser's input was refused, so nothing was typed; the serve window says why` (the Mac refused the typing itself, a window in front of the browser or its tab gone; the serve window names what and where), `another window came in front while typing, so typing stopped; nothing was sent` (a window rose over the browser while the host typed, or a field read back other than what was typed; what was typed was cleared, and the agent may ask again once the desktop is quiet) or `the agent let the browser go before the result came back` (the agent released the browser while its sign-in was typed; what was typed was cleared).
+When: In `status NAME`, after its connections: the agent's newest request through them, a fetch or a push of the connected repo, a query of a database or a run of a service, and whether it waits, runs, is done, was cancelled, failed or ended with an unknown result, with how long ago. A push with nothing new to push (the host already has its commit) says so, not that it failed. A service's request waits until you run `dockingbird serve` with the connection's name. A failure says why, in one of these words, where `{host}` is GitHub for a GitHub repo and the server's own name for another: `{host}'s {branch} is ahead: merge it, share, push; fetch again if it moved` (the branch has commits the agents haven't shared: an agent merges its newest fetch of the branch into its work and shares it, then pushes; when the branch moved since that fetch, it fetches again first), `{host} already has this commit`, `a fetch must come first`, `its known_hosts has another key (or none); fix it, disconnect, connect again` (the server's key changed, or the file never had it: put its current key in the known_hosts file, run `dockingbird disconnect NAME`, then connect it again with that file) (for a GitHub repo, `GitHub's SSH host key isn't the one Dockingbird knows: dockingbird update`), `{host} refused the key; add its .pub there with write access` (for a GitHub repo, `GitHub refused the key; add its .pub as a deploy key with write access`), `{host} couldn't be reached`, `{host} refused the request`, `the connections' relay isn't running; run any dockingbird command`, `an answer was too large to read`, `it took too long`, `Dockingbird stopped while it ran`, `another push hasn't finished`, `the agent had ended`, `its access was revoked`, `the connection changed; start the agent again`, `the connection has no key; connect it again`, `Dockingbird couldn't read {host}'s answer; check its {branch} yourself`, `Dockingbird's own checks refused it before anything was sent`, `git failed on Dockingbird's side before anything was sent`, `Docker's disk was full; free some of it, or give it more` or `your Mac's ssh-agent isn't reachable; dockingbird stop, then any command`; for a connection on your Mac's ssh-agent, a refused key reads `{host} refused your ssh-agent's keys; load the right key with ssh-add`. A database's or a service's request says why in one of these: `the role can write, so Dockingbird won't use it; connect a read-only role`, `the database refused the statement; only one read that returns rows runs`, `the query ran past its time limit`, `the result is over its size limit`, `the database couldn't be reached from Dockingbird`, `the database refused the role's password; connect again`, `the request's parameters don't fit the connection`, `dockingbird serve stopped before the result came back`, `the program ended with an error; its output is in the agent's log folder`, `the program ran past the service's time limit`, `the service's checkout isn't at its pinned commit`, `the service's program isn't where it was connected`, `the runner was too slow to start it; it takes the next request`, `the arguments don't fit the service's declaration`, `a connection this service uses isn't connected here; connect it again` (the service's `uses` names a connection you disconnected, or one never connected in this home) or `the database allows prepared transactions, so Dockingbird won't use it`. A pull request's request, or a push to a branch the request names, says why in one of these: `the connection doesn't allow that branch`, `the connection doesn't allow that base branch`, `the connection doesn't allow that merge method`, `GitHub refused the token; connect again with one that may`, `GitHub is limiting requests; try again later`, `GitHub has no such pull request, or the token can't see it`, `the pull request can't be merged as it stands`, `the pull request's head isn't the commit named`, `GitHub refused the request`, `GitHub's API couldn't be reached` or `GitHub's answer couldn't be read; ask again`. A browser's request says why in one of these: `the browser's remote control is off; dockingbird serve names the switch`, `the browser, or macOS, didn't allow the connection`, `the browser couldn't be reached`, `the browser isn't installed`, `Firefox isn't installed`, `Firefox couldn't be reached`, `Firefox is open on your profile but can't be lent; quit it, then ask again`, `Firefox has no default profile; open Firefox once`, `the agent's container had stopped` or `the browser relay couldn't start in the agent's container`. A sign-in to a site, typed from a vault connection, says why in one of these: `no browser is lent to this agent right now; open one first`, `the page isn't on the login's site, so nothing was typed`, `the named field isn't a password field, so nothing was typed`, `the page has no code field by that name, so nothing was typed`, `the page has no username field by that name, so nothing was typed; check it`, `the page has no sign-in button by that name, so nothing was typed; check it`, `the vault has no entry, or no time-based code, for that login`, `the stored password has a control or formatting character Dockingbird won't type`, `the vault couldn't be read; check its store and its passphrase`, `the site didn't accept the sign-in; the field was cleared`, `sign-ins run only in a temporary profile: open a browser with profile temporary`, `that login's second factor is a counter (HOTP); use a time-based code`, `the browser's input was refused, so nothing was typed; the serve window says why` (the Mac refused the typing itself, a window in front of the browser or its tab gone; the serve window names what and where), `another window came in front while typing, so typing stopped; nothing was sent` (a window rose over the browser while the host typed, or a field read back other than what was typed; what was typed was cleared, and the agent may ask again once the desktop is quiet) or `the agent let the browser go before the result came back` (the agent released the browser while its sign-in was typed; what was typed was cleared).
 
 One row of a table; its cells line up with the rows around it.
 
@@ -13728,7 +15044,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### CONFIG_INVALID_FILE
 
-When: `dockingbird config add` or `dockingbird config remove` refused the file or the name you gave, or a start refused its config: the line names the setting that failed, never its value, and says why in one of these words: `has a key Dockingbird doesn't know` (the setting named has a key that isn't one of Dockingbird's), `the wrong type`, `not an allowed value`, `not a flag it takes (Claude: --effort, --fallback-model, --max-turns, --model; Codex: --model, -c, -m)` (a tool argument in a flag's place that the tool doesn't take here), `empty`, `too long`, `too many`, `out of range`, `has an unprintable character`, `has a secret in it`, `not a valid name`, `a name Dockingbird keeps`, `repeated`, `cannot go with another key here` (two settings that can't be used together, for example the `full` set of `tools` in a config that works in a `scratch` folder), `not an allowed path`, `not a file Dockingbird can read safely`, `missing`, `too large`, `not UTF-8 text`, `not well formed` (a config that isn't valid TOML), `only for a config you added`, `a repository's config cannot ask for a browser, its extensions or its policy; set them on a config you added` (a `browser`, its extensions or its policy in a checkout's own config), `a repository's config cannot ask for a local model; set it on a config you added` (a local model in a checkout's own config), `not a Chrome Web Store link, a 32-letter extension id or a folder path starting with / or ~/` (an extension the browser can't be given), `its signing key under configs/.extension-keys can't be read; remove it and add the config again for a new id` (the key Dockingbird keeps for a folder extension is damaged), `is Codex, the tool the agent runs` (its fallback is the tool it runs already, so it can't move there), `can't be read` (a file the config names), or `refused by the check` (a refusal that gave no reason). A config must be a regular `.toml` file of yours outside Dockingbird's folder, and a name is lowercase letters, digits and dashes. A config runs in its own `mode` and `harness` only, so `--terminal` or `--harness` can't change them.
+When: `dockingbird config add` or `dockingbird config remove` refused the file or the name you gave, or a start refused its config: the line names the setting that failed, never its value, and says why in one of these words: `has a key Dockingbird doesn't know` (the setting named has a key that isn't one of Dockingbird's), `the wrong type`, `not an allowed value`, `not a flag it takes (Claude: --effort, --fallback-model, --max-turns, --model; Codex: --model, -c, -m; Antigravity: --effort, --model)` (a tool argument in a flag's place that the tool doesn't take here), `empty`, `too long`, `too many`, `out of range`, `has an unprintable character`, `has a secret in it`, `not a valid name`, `a name Dockingbird keeps`, `repeated`, `cannot go with another key here` (two settings that can't be used together, for example the `full` set of `tools` in a config that works in a `scratch` folder), `not an allowed path`, `not a file Dockingbird can read safely`, `missing`, `too large`, `not UTF-8 text`, `not well formed` (a config that isn't valid TOML), `only for a config you added`, `a repository's config cannot ask for a browser, its extensions or its policy; set them on a config you added` (a `browser`, its extensions or its policy in a checkout's own config), `a repository's config cannot ask for a local model; set it on a config you added` (a local model in a checkout's own config), `not a Chrome Web Store link, a 32-letter extension id or a folder path starting with / or ~/` (an extension the browser can't be given), `its signing key under configs/.extension-keys can't be read; remove it and add the config again for a new id` (the key Dockingbird keeps for a folder extension is damaged), `is Codex, the tool the agent runs` (its fallback is the tool it runs already, so it can't move there), `can't be read` (a file the config names), or `refused by the check` (a refusal that gave no reason). A config must be a regular `.toml` file of yours outside Dockingbird's folder, and a name is lowercase letters, digits and dashes. A config runs in its own `mode` and `harness` only, so `--terminal` or `--harness` can't change them.
 
 ```text
 {file}: invalid ({key}: {cause})
@@ -13934,6 +15250,26 @@ Next step: none; it only informs.
 
 Exit status: 0 (done).
 
+### START_CONFIG_SKIPPED
+
+When: You ran `dockingbird start` without a command, in a repo whose `.dockingbird/` folder has a config Dockingbird refuses: the line names the file, the key and why. That config was skipped, no default command was found, and the default environment runs. `dockingbird config list` shows every config here and what each lacks.
+
+```text
+Skipped {file}: invalid ({key}: {cause}), so the default environment runs.
+Fix that. See: dockingbird config list
+```
+
+Or:
+
+```text
+Skipped {file}: more than {count} configs, so the default environment runs.
+Remove some. See: dockingbird config list
+```
+
+Next step: dockingbird config list
+
+Exit status: 0 (done) or 1 (a problem Dockingbird printed), as "When:" says.
+
 ### START_COMMAND_UNKNOWN
 
 When: You named a command no config here gives. The message lists the commands you can start here; `dockingbird config list` shows every config and what it gives. When you continued an agent by name and its own command is the one missing (its config was removed), the agent waits: add the config again with `dockingbird config add`, then continue it by that command.
@@ -13972,7 +15308,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### START_NO_SIGNIN_BUS
 
-When: You started an agent without a terminal for a tool that isn't signed in and has no API key saved: nobody would see its sign-in, so nothing was started. Sign in once with `dockingbird login`. When `~/.claude/settings.json` was skipped on the way (a link, or a file others may write, say), the message names it and the rule, since that file may hold your only Claude login: make it a plain file of yours (not a link) that only you can write, readable and under 64 KiB.
+When: You started an agent without a terminal for a tool that isn't signed in and has no API key saved: nobody would see its sign-in, so nothing was started. Sign in once with `dockingbird login`. When `~/.claude/settings.json` was skipped on the way (a link, or a file others may write, say), the message names it and the rule, since that file may hold your only Claude login: make it a plain file of yours (not a link) that only you can write, readable and under 64 KiB. For Antigravity, sign in to `agy` on this computer, then run `dockingbird login antigravity --here`.
 
 ```text
 {harness} isn't signed in, so nothing was started.
@@ -13989,7 +15325,17 @@ An agent without a terminal can't sign in. Make it a plain file of yours
 first: dockingbird login {tool}
 ```
 
-Next step: dockingbird login {tool}
+Or:
+
+```text
+Antigravity isn't signed in, so nothing was started.
+Sign in to agy on this computer, then: dockingbird login antigravity --here
+```
+
+Next step, as the message gives it:
+
+- dockingbird login {tool}
+- dockingbird login antigravity --here
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -14143,6 +15489,19 @@ Next step, as the message gives it:
 
 Exit status: 0 (done).
 
+### REPO_SETTINGS_ANTIGRAVITY
+
+When: You started an Antigravity agent in a repo where Claude and Codex would keep the repo's own settings off. Dockingbird blocks the repo's own MCP servers for Antigravity (only Dockingbird's own MCP server is allowed while Antigravity has no proven sign-in routing pin), while Antigravity still runs the repo's own hooks (`.agents/hooks.json`) whether the repo is trusted or not, and nothing turns them off; they run inside the agent's container.
+
+```text
+Dockingbird blocks this repository's MCP servers for Antigravity,
+while this repository's hooks (.agents/) still run: nothing turns them off.
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
 ### START_PROJECT_CONNECTIONS
 
 When: You started a config from a repo's own `.dockingbird/` folder that names connections: only a config you add may name them, so a repo you cloned can't reach your credentials. Nothing was started; add it with `dockingbird config add` if you trust it.
@@ -14219,7 +15578,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### INSTRUCTION_FILE_UNREAD
 
-When: You started an agent with `--agent-md` or `--claude-md` where its tool would not read that file at startup: a scratch folder, Codex with `--claude-md`, a config's command whose repo settings don't load for Claude (its `repo_settings` is off, or the checkout isn't trusted), or Codex in a trusted checkout whose branch has `AGENTS.override.md`. Nothing was started.
+When: You started an agent with `--agent-md` or `--claude-md` where its tool would not read that file at startup: a scratch folder, Codex or Antigravity with `--claude-md`, a config's command whose repo settings don't load for Claude (its `repo_settings` is off, or the checkout isn't trusted), or Codex in a trusted checkout whose branch has `AGENTS.override.md`. Nothing was started.
 
 ```text
 A scratch folder has no repo copy, so {option} can't be used there; nothing was started.
@@ -14232,6 +15591,14 @@ Or:
 Codex doesn't read CLAUDE.md at startup, so --claude-md can't be used with
 Codex; nothing was started.
 Give Codex the file with --agent-md PATH instead.
+```
+
+Or:
+
+```text
+Antigravity doesn't read CLAUDE.md at startup, so --claude-md can't be used
+with Antigravity; nothing was started.
+Give Antigravity the file with --agent-md PATH instead.
 ```
 
 Or:
@@ -14342,7 +15709,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### HARNESS_CONFIG_REFUSED
 
-When: You started an agent with `--harness-config` (or picked up one that started with it, or gave it to `dockingbird set`), and the file is missing, a link, not a regular file, larger than the limit, not UTF-8, has a Dockingbird credential, or isn't a file of its tool: Claude Code's `settings.json` must be one JSON object, Codex's `config.toml` a TOML table with no dates. Nothing was started or changed.
+When: You started an agent with `--harness-config` (or picked up one that started with it, or gave it to `dockingbird set`), and the file is missing, a link, not a regular file, larger than the limit, not UTF-8, has a Dockingbird credential, or isn't a file of its tool: Claude Code's and Antigravity's `settings.json` must be one JSON object, Codex's `config.toml` a TOML table with no dates. Nothing was started or changed.
 
 ```text
 {path} can't be used for {option}, so nothing was started.
@@ -14389,7 +15756,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### HARNESS_CONFIG_IGNORED
 
-When: You started an agent with a harness config file, typed with `--harness-config` or named by its config, that sets keys Dockingbird sets itself, such as Claude Code's `apiKeyHelper` and its own `env` names, or Codex's `notify` and `projects`. The agent's file leaves them out, and the line names them; the agent starts.
+When: You started an agent with a harness config file, typed with `--harness-config` or named by its config, that sets keys Dockingbird sets itself, such as Claude Code's `apiKeyHelper` and its own `env` names, Codex's `notify` and `projects`, or Antigravity's `modelProvider` and `statusLine`. The agent's file leaves them out, and the line names them; the agent starts.
 
 ```text
 {path}: {names} left out: Dockingbird sets them.
@@ -14419,7 +15786,7 @@ Or:
 ```text
 {name}: harness config replaced ({bytes:byte|bytes}); it runs at a terminal,
 so the file applies when it starts again:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 ```
 
 Or:
@@ -14428,13 +15795,13 @@ Or:
 {name}: harness config replaced ({bytes:byte|bytes}); {names} left out:
 Dockingbird sets them.
 It runs at a terminal, so the file applies when it starts again:
-dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 ```
 
 Next step, as the message gives it:
 
 - none, where the message only informs
-- dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+- dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 
 Exit status: 0 (done).
 
@@ -14665,7 +16032,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### FALLBACK_NO_LOGIN
 
-When: A start that needs an agent's fallback tool signed in here found no sign-in for it: `dockingbird start --as NAME --fallback`, which runs the agent on that tool, or a start whose `[fallback]` table says `placement = "require-login"`. Nothing was started: sign the tool in with `dockingbird login claude` or `dockingbird login codex` (a pool host of the fleet gets its Codex login from the computer that pushes it), then start again.
+When: A start that needs an agent's fallback tool signed in here found no sign-in for it: `dockingbird start --as NAME --fallback`, which runs the agent on that tool, or a start whose `[fallback]` table says `placement = "require-login"`. Nothing was started: sign the tool in with `dockingbird login claude`, `dockingbird login codex` (a pool host of the fleet gets its Codex login from the computer that pushes it), or, for Antigravity, sign in to `agy` on this computer and run `dockingbird login antigravity --here`, then start again.
 
 ```text
 {harness} isn't signed in here, so {name} can't move to it and nothing was started.
@@ -14680,7 +16047,25 @@ so nothing was started.
 Sign in first: dockingbird login {tool}
 ```
 
-Next step: dockingbird login {tool}
+Or:
+
+```text
+{harness} isn't signed in here, so {name} can't move to it and nothing was started.
+Sign in to agy on this computer, then: dockingbird login {tool} --here
+```
+
+Or:
+
+```text
+The fallback, {harness}, isn't signed in here, and its placement needs the login,
+so nothing was started.
+Sign in to agy on this computer, then: dockingbird login {tool} --here
+```
+
+Next step, as the message gives it:
+
+- dockingbird login {tool}
+- dockingbird login {tool} --here
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -14698,7 +16083,7 @@ Exit status: 0 (done) or 1 (a problem Dockingbird printed), as "When:" says.
 
 ### NAMES_EXHAUSTED
 
-When: You started an agent without `--as`, and every numbered name of its tool or command has been used in this installation: a number is never given twice. Nothing was started; name the agent yourself with `--as`, or start the numbering again with `dockingbird clean --all`, which removes everything Dockingbird made.
+When: You started an agent without `--as`, and every numbered name of its tool or command has been used in this installation: a number is never given twice. Nothing was started; name the agent yourself with `--as`, or start the numbering again with `dockingbird clean --all`, which removes everything Dockingbird made. Or you started an agent, or `connect` copied a branch, in a checkout this home doesn't list yet, and every numbered name its folder's name could take is a repository this home lists: `dockingbird repo forget --missing` drops the records of folders that are gone, and `dockingbird repo forget PATH` one you no longer use.
 
 ```text
 Every {stem}-<n> name is taken in this installation, so none was started.
@@ -14707,7 +16092,19 @@ Or start the numbering again: dockingbird clean --all
 (removes everything Dockingbird made)
 ```
 
-Next step: dockingbird {subcommand} --as NAME
+Or:
+
+```text
+Every {stem}-<n> name is taken by a repository this home lists,
+so this checkout can't be added.
+Forget the ones whose folders are gone: dockingbird repo forget --missing
+Or forget one you no longer use: dockingbird repo forget PATH
+```
+
+Next step, as the message gives it:
+
+- dockingbird {subcommand} --as NAME
+- dockingbird repo forget --missing
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -15125,6 +16522,13 @@ To undo: codex mcp remove dockingbird
 Or:
 
 ```text
+Connected Dockingbird's tools to Antigravity: {path}
+To undo, remove its dockingbird server from that file.
+```
+
+Or:
+
+```text
 Recorded {name} as connected to Dockingbird's tools by hand.
 ```
 
@@ -15144,6 +16548,12 @@ Or:
 
 ```text
 Codex already has Dockingbird's tools; nothing changed.
+```
+
+Or:
+
+```text
+Antigravity already has Dockingbird's tools; nothing changed.
 ```
 
 Or:
@@ -15196,12 +16606,22 @@ Connect them yourself, then record it:
   dockingbird mcp install --connected codex
 ```
 
+Or:
+
+```text
+Couldn't write Antigravity's MCP settings: {path}
+Add this server as dockingbird under mcpServers there, then record it:
+  {definition}
+  dockingbird mcp install --connected antigravity
+```
+
 Next step, as the message gives it:
 
 - claude mcp add --scope user dockingbird -- dockingbird mcp
 - codex mcp add dockingbird -- dockingbird mcp
 - claude mcp add --scope user dockingbird --env DOCKINGBIRD_HOME={shell_home} -- dockingbird mcp
 - codex mcp add dockingbird --env DOCKINGBIRD_HOME={shell_home} -- dockingbird mcp
+- dockingbird mcp install --connected antigravity
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -15287,6 +16707,19 @@ Or:
 
 ```text
 No codex program on your PATH could be used, so Codex wasn't checked.
+```
+
+Or:
+
+```text
+Antigravity no longer has Dockingbird's tools.
+Connect them again: dockingbird mcp install
+```
+
+Or:
+
+```text
+No agy program on your PATH could be used, so Antigravity wasn't checked.
 ```
 
 Or:
@@ -16313,7 +17746,7 @@ Exit status: 0 (done).
 
 ### WAITING_ENDED_ROW
 
-When: `dockingbird status` shows an agent that has ended while messages were still waiting for it, after the questions: how many wait, what the first of them is (its kind and subject; after `dockingbird stop` in the middle of a task, that is the task the agent was working on), and the command that continues the agent, which hands it them. Nothing delivers them until you run it. The unnamed form shows when the inbox's row carries no kind or subject text.
+When: `dockingbird status` shows an agent that has ended while messages were still waiting for it, after the questions: how many wait, what the first of them is (its kind and subject; after `dockingbird stop` in the middle of a task, that is the task the agent was working on), and the command that continues the agent, which hands it them. Nothing delivers them until you run it. Notices beside them (an agent joined or left the work) are counted apart: the pick-up hands them over with its next turn, never as one. The unnamed form shows when the inbox's row carries no kind or subject text.
 
 One row of a table; its cells line up with the rows around it.
 
@@ -16333,7 +17766,64 @@ Or:
   {name}  {count:delivery|deliveries} waiting for it, and it has ended  pick it up: dockingbird {subcommand} --as {name}
 ```
 
-Next step: none; it only informs.
+Or:
+
+```text
+  {name}  {count:delivery|deliveries} and {notices:notice|notices} waiting for it, and it has ended: {kind}, "{subject}"  pick it up: dockingbird {subcommand} --as {name}
+```
+
+Or:
+
+```text
+  {name}  {count:delivery|deliveries} and {notices:notice|notices} waiting for it, and it has ended; the first is {kind}, "{subject}"  pick it up: dockingbird {subcommand} --as {name}
+```
+
+Or:
+
+```text
+  {name}  {count:delivery|deliveries} and {notices:notice|notices} waiting for it, and it has ended  pick it up: dockingbird {subcommand} --as {name}
+```
+
+Or:
+
+```text
+  {name}  {count:delivery|deliveries} waiting for it, and it has ended: {kind}, "{subject}"  the fleet engine's agent; its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+  {name}  {count:delivery|deliveries} waiting for it, and it has ended; the first is {kind}, "{subject}"  the fleet engine's agent; its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+  {name}  {count:delivery|deliveries} waiting for it, and it has ended  the fleet engine's agent; its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+  {name}  {count:delivery|deliveries} and {notices:notice|notices} waiting for it, and it has ended: {kind}, "{subject}"  the fleet engine's agent; its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+  {name}  {count:delivery|deliveries} and {notices:notice|notices} waiting for it, and it has ended; the first is {kind}, "{subject}"  the fleet engine's agent; its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+  {name}  {count:delivery|deliveries} and {notices:notice|notices} waiting for it, and it has ended  the fleet engine's agent; its state and next step: dockingbird fleet why {id}
+```
+
+Next step, as the message gives it:
+
+- none, where the message only informs
+- dockingbird fleet why {id}
 
 Exit status: 0 (done).
 
@@ -16412,6 +17902,13 @@ Remove it yourself if you want:
 {undo}
 ```
 
+Or:
+
+```text
+You connected Antigravity yourself; Dockingbird changed none of its settings.
+Remove its dockingbird server from {path} yourself if you want.
+```
+
 Next step: none; it only informs.
 
 Exit status: 0 (done).
@@ -16423,6 +17920,13 @@ When: You ran `dockingbird clean --all` and a harness's remove command failed, o
 ```text
 {harness} could not be disconnected from Dockingbird. Run this yourself:
 {undo}
+```
+
+Or:
+
+```text
+Antigravity could not be disconnected from Dockingbird. Remove its
+dockingbird server from {path} yourself.
 ```
 
 Next step: none; it only informs.
@@ -17413,7 +18917,7 @@ Exit status: 0 (done).
 
 ### GUI_INSTALLED
 
-When: The dockingbird-gui Dockingbird got matched the checksum it expects, and it is now installed in the `bin` folder of your Dockingbird home, in place of the one before, with a link to it beside `dockingbird` on your `PATH`, so `dockingbird-gui` is a command too (run bare, it opens its own default view, not this home's: use `dockingbird ui`). `dockingbird ui` opens it. The form without the `PATH` line made no link; the one-line form comes from `dockingbird update`, which made the link again.
+When: The dockingbird-gui Dockingbird got matched the checksum it expects, and it is now installed in the `bin` folder of your Dockingbird home, in place of the one before, with a link to it beside `dockingbird` on your `PATH`, so `dockingbird-gui` is a command too (run bare, it opens its own default view, not this home's: use `dockingbird ui`). `dockingbird ui` opens it. The form without the `PATH` line made no link; the forms that name a folder of licences and notices installed the release's licence, notice and third-party notices there too, each checked against the release's checksums, beside the GUI in `bin`; the one-line form comes from `dockingbird update`, which made the link again.
 
 ```text
 Installed dockingbird-gui {version}:
@@ -17427,6 +18931,25 @@ Or:
 ```text
 Installed dockingbird-gui {version}:
   {path}
+Open it: dockingbird ui
+```
+
+Or:
+
+```text
+Installed dockingbird-gui {version}:
+  {path}
+  On your PATH: {link}
+  Its licences and notices: {folder}
+Open it: dockingbird ui
+```
+
+Or:
+
+```text
+Installed dockingbird-gui {version}:
+  {path}
+  Its licences and notices: {folder}
 Open it: dockingbird ui
 ```
 
@@ -17494,12 +19017,20 @@ Exit status: 0 (done).
 
 ### GUI_CHECKSUM_MISMATCH
 
-When: The dockingbird-gui file Dockingbird got doesn't have the SHA-256 checksum this Dockingbird expects for that version: the release was replaced by another build, or the file is damaged. Nothing was installed, and the dockingbird-gui you had stays. The line shows both checksums, to compare with the release's `SHA256SUMS`.
+When: The dockingbird-gui file Dockingbird got doesn't have the SHA-256 checksum this Dockingbird expects for that version: the release was replaced by another build, or the file is damaged. Nothing was installed, and the dockingbird-gui you had stays. The line shows both checksums, to compare with the release's `SHA256SUMS`. The other form names one file of the release: its `SHA256SUMS`, which isn't the one this Dockingbird expects or can't be read, a file that list leaves out, or the program or a licence text whose checksum isn't the one the list gives it.
 
 ```text
 The dockingbird-gui {version} download isn't the build this Dockingbird pins:
   {pinned}  pinned
   {downloaded}  downloaded
+Nothing was installed, and the dockingbird-gui you had stays.
+```
+
+Or:
+
+```text
+The dockingbird-gui {version} release's {file}
+doesn't match the checksums this Dockingbird pins.
 Nothing was installed, and the dockingbird-gui you had stays.
 ```
 
@@ -22093,7 +23624,7 @@ Exit status: 1 (a problem Dockingbird printed).
 When: You ran `dockingbird fleet update`, and a host it would move has no Dockingbird worker that reported within the time the message names, runs a worker too old to say which Dockingbird homes it serves, one you update by hand once as the operator guide says, or has a worker that hasn't said yet which homes it serves, as right after the worker starts. Nothing ran on any host.
 
 ```text
-{host} hasn't reported in {bound}, so nothing was updated.
+{host} hasn't reported in {bound}, so it isn't updated.
 Start its Dockingbird worker, then go on: dockingbird fleet update --release {release}
 ```
 
@@ -22101,7 +23632,7 @@ Or:
 
 ```text
 {host} runs a Dockingbird too old to say which homes it serves, so
-nothing was updated.
+it isn't updated.
 Update it by hand once (the operator guide says how), then
 go on: dockingbird fleet update --release {release}
 ```
@@ -22124,12 +23655,12 @@ Exit status: 2 (usage).
 When: You ran `dockingbird fleet update`, and after a host's services were restarted its worker didn't report running the release within the time the message names: its services didn't come up, or came up on another release. The update stopped there: the hosts before it run the release, and the hosts after it were left as they are. Once its worker runs the release, `dockingbird fleet update --release V` goes on, skipping every host that runs it.
 
 ```text
-{host}'s worker didn't run Dockingbird {release} within {bound}, so the update
-stopped there; the hosts after it were left as they are.
-Once it runs, go on: dockingbird fleet update --release {release}
+{host}'s worker didn't run Dockingbird {release} within {bound}. If its
+services don't run installs/current yet (the operator guide's "The fleet
+scheduler" says how): Move its services to installs/current/bin/dockingbird once, then dockingbird fleet update --release {release}
 ```
 
-Next step: dockingbird fleet update --release {release}
+Next step: Move its services to installs/current/bin/dockingbird once, then dockingbird fleet update --release {release}
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -22139,7 +23670,6 @@ When: You ran `dockingbird fleet update`, and a step failed on a host: installin
 
 ```text
 Couldn't install Dockingbird {release} on {host}: {detail}
-The hosts after it were left as they are.
 Fix it, then go on: dockingbird fleet update --release {release}
 ```
 
@@ -22147,7 +23677,6 @@ Or:
 
 ```text
 Couldn't update {home} on {host}: {detail}
-The hosts after it were left as they are.
 Fix it, then go on: dockingbird fleet update --release {release}
 ```
 
@@ -22155,13 +23684,110 @@ Or:
 
 ```text
 Couldn't move {host}'s Dockingbird services to {release}: {detail}
-The hosts after it were left as they are.
 Fix it, then go on: dockingbird fleet update --release {release}
 ```
 
 Next step: dockingbird fleet update --release {release}
 
 Exit status: 1 (a problem Dockingbird printed).
+
+### FLEET_UPDATE_NO_RUN
+
+When: You ran `dockingbird fleet update status`, and this Dockingbird home has no record of a move of the fleet to that release: none was started here, or its record can't be read. Without `--release`, the command reads the move to this program's own release. `dockingbird fleet update --release V` starts one.
+
+```text
+No move of the fleet to Dockingbird {release} has a record here.
+Start one: dockingbird fleet update --release {release}
+```
+
+Next step: dockingbird fleet update --release {release}
+
+Exit status: 2 (usage).
+
+### FLEET_UPDATE_ROW
+
+When: A line of `dockingbird fleet update status`: one Dockingbird home of a host the move reached, with its state, such as `done`, `rolling` or `failed`, and what it ended with, such as the message a failed step said; a host whose worker hadn't reported when the move started is one line with the step it stopped at.
+
+One row of a table; its cells line up with the rows around it.
+
+```text
+  {host}  {home}  {state}  {detail}
+```
+
+Or:
+
+```text
+  {host}  {state}  {step}  {detail}
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### FLEET_UPDATE_RUN
+
+When: `dockingbird fleet update` started a move of the fleet to a release, or `dockingbird fleet update status` read one: it is running, done, ended with homes that didn't end done, or passed its time bound. A move whose process is gone, after a restart of this computer, says it stopped; `dockingbird fleet update --release V` goes on with it.
+
+```text
+Moving the fleet to Dockingbird {release}: {count:host|hosts}, {homes:home|homes}. Its record: {path}
+Follow it: dockingbird fleet update status --release {release}
+```
+
+Or:
+
+```text
+Resuming the move to Dockingbird {release}: {count} of {total:row|rows} done. Its record: {path}
+Follow it: dockingbird fleet update status --release {release}
+```
+
+Or:
+
+```text
+The move to Dockingbird {release} is running: {count} of {total:row|rows} done.
+Follow it: dockingbird fleet update status --release {release}
+```
+
+Or:
+
+```text
+The move to Dockingbird {release} stopped with {count} of {total:row|rows} done; nothing is moving it now.
+Go on: dockingbird fleet update --release {release}
+```
+
+Or:
+
+```text
+The fleet runs Dockingbird {release}: {total:row|rows} done.
+```
+
+Or:
+
+```text
+{failed} of {total:row|rows} did not end done: {names:and}.
+See: dockingbird fleet update status --release {release}
+```
+
+Or:
+
+```text
+The move to Dockingbird {release} passed its bound ({bound}); {count:row|rows} unread.
+Go on: dockingbird fleet update --release {release}
+```
+
+Or:
+
+```text
+Waited {bound} for the move to Dockingbird {release}; it goes on.
+Follow it: dockingbird fleet update status --release {release}
+```
+
+Next step, as the message gives it:
+
+- dockingbird fleet update status --release {release}
+- dockingbird fleet update --release {release}
+- none, where the message only informs
+
+Exit status: 0 (done) or 1 (a problem Dockingbird printed), as "When:" says.
 
 ### FLEET_OPTION_NOT_HERE
 
@@ -23148,6 +24774,18 @@ Or:
 refused: {field}: above Docker's {mib} MiB
 ```
 
+Or:
+
+```text
+refused: {field}: {rule}: {path} in {checkout} at commit {commit}
+```
+
+Or:
+
+```text
+refused: {field}: {rule}: no commit at HEAD in {checkout}
+```
+
 Next step: none; it only informs.
 
 Exit status: 1 (a problem Dockingbird printed).
@@ -23323,7 +24961,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### FLEET_SUBMITTED
 
-When: The fleet queued your swarm: its id, and its place in the queue, which the fleet admits by priority, then age. When your project queued the same key before, the answer is that first swarm and its state, and nothing new is queued.
+When: The fleet queued your swarm: its id, and its place in the queue, which the fleet admits by priority, then age. When your project queued the same key before for a live workload, the answer is that first swarm and its state, and nothing new is queued.
 
 ```text
 {id} pending, position {position}
@@ -23338,6 +24976,18 @@ Or:
 Next step: none; it only informs.
 
 Exit status: 0 (done).
+
+### FLEET_KEY_ENDED
+
+When: You asked the fleet to queue a swarm under a key your project used before, and that first swarm ended (done or cancelled); the message names the key, the workload and its state. Nothing is queued. Give the new swarm a new key with `--key KEY`.
+
+```text
+refused: key {key}: workload {id} {state}; a new swarm takes a new key (--key)
+```
+
+Next step: none; it only informs.
+
+Exit status: 1 (a problem Dockingbird printed).
 
 ### FLEET_DESCRIBED
 
@@ -23469,11 +25119,19 @@ Exit status: 0 (done).
 
 ### FLEET_ASSIGN_DONE
 
-When: `dockingbird fleet assign` set who reviews and who tests an agent of a running swarm; an option you left out kept its agent. At its next check, the swarm's host tells the agent and the agents you moved its work from and to.
+When: `dockingbird fleet assign` set who reviews and who tests an agent of a running swarm; an option you left out kept its agent. At its next check, the swarm's host tells the agent and the agents you moved its work from and to. A slot `fleet assign` names is pinned: the wait rule moves it no more.
 
 ```text
 {id}: {name} is reviewed by {reviewer} and tested by {tester};
 its host tells {name} and the agents it moved from and to at its next tick.
+```
+
+Or:
+
+```text
+{id}: {name} is reviewed by {reviewer} and tested by {tester};
+its host tells {name} and the agents it moved from and to at its next tick.
+{slots} pinned: the engine moves them no more; fleet assign moves them again.
 ```
 
 Next step: none; it only informs.
@@ -23531,7 +25189,7 @@ Exit status: 0 (done).
 
 ### FLEET_WHY_STATE
 
-When: `dockingbird fleet why` of a workload that isn't waiting: its state, the host it is on, or why it is held; or of a waiting one that the fleet hasn't weighed yet, or that no host of the pool can take; and, when the fleet's record of a pass was too large to keep whole, how many hosts it left out, or that it left out why a spread try placed it on no host.
+When: `dockingbird fleet why` of a workload that isn't waiting: its state, the host it is on, or why it is held; or of a waiting one that the fleet hasn't weighed yet, or that no host of the pool can take; and, when the fleet's record of a pass was too large to keep whole, how many hosts it left out, or that it left out why a spread try placed it on no host; or why an interrupted workload is not re-admitted: it stays interrupted, its agents running on in their share, and each pass tries again. Correct the row the reason names, or stop the workload with `dockingbird fleet cancel ID`.
 
 ```text
 {id} is {state}
@@ -23571,6 +25229,12 @@ Or:
 
 ```text
 {id}: its spread try placed it on no host; the pass's record leaves out why
+```
+
+Or:
+
+```text
+{id} is not re-admitted: {reason}; its agents run on in their share
 ```
 
 Next step: none; it only informs.
@@ -23697,6 +25361,18 @@ Next step: none; it only informs.
 
 Exit status: 0 (done).
 
+### FLEET_WHY_REFUSED
+
+When: `dockingbird fleet why` names each ledger line of a reviewer or a tester the engine could not record, with what was wrong with it; the sender was told once.
+
+```text
+{id}: {agent}'s {word} line was not recorded: {problem}, {age} ago
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
 ### FLEET_LEDGER_ROW
 
 When: `dockingbird fleet ledger` shows a swarm's ledger, one line per commit, newest first: who wrote it, which reviewer approved it and when, and its test result, which tester sent it and when, each time in UTC. `none` stands for an approval or a test line not seen yet.
@@ -23763,6 +25439,24 @@ When: Under a host of `dockingbird fleet queue`: each home's sign-in words in it
 
 ```text
   logins in the home {home}: {logins}
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### FLEET_QUEUE_HOST_FLEET
+
+When: Under a host of `dockingbird fleet queue`, after its sign-in lines: each home whose last sample carries fleet facts, with the label it joined the control plane as (or `the control plane` for the control plane's own home) and whether its fleet link runs. Agents in different homes reach each other by name only through the control plane, so a swarm whose agents must reach agents in another home is placed in a home this line shows. A home with no line is no member.
+
+```text
+  fleet in the home {home}: joined as {label}, link {link}
+```
+
+Or:
+
+```text
+  fleet in the home {home}: the control plane, link {link}
 ```
 
 Next step: none; it only informs.
@@ -23897,6 +25591,28 @@ Or:
   older agent events not shown
 ```
 
+Or:
+
+```text
+  {name} started in a new container {age} ago
+    at its role's {mib} MiB memory limit, granted from its role: {names:and};
+    a limit or grant given by hand before is not kept
+```
+
+Or:
+
+```text
+  {name} started in a new container {age} ago
+    at its role's {mib} MiB memory limit, granted no connection from its role;
+    a limit or grant given by hand before is not kept
+```
+
+Or:
+
+```text
+  older starts in a new container not shown
+```
+
 Next step: none; it only informs.
 
 Exit status: 0 (done).
@@ -23949,6 +25665,67 @@ Next step: dockingbird fleet release {id}
 
 Exit status: 0 (done).
 
+### FLEET_NO_AGENTS
+
+When: `dockingbird fleet why` or `fleet queue` of a swarm held for no agents: none of its started agents was listed in its home, so none of them runs. The engine releases it when that home lists one of them again, a bounded number of times that the line counts. It never releases a spread's hold with no event left, which names no host, nor a hold whose started agents all died or left the roster or whose swarm has no agent left to start. After that, or to start its agents again by name now, release it yourself, and when a release would start none of them, end it as done or cancel it.
+
+```text
+  no agent of it is present on {host}: {names:and}; the engine releases it
+    when its home lists one again ({releases} of {max} releases made)
+  start them again by name: dockingbird fleet release {id}
+```
+
+Or:
+
+```text
+  none of its started agents is present; the engine releases it
+    when its home lists one again ({releases} of {max} releases made)
+  start them again by name: dockingbird fleet release {id}
+```
+
+Or:
+
+```text
+  the engine released it {max} times and each start found none of its
+    started agents; it releases it no more
+  start them again by name: dockingbird fleet release {id}
+```
+
+Or:
+
+```text
+  none of its started agents is present, and its hold names no host;
+    the engine never releases it
+  start them again by name: dockingbird fleet release {id}
+```
+
+Or:
+
+```text
+  none of its started agents on {host} can be listed again for the engine
+    (each died, retired, is being retired, waits for a pick-up or is held);
+    the engine never releases it
+  a release starts each agent with something to start (a pick-up, an agent
+    never started, an agent on another host): dockingbird fleet release {id}
+```
+
+Or:
+
+```text
+  no host of it has an agent to start (each died, retired, is being retired,
+    is held or waits for a share), so a release would start none of them
+    and the engine never releases it
+  end it as done: dockingbird fleet done {id}
+  or cancel it: dockingbird fleet cancel {id}
+```
+
+Next step, as the message gives it:
+
+- dockingbird fleet release {id}
+- dockingbird fleet done {id}
+
+Exit status: 0 (done).
+
 ### FLEET_NO_CONNECTION
 
 When: `dockingbird fleet why` of a swarm whose start was held: the home it was placed in has no enabled connection of a name one of its roles lists, so no agent was started. Connect it in that home, then release the swarm.
@@ -23965,11 +25742,21 @@ Exit status: 0 (done).
 
 ### HOST_OVERLOADED
 
-When: You started an agent, here or through Dockingbird's MCP server, on a host of the fleet whose last reading is past one of its lines, counting the agents started since that reading, or whose reading is too old or can't be read, so no agent starts on it until it reads green; `dockingbird start --wait TIME` waits for that. A reading too old means the host's fleet worker stopped writing it: on a Mac its LaunchAgent `com.dockingbird.fleet-worker`, on Linux its systemd user unit `dockingbird-fleet-worker.service`, runs it; start it, or run the command the message gives.
+When: You started an agent, here or through Dockingbird's MCP server, on a host of the fleet whose last reading is past one of its lines, counting the agents started since that reading, or whose reading is too old or can't be read, so no agent starts on it until it reads green; `dockingbird start --wait TIME` waits for that. A line that went past its bound stays red until its figure reaches the line's clear bound, which the message names. A reading too old means the host's fleet worker stopped writing it: on a Mac its LaunchAgent `com.dockingbird.fleet-worker`, on Linux its systemd user unit `dockingbird-fleet-worker.service`, runs it; start it, or run the command the message gives.
 
 ```text
 No agent starts on this host ({host}) now: {figure} {value}, bound {line_bound},
 with {provisional} held for starts its fleet worker has not sampled yet.
+Stop an agent you don't need, or wait for room: dockingbird start --wait TIME
+```
+
+Or:
+
+```text
+No agent starts on this host ({host}) now: {figure} {value} is back
+on the safe side of its bound {line_bound}, and starts wait until it
+reaches {clear_bound}, with {provisional} held for starts its fleet worker
+has not sampled yet.
 Stop an agent you don't need, or wait for room: dockingbird start --wait TIME
 ```
 
@@ -24238,6 +26025,59 @@ When: `dockingbird fleet admitter` opened its metrics address, at its start or a
 
 ```text
 The fleet's metrics are served at {address}:{port}
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### FLEET_DECISION_BROKE
+
+When: The fleet's database refused what the admission pass wrote for one workload, because a row already there breaks one of its constraints (most often a row written into the store outside Dockingbird); the pass admits the rest. A waiting workload moves to held, its reason `integrity: <constraint>` in `dockingbird fleet why ID`: remove or correct the row the constraint names, then release a held swarm with `dockingbird fleet release ID`; a held lease takes only `dockingbird fleet cancel ID`. An interrupted workload stays interrupted and keeps its share, since its agents run on in their containers, and `dockingbird fleet why ID` names the constraint; each pass tries to re-admit it, saying this line again only when the constraint changes. Remove or correct the row and a pass re-admits it, or stop it with `dockingbird fleet cancel ID`.
+
+```text
+The pass's {step} on {id} broke the store's constraint {rule}: {error}.
+The pass moves it to held and goes on with the rest.
+```
+
+Or:
+
+```text
+The pass's {step} on {id} broke the store's constraint {rule}: {error}.
+It stays interrupted and its agents run on; the pass goes on with the rest.
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### FLEET_HOLD_FAILED
+
+When: Right after the admitter's log said the pass's write for a waiting workload broke a constraint of the store, the hold of that workload was refused too, so it stays as it was and the next pass decides it again, saying both lines each time. The admission pass goes on with the other workloads. Correct the rows both errors name; the next pass then admits the workload or moves it to held.
+
+```text
+The pass could not hold {id}: {error}.
+It stays {state}; the next pass decides it again.
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### FLEET_WRITE_BROKE
+
+When: The fleet's database refused one write `dockingbird fleet admitter` made for one workload or host, because a row already there breaks one of its constraints (most often a row written into the store outside Dockingbird). Nothing of that write was kept and the admitter went on with the others: a running swarm's added agents keep waiting, and the workload or host keeps the state it had. The admitter tries the write again each time it comes back to that workload or host, saying this line each time; a note it adds after a move is not written again. Correct the row the constraint names; nothing needs restarting.
+
+```text
+The admitter's {step} write for {id} broke the store's constraint {rule}: {error}.
+Nothing of it is written; the admitter goes on with the rest.
+```
+
+Or:
+
+```text
+The admitter's {step} write for host {host} broke the store's constraint {rule}: {error}.
+Nothing of it is written; the admitter goes on with the rest.
 ```
 
 Next step: none; it only informs.
@@ -25077,10 +26917,20 @@ Exit status: 1 (a problem Dockingbird printed).
 When: `dockingbird status` found a running agent whose version of a tool is not the one the repo now asks for: the repo's files changed since it started. It keeps its version until you restart it: stop it, then start it again under its name.
 
 ```text
-{name} runs {tool_name} {running}; the repo now asks for {version}. To restart it: dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+{name} runs {tool_name} {running}; the repo now asks for {version}. To restart it: dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
 ```
 
-Next step: dockingbird stop {name}, then dockingbird {subcommand} --as {name}
+Or:
+
+```text
+{name} runs {tool_name} {running}; the repo now asks for {version}. To restart it: dockingbird stop {name} --for-pickup.
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Next step, as the message gives it:
+
+- dockingbird stop {name} --for-pickup, then dockingbird {subcommand} --as {name}
+- dockingbird stop {name} --for-pickup
 
 Exit status: 0 (done).
 
@@ -25104,7 +26954,30 @@ this checkout is untrusted. mise said:
 Trust the checkout (dockingbird trust), then pick it up: dockingbird {subcommand} --as {name}
 ```
 
-Next step: dockingbird {subcommand} --as {name}
+Or:
+
+```text
+{name}'s environment couldn't be set up. Its last lines:
+{tail}
+Fix what it says (mise.toml, or the encrypted file and the key your
+added config carries).
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Or:
+
+```text
+{name}'s environment couldn't be set up: its mise config needs trust and
+this checkout is untrusted. mise said:
+{tail}
+Trust the checkout (dockingbird trust).
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Next step, as the message gives it:
+
+- dockingbird {subcommand} --as {name}
+- dockingbird fleet why {id}
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -25196,7 +27069,19 @@ When: The command that installs the repo's dependencies failed in the agent's co
 Fix what it says, or start without dependencies: dockingbird {subcommand} --as {name} --no-deps
 ```
 
-Next step: dockingbird {subcommand} --as {name} --no-deps
+Or:
+
+```text
+{deps_command} failed ({elapsed}). Its last lines:
+{tail}
+Fix what it says.
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Next step, as the message gives it:
+
+- dockingbird {subcommand} --as {name} --no-deps
+- dockingbird fleet why {id}
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -25211,7 +27096,18 @@ dockingbird {subcommand} --as {name} --egress full, or without them:
 dockingbird {subcommand} --as {name} --no-deps
 ```
 
-Next step: dockingbird {subcommand} --as {name} --no-deps
+Or:
+
+```text
+{name}'s dependencies aren't cached and this agent's egress is {egress}, so they
+can't be installed.
+It is the fleet engine's agent. Its state and next step: dockingbird fleet why {id}
+```
+
+Next step, as the message gives it:
+
+- dockingbird {subcommand} --as {name} --no-deps
+- dockingbird fleet why {id}
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -25229,6 +27125,20 @@ Or:
 
 ```text
   {label}   preparing: {step}, {elapsed}, no output for {quiet}
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### STATUS_SWITCHING
+
+When: `dockingbird status` while an agent restarts on a new version in a new container: the agent keeps its conversation, and the row shows how long the restart has taken so far. Its row comes back with the new container.
+
+One row of a table; its cells line up with the rows around it.
+
+```text
+  {label}   restarting on Dockingbird {new}, {elapsed}
 ```
 
 Next step: none; it only informs.
@@ -25839,7 +27749,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### FLEET_LINK_COMMAND_REFUSED
 
-When: A native command outside the fleet-link's short list (`fleet-link open`, `fleet-link end`, `fleet-link status`, `node enrol`, `daemon run`) was run in the fleet-link container. Dockingbird's own commands never do this; run the command as usual.
+When: A native command outside the fleet-link's short list (`fleet-link open`, `fleet-link end`, `fleet-link status`, `node enrol`, `node refresh`, `daemon run`) was run in the fleet-link container. Dockingbird's own commands never do this; run the command as usual.
 
 ```text
 dockingbird {command} isn't a command this computer's fleet-link runs.
@@ -25862,6 +27772,20 @@ dockingbird cp remove {label}, then dockingbird cp token --host {label} --platfo
 ```
 
 Next step: dockingbird cp remove {label}, then dockingbird cp token --host {label} --platform {platform}
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### NODE_NOT_ENROLLED
+
+When: The control plane was sent this computer's fleet version before it enrolled the computer. Join the fleet first with `dockingbird node join`; a member sends its version again at its next command.
+
+```text
+The control plane has not enrolled this computer yet,
+so its fleet version wasn't sent. Join the fleet first:
+dockingbird node join
+```
+
+Next step: dockingbird node join
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -26161,11 +28085,19 @@ Exit status: 0 (done).
 
 ### CP_HOST_REMOVED
 
-When: You ran `dockingbird cp remove LABEL`: the computer's credential is revoked, its agents' fleet inboxes are closed (the count shown) and its hub user is gone. Its own agents keep running there without the fleet.
+When: You ran `dockingbird cp remove LABEL`: the computer's credential is revoked, its agents' fleet inboxes are closed (the count shown, whole even past the 100 the answer names) and its hub user is gone. Its own agents keep running there without the fleet.
 
 ```text
 {label} (node {node_id}) is out of the fleet;
 {count:fleet inbox|fleet inboxes} of its agents closed.
+Its own agents keep running there without the fleet.
+```
+
+Or:
+
+```text
+{label} (node {node_id}) is out of the fleet;
+more than {count:fleet inbox|fleet inboxes} of its agents closed.
 Its own agents keep running there without the fleet.
 ```
 
@@ -26249,6 +28181,30 @@ Or:
 
 ```text
   {label}  {node_id}  {platform}  {state}  {version}  {count:fleet inbox|fleet inboxes} (truncated)
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### CP_SESSIONS_EXPIRED
+
+When: You ran `dockingbird cp expire` on the control plane's home: every fleet inbox of an agent on a member computer whose credentials ran out (the agent's hours) is closed (the count shown; past 100, at least that many). An agent still running there keeps working on its own home, without the fleet.
+
+```text
+Closed {count:fleet inbox|fleet inboxes} whose hours ran out.
+```
+
+Or:
+
+```text
+No fleet inbox has run past its hours, so none was closed.
+```
+
+Or:
+
+```text
+Closed more than {count:fleet inbox|fleet inboxes} whose hours ran out.
 ```
 
 Next step: none; it only informs.
@@ -26624,7 +28580,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### LICENSE_CLIENT_UNAVAILABLE
 
-When: You started an agent, and Dockingbird couldn't download its license program from the license authority; the line says why (no network, the server's answer, a timeout). Nothing started; `dockingbird license status` downloads it when the server answers.
+When: You started an agent, and Dockingbird couldn't download its license program, or the notices served with it, from the license authority; the line says why (no network, the server's answer, a timeout). Nothing started; `dockingbird license status` downloads it when the server answers.
 
 ```text
 Dockingbird couldn't download its license program ({detail}),
@@ -26638,7 +28594,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### LICENSE_CLIENT_DIGEST_MISMATCH
 
-When: Dockingbird downloaded its license program, and the file isn't the one this version of Dockingbird expects, so it wasn't kept.
+When: Dockingbird downloaded its license program, or the notices served with it, and the file isn't the one this version of Dockingbird expects, so neither was kept; `--verbose` says `NOTICES.txt` when it was the notices.
 
 ```text
 The license program Dockingbird downloaded isn't the one this version

@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting index: homes, checkouts and toolchains"
-summary: "The 113 message ids about Dockingbird homes, your checkout and its branches, init, toolchains, project rules and trust, each with when it appears."
+summary: "The 120 message ids about Dockingbird homes, your checkout and its branches, init, toolchains, project rules and trust, each with when it appears."
 audience: daily
 commands: []
 ---
@@ -9,7 +9,7 @@ commands: []
 
 # Troubleshooting index: homes, checkouts and toolchains
 
-Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 113 ids about Dockingbird homes, your checkout and its branches, init, toolchains, project rules and trust.
+Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 120 ids about Dockingbird homes, your checkout and its branches, init, toolchains, project rules and trust.
 
 | Id | When it appears |
 |---|---|
@@ -28,7 +28,7 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`TOOL_CHECK_FAILED`](../troubleshooting.md#tool_check_failed) | Dockingbird couldn't run the new version's check (Docker didn't answer in time), so the version you have runs, the download is kept and nothing is set aside; the next start checks it again without downloading it. |
 | [`TOOL_NOT_AVAILABLE`](../troubleshooting.md#tool_not_available) | This is the tool's first run on this Mac and it couldn't be downloaded (no network, or the download host didn't answer). |
 | [`TOOL_PIN_NOT_FOUND`](../troubleshooting.md#tool_pin_not_found) | Your `versions.toml` pins the tool to a version the vendor doesn't have and that isn't downloaded. |
-| [`TOOL_PIN_INVALID`](../troubleshooting.md#tool_pin_invalid) | Your `versions.toml` (in your Dockingbird folder) couldn't be read: one line per tool, `claude` or `codex`, then a quoted version like "2.1.285", or "latest", or (Claude Code only) "stable"; nothing else, and the file must be a plain file of yours. |
+| [`TOOL_PIN_INVALID`](../troubleshooting.md#tool_pin_invalid) | Your `versions.toml` (in your Dockingbird folder) couldn't be read: one line per tool, `claude`, `codex` or `antigravity`, then a quoted version like "2.1.285", or "latest", or (Claude Code only) "stable"; nothing else, and the file must be a plain file of yours. |
 | [`TOOL_CHECK_SKIPPED`](../troubleshooting.md#tool_check_skipped) | `--verbose` only: the version you have is the latest, or the one you pinned, so there was nothing to fetch; or the quick check for a newer release gave no answer (offline, or the answer couldn't be read), or named an older version than the one you have, which stays. |
 | [`TOOL_FETCHING`](../troubleshooting.md#tool_fetching) | An agent started over MCP (by your own harness, through `dockingbird mcp`) found the tool still downloading and no version of it to run yet: a start over MCP doesn't wait for a download. |
 | [`TOOL_STILL_DOWNLOADING`](../troubleshooting.md#tool_still_downloading) | A newer version is downloading and didn't arrive within the time a start waits, so this start runs the version you have; when another command (an `update`, or a start in another terminal) is doing the download, the line says so and the next start checks again. |
@@ -51,6 +51,12 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`REPO_LINK_REFUSED`](../troubleshooting.md#repo_link_refused) | Dockingbird refused to copy the branch for the agents, for a reason no other message covers: the message names the reason and, when there is one, the field it refused. |
 | [`REPO_RELEASED`](../troubleshooting.md#repo_released) | You ran `dockingbird repo release --repository R` and Dockingbird released that repository: it no longer lists it, and the next start in its folder copies the branch again. |
 | [`REPO_RELEASE_NO_ANSWER`](../troubleshooting.md#repo_release_no_answer) | You ran `dockingbird repo release`, and its call inside Dockingbird could not start, ran out of time, or gave a reply Dockingbird could not read; the message names which. |
+| [`REPO_FORGOTTEN`](../troubleshooting.md#repo_forgotten) | You ran `dockingbird repo forget PATH`, or `dockingbird repo forget --missing`, and Dockingbird dropped that repository from this home's list. |
+| [`REPO_FORGET_NOT_RECORDED`](../troubleshooting.md#repo_forget_not_recorded) | You ran `dockingbird repo forget PATH` on a folder this home doesn't list, by that path or the real path it leads to. |
+| [`REPO_FORGET_RUNNING`](../troubleshooting.md#repo_forget_running) | You ran `dockingbird repo forget` on a repository an agent works on now. |
+| [`REPO_FORGET_KEPT`](../troubleshooting.md#repo_forget_kept) | You ran `dockingbird repo forget` on a repository an agent that stopped kept its copy of. |
+| [`REPO_FORGET_NOTHING_MISSING`](../troubleshooting.md#repo_forget_nothing_missing) | You ran `dockingbird repo forget --missing`, and every folder this home lists is still there. |
+| [`REPO_FORGET_ASK`](../troubleshooting.md#repo_forget_ask) | You ran `dockingbird repo forget --missing`, and some folders this home lists are gone. |
 | [`LINK_NO_ANSWER`](../troubleshooting.md#link_no_answer) | Dockingbird didn't answer while it linked the branch. |
 | [`REPOS_FILE_UNREADABLE`](../troubleshooting.md#repos_file_unreadable) | Dockingbird's list of linked repos can't be read: it is a link, not yours, too large, or not in its format. |
 | [`LINK_INVALID`](../troubleshooting.md#link_invalid) | The branch's Dockingbird link in `.git/config` has something that isn't a link Dockingbird made. |
@@ -67,6 +73,7 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`TRUST_NOT_A_CHECKOUT`](../troubleshooting.md#trust_not_a_checkout) | You ran `dockingbird trust` outside a git repo, or named a folder that is not in one, so nothing was recorded. |
 | [`TRUST_CONFIG_INVALID`](../troubleshooting.md#trust_config_invalid) | You started an agent, or ran `dockingbird -h` or `dockingbird config list` in a repo, and `config.toml` in Dockingbird's folder can't be read as written: its `trust` line, which sets whether a repo you haven't marked is trusted, is something other than `"trusted"` or `"untrusted"`, or the file isn't TOML, or it isn't a plain file of yours Dockingbird can read (a link, which Dockingbird never follows there, a folder, a file too large or not UTF-8). |
 | [`REPO_SETTINGS_OFF`](../troubleshooting.md#repo_settings_off) | You started an agent in a repo that isn't trusted on this Mac (one you marked with `dockingbird trust --off`, or one with no mark while `config.toml` in Dockingbird's folder says `trust = "untrusted"`; every other repo is trusted), or a command whose config leaves `repo_settings` off: the repo's own settings, hooks and MCP servers don't load in it. |
+| [`REPO_SETTINGS_ANTIGRAVITY`](../troubleshooting.md#repo_settings_antigravity) | You started an Antigravity agent in a repo where Claude and Codex would keep the repo's own settings off. |
 | [`INIT_NOT_A_CHECKOUT`](../troubleshooting.md#init_not_a_checkout) | You ran `dockingbird init` in a folder that is not in a git repo, so nothing was written. |
 | [`INIT_INSIDE_HOME`](../troubleshooting.md#init_inside_home) | You ran `dockingbird init` inside a Dockingbird home, the folder Dockingbird keeps its own files in, so nothing was written. |
 | [`INIT_SLUG_INVALID`](../troubleshooting.md#init_slug_invalid) | You ran `dockingbird init` with a `--project` name, or in a repo whose own name, that is not a project name: lowercase letters, digits and `-`. |

@@ -63,7 +63,7 @@ This update changes Dockingbird's records.
 Once it takes over, it can't go back to 0.15.2.
 ```
 
-On a Mac, `update` then installs the Dockingbird GUI that this release pins, version 0.1.20 in 0.15.28, when none is installed or another version is, and links `dockingbird-gui` beside `dockingbird` on your `PATH`. When the GUI install fails, Dockingbird itself is already updated: `update` says so, ends with the GUI message and exits 1. Run `dockingbird ui --install` again to retry it. On any other computer, such as a cloud VM, `update` downloads no GUI and leaves one already there as it is. A `dockingbird-gui` link that already opens a GUI of this release from another home stays where it is. See [the GUI](gui.md).
+On a Mac, `update` then installs the Dockingbird GUI that this release pins, version 0.1.21 in 0.15.56, with its pinned licence and notices files under `bin/dockingbird-gui.legal/`, when none is installed or another version is, and links `dockingbird-gui` beside `dockingbird` on your `PATH`. When the GUI install fails, Dockingbird itself is already updated: `update` says so, ends with the GUI message and exits 1. Run `dockingbird ui --install` again to retry it. On any other computer, such as a cloud VM, `update` downloads no GUI and leaves one already there as it is. A `dockingbird-gui` link that already opens a GUI of this release from another home stays where it is. See [the GUI](gui.md).
 
 ### Where the release is installed
 
@@ -77,7 +77,7 @@ On a Mac, `update` then installs the Dockingbird GUI that this release pins, ver
 
 Some updates change what Dockingbird keeps on disk, and the old release cannot run on the result. Two kinds exist: a records change and a PostgreSQL major upgrade.
 
-A release that changes Dockingbird's records applies a kernel migration to each home it updates. A home updated to it cannot run an older coordinator image again. The migration runner refuses with `SCHEMA_AHEAD`. `update` says so first with `UPDATE_MIGRATES`, as shown above. Releases 0.15.0 to 0.15.24 applied migrations 0030 to 0034.
+A release that changes Dockingbird's records applies a kernel migration to each home it updates. A home updated to it cannot run an older coordinator image again. The migration runner refuses with `SCHEMA_AHEAD`. `update` says so first with `UPDATE_MIGRATES`, as shown above. Releases 0.15.0 to 0.15.41 applied migrations 0030 to 0037.
 
 | Release | Migration | What it adds |
 |---|---|---|
@@ -86,21 +86,25 @@ A release that changes Dockingbird's records applies a kernel migration to each 
 | 0.15.6 | `0032_repository_release` | the nullable column `bus.repositories.released_at`, which `dockingbird repo release` fills |
 | 0.15.11 | `0033_harness_fallback` | the nullable column `bus.sessions.fallback_of`, which every earlier session reads as null |
 | 0.15.24 | `0034_delivery_guarantee` | the column `messages.reply_required` and the table `bus.expectations`, which every earlier message reads as no reply demanded |
+| 0.15.37 | `0035_session_renewal` | session renewal support for `session_hours = 0` (sessions with no time limit) |
+| 0.15.40 | `0036_deliveries_successor` | index for successor checks when a session takes over on a home with many deliveries |
+| 0.15.41 | `0037_github_operations` | broker support for branch pushes and GitHub pull request operations (`github.pr.create`, `comment`, `merge`) |
 
 Each home's PostgreSQL moved from 17 to 18.6 in 0.15.4, and a new home starts on 18 with data checksums on. The first start of each home after that update upgrades its database in place, which takes a few seconds. The old database stays beside the new one as `pg.old-17-TIME` in the `dockingbird-state` volume until a later release removes it. The upgrade cannot go back once done. When the new Dockingbird then does not come up, `status` says so with `UPDATE_SWITCH_FAILED` and this line: `Dockingbird 0.15.4 changed the records but didn't come up, and 0.15.3 can't run on them.` Fix the cause and run `dockingbird update` again.
 
 ### A stopped home stays stopped, and agents that stopped by themselves end
 
-`update` in a home whose Dockingbird was stopped, by `dockingbird stop` or by its idle stop, stops the new coordinator again once the update is done. Updating several idle homes therefore does not start each one for 30 minutes.
+`update` in a home whose Dockingbird was stopped, by `dockingbird stop` or by its idle stop, stops the new coordinator again once the update is done. Updating several idle homes therefore does not start each one for 30 minutes, and a stopped Dockingbird takes the newer release automatically at its next command.
 
 `update` also ends the home's agents whose containers stopped by themselves, as `start` does: it saves their logs under `logs/agents/`, ends their sessions and removes their containers. It does this for an update to the release the home already runs and for a rolling update's first step. While an agent's hand-over to a new release is open, `update` leaves such agents to the next `update` or `start`.
 
 ## 3. Update with agents running
 
-Run the same command.
+Run the same command. Add `--wait` to block until the roll finishes and exit with its outcome.
 
 ```bash
 dockingbird update
+dockingbird update --wait
 ```
 
 The new code takes over at once and Dockingbird's coordinator is replaced in the background. Your agents keep working through it. Done when the line names them.
@@ -130,10 +134,10 @@ claude-1 takes 0.15.3 at the end of its turn (asked 2 min ago).
 claude-2 on 0.15.2 keeps its own until its terminal closes.
 ```
 
-Message ids `STATUS_UPDATE_ROLLING` and `STATUS_UPDATE_STRAGGLERS`. An idle agent that does not answer its ask in 10 minutes is left on its code. The roll waits for such agents, its stragglers, up to 24 hours, then ends, and `status` names the ones still running. A later `dockingbird update` asks the bus and screen stragglers again. To move an agent at a terminal, stop it and start it again.
+Message ids `STATUS_UPDATE_ROLLING` and `STATUS_UPDATE_STRAGGLERS`. An idle agent that does not answer its ask in 10 minutes is left on its code. The roll waits for such agents, its stragglers, up to 24 hours, then ends, and `status` names the ones still running. A later `dockingbird update` asks the bus and screen stragglers again. To move an agent at a terminal, stop it with `--for-pickup` (to keep its `/tmp` and `/var/tmp` files) and start it again.
 
 ```bash
-dockingbird stop claude-2
+dockingbird stop claude-2 --for-pickup
 dockingbird claude --as claude-2
 ```
 
@@ -143,7 +147,7 @@ Done when `update`, run again for the same version, prints this line.
 Dockingbird 0.15.3 is in place, and no agent is waiting to take it.
 ```
 
-An update that changes Dockingbird's engine, the image's base, also rolls. Each bus or screen agent moves to a new container at its next stopping point, keeping its name, session and conversation, and `update` names those agents apart. An update to the same version that changes the image's base replaces Dockingbird on the new base the same way. Agents left on the old engine keep their code. Once they stop, run `dockingbird update` again: it finishes the update and moves Dockingbird's code store to the new version. The cookbook [update with agents running](../../examples/update-with-agents-running/README.md) runs this end to end.
+An update that changes Dockingbird's engine, the image's base, also rolls. Each bus or screen agent moves to a new container at its next stopping point, keeping its name, session, conversation, `/tmp` and `/var/tmp` data and any raised container limits, and `update` names those agents apart. An agent picked up after an unasked end (such as a container crash or host reboot) or after `dockingbird stop NAME --for-pickup` keeps its `/tmp` and `/var/tmp` the same way. An update to the same version that changes the image's base replaces Dockingbird on the new base the same way. Agents left on the old engine keep their code. Once they stop, run `dockingbird update` again: it finishes the update and moves Dockingbird's code store to the new version. The cookbook [update with agents running](../../examples/update-with-agents-running/README.md) runs this end to end.
 
 ### What a screen agent's switch waits for
 

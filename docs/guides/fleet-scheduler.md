@@ -46,7 +46,7 @@ dockingbird fleet hosts add cloud --os linux --cores 60 --memory 230g --line idl
 dockingbird fleet queue --host cloud
 ```
 
-A line is `FIGURE=BOUND,CLEAR`. `--agent-cap N` is the most agents one home on the host runs, 24 at most, which is also the default. `--lease-headroom CORES,SIZE` keeps room for leases, `--no-swarms` keeps swarms off the host, and `--rank N` sets its place in the order, 1 first. The host's line appears once its worker has published a sample, and says `no sample yet` before that. The same lines guard every agent start on the host, yours included: a start is refused while one reads red, as [the host load protection guide](host-load-protection.md) says.
+A line is `FIGURE=BOUND,CLEAR`. `--agent-cap N` is the most agents one home on the host runs, 48 at most, which is also the default (raise hosts enrolled before 0.15.42 with `dockingbird fleet hosts policy NAME --agent-cap 48`). `--lease-headroom CORES,SIZE` keeps room for leases, `--no-swarms` keeps swarms off the host, and `--rank N` sets its place in the order, 1 first. The host's line appears once its worker has published a sample, and says `no sample yet` before that. The same lines guard every agent start on the host, yours included: a start is refused while one reads red, as [the host load protection guide](host-load-protection.md) says.
 
 ```text
 cloud: {liveness}, {policy}, sample {age} old

@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting index: install, Docker, licensing and the command line"
-summary: "The 63 message ids about installing, Docker, the license and typing a command, each with when it appears."
+summary: "The 65 message ids about installing, Docker, the license and typing a command, each with when it appears."
 audience: first-day
 commands: []
 ---
@@ -9,7 +9,7 @@ commands: []
 
 # Troubleshooting index: install, Docker, licensing and the command line
 
-Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 63 ids about installing, Docker, the license and typing a command.
+Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 65 ids about installing, Docker, the license and typing a command.
 
 | Id | When it appears |
 |---|---|
@@ -43,10 +43,12 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`IMAGE_SOURCE_UNAVAILABLE`](../troubleshooting.md#image_source_unavailable) | This install of Dockingbird is missing the files it sets up from. |
 | [`DOCKINGBIRD_STARTING`](../troubleshooting.md#dockingbird_starting) | Dockingbird had stopped (it stops when idle, or after a restart) and is starting again. |
 | [`COORDINATOR_UNHEALTHY`](../troubleshooting.md#coordinator_unhealthy) | Dockingbird's container started but didn't report ready. |
+| [`COORDINATOR_NOT_RUNNING`](../troubleshooting.md#coordinator_not_running) | A Dockingbird command ran with `DOCKINGBIRD_NO_START` set, as the fleet worker's reads run, and Dockingbird wasn't running on this home: it was stopped (`stopped`), Docker gave no list of its containers (`no-listing`), or another release of it runs (`mismatch`). |
 | [`LOGS_NOT_VISIBLE`](../troubleshooting.md#logs_not_visible) | Docker Desktop can't see one of the folders in Dockingbird's home, though it is there. |
 | [`COORDINATOR_ROLLED_BACK`](../troubleshooting.md#coordinator_rolled_back) | An update's new version didn't start, so the version you had is running again. |
 | [`SETTINGS_CHANGED`](../troubleshooting.md#settings_changed) | Dockingbird was started with other settings (the variables with its prefix in that shell) than this terminal gives now, and a running Dockingbird keeps the settings it started with. |
 | [`DOCKER_ARGV_REFUSED`](../troubleshooting.md#docker_argv_refused) | Dockingbird stopped one of its own Docker commands because it broke a safety rule. |
+| [`CODE_BASE_DIFFERS`](../troubleshooting.md#code_base_differs) | A command found Dockingbird's code here put through an image of another base, or an image tagged by hand under another base's key. |
 | [`NOT_A_GIT_REPO`](../troubleshooting.md#not_a_git_repo) | You ran a command that works on a repo, in a folder that isn't in a git repo. |
 | [`COORDINATOR_RESHAPING`](../troubleshooting.md#coordinator_reshaping) | A connection that uses your Mac's ssh-agent was added, or the last one was disconnected, while no agent ran, so Dockingbird restarted to take Docker Desktop's forwarded ssh-agent, or to give it back. |
 | [`COORDINATOR_RESHAPE_LATER`](../troubleshooting.md#coordinator_reshape_later) | A connection that uses your Mac's ssh-agent was added, or the last one was disconnected, while agents run. |
@@ -61,8 +63,8 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`LICENSE_NOTE`](../troubleshooting.md#license_note) | You started an agent, and the license has something to say: its term ends soon, the license server hasn't answered lately, it ended and its grace time runs, or it can't be used while licensing isn't enforced. |
 | [`LICENSE_REFUSED`](../troubleshooting.md#license_refused) | You started an agent, and the license doesn't allow new agents: this computer has none, its term ended, the license server hasn't answered for too long, the license authority ended it, its seat was freed elsewhere, the license file belongs to another computer or can't be read, or it needs a newer Dockingbird. |
 | [`LICENSE_CLIENT_DAMAGED`](../troubleshooting.md#license_client_damaged) | Dockingbird's license program is missing, took too long, or answered something Dockingbird can't read. |
-| [`LICENSE_CLIENT_UNAVAILABLE`](../troubleshooting.md#license_client_unavailable) | You started an agent, and Dockingbird couldn't download its license program from the license authority; the line says why (no network, the server's answer, a timeout). |
-| [`LICENSE_CLIENT_DIGEST_MISMATCH`](../troubleshooting.md#license_client_digest_mismatch) | Dockingbird downloaded its license program, and the file isn't the one this version of Dockingbird expects, so it wasn't kept. |
+| [`LICENSE_CLIENT_UNAVAILABLE`](../troubleshooting.md#license_client_unavailable) | You started an agent, and Dockingbird couldn't download its license program, or the notices served with it, from the license authority; the line says why (no network, the server's answer, a timeout). |
+| [`LICENSE_CLIENT_DIGEST_MISMATCH`](../troubleshooting.md#license_client_digest_mismatch) | Dockingbird downloaded its license program, or the notices served with it, and the file isn't the one this version of Dockingbird expects, so neither was kept; `--verbose` says `NOTICES.txt` when it was the notices. |
 | [`LICENSE_CLIENT_PATH_INVALID`](../troubleshooting.md#license_client_path_invalid) | The variable that names a license program of your own is set in your shell, and it isn't the full path of an existing program. |
 | [`LICENSE_PLATFORM_UNSUPPORTED`](../troubleshooting.md#license_platform_unsupported) | Dockingbird's license program is made for Apple silicon Macs and arm64 Linux, and this computer is neither. |
 | [`LICENSE_AUTHORITY_UNAVAILABLE`](../troubleshooting.md#license_authority_unavailable) | Dockingbird couldn't reach the license server, to download its license program or for a `dockingbird license` action. |

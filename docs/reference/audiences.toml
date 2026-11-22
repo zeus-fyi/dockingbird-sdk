@@ -1,0 +1,81 @@
+# Generated from src/dockingbird/audiences.toml by check_documents.py --write: the
+# names Dockingbird offers to and supports for every customer, the ga
+# list of each table (spec 036, FR-2.2).
+
+[commands]
+ga = [
+    "answer",
+    "claude",
+    "clean",
+    "codex",
+    "completion",
+    "config",
+    "connect",
+    "connections",
+    "cp",
+    "disconnect",
+    "egress",
+    "env",
+    "expect",
+    "fleet",
+    "harbor",
+    "help",
+    "homes",
+    "inbox",
+    "init",
+    "inspect",
+    "license",
+    "login",
+    "logout",
+    "mcp",
+    "native",
+    "node",
+    "org",
+    "pin",
+    "questions",
+    "read",
+    "repo",
+    "results",
+    "revoke",
+    "search",
+    "send",
+    "serve",
+    "set",
+    "start",
+    "status",
+    "stop",
+    "swarm",
+    "sync",
+    "trust",
+    "ui",
+    "update",
+    "version",
+    "wait",
+    "watch",
+    "work",
+]
+
+[skills]
+ga = [
+    "dockingbird-swarm",
+]
+
+[agents]
+ga = [
+    "dockingbird-coordinator",
+    "dockingbird-hands",
+    "dockingbird-implementer",
+    "dockingbird-reader",
+    "dockingbird-reviewer",
+    "dockingbird-tester",
+]
+
+[roles]
+ga = [
+    "coordinator",
+    "hands",
+    "implementer",
+    "reader",
+    "reviewer",
+    "tester",
+]

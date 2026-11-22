@@ -33,13 +33,30 @@ EXCLUDE = ("docs/plan/",)  # planning notes: no front matter, and they quote eve
 GENERATED = {"llms.txt", "docs/manifest.json", "search/chunks.jsonl", "search/index.json.gz", "search/search.py"}
 CATALOGUE_META = {"title": "Troubleshooting", "audience": "daily", "commands": [], "summary": "Every message "
                   "Dockingbird prints, by id: when it appears, its text, the next step it gives and its exit status."}
+THIRD_PARTY_NOTICES = "docs/reference/third-party-notices.md"
+STABLE_NOTES_DIR = "docs/stable-notes/"
+EXPORTED_META = {
+    CATALOGUE: CATALOGUE_META,
+    THIRD_PARTY_NOTICES: {
+        "title": "Third-party notices",
+        "audience": "daily",
+        "commands": [],
+        "summary": "The third-party software Dockingbird is built on or carries, with its licences and required notices.",
+    },
+    "docs/stable-notes/README.md": {
+        "title": "Stable releases",
+        "audience": "daily",
+        "commands": [],
+        "summary": "What a stable Dockingbird release is and where each promoted version's notes live.",
+    },
+}
 SKIP_PREFIXES = ("NATIVE",)
 BLOCKQUOTE = "> Part of the Dockingbird customer docs. The index for agents is [llms.txt](../../llms.txt)."
 
 # (slug, title, audience, what its ids are about, the id prefixes it holds)
 DOMAINS = (
     ("install", "install, Docker, licensing and the command line", "first-day",
-     "installing, Docker, the license and typing a command", ("LICENSE DOCKER BUILD IMAGE SETUP SETTING SETTINGS "
+     "installing, Docker, the license and typing a command", ("LICENSE DOCKER BUILD IMAGE CODE SETUP SETTING SETTINGS "
      "DOCKINGBIRD LOGS UNKNOWN UNEXPECTED OPTION OPTIONS MISSING HELP NOT INTERNAL NATIVE COORDINATOR")),
     ("homes", "homes, checkouts and toolchains", "daily", ("Dockingbird homes, your checkout and its branches, "
      "init, toolchains, project rules and trust"), ("HOME HOMES REPO REPOS BRANCH DETACHED EMPTY LINK TREE SUBMODULE "
@@ -99,10 +116,11 @@ PAGE_GROUPS = (
      "integration/json.md integration/mcp.md integration/compatibility.md files/hosts-file.md files/org-file.md "
      "files/swarm-definition.md files/app-config.md files/roles-and-connections.md files/project-file.md "
      "files/home-layout.md files/fleet-store.md environment-variables.md limits.md ports-and-hosts.md metrics.md "
-     "agent-tools.md fleet-tools.md") + ["docs/search.md"]),
-    ("Optional", ("docs/release-notes/", "docs/legal/", "docs/"), ["docs/operator-guide.md",
-     "docs/release-notes/next.md",
-     "docs/release-notes/changes-v0.7.0-to-v0.15.28.md", "docs/legal/eula.md", "docs/legal/privacy.md"]),
+     "agent-tools.md fleet-tools.md third-party-notices.md") + ["docs/search.md"]),
+    ("Optional", ("docs/stable-notes/", "docs/release-notes/", "docs/legal/", "docs/"), ["docs/operator-guide.md",
+     "docs/stable-notes/README.md", "docs/release-notes/next.md",
+     "docs/release-notes/changes-v0.15.29-to-v0.15.56.md", "docs/release-notes/changes-v0.7.0-to-v0.15.28.md",
+     "docs/release-notes/v0.6.5.md", "docs/legal/eula.md", "docs/legal/privacy.md"]),
 )
 
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -373,6 +391,21 @@ def link_errors(page, lines, mask, ids):
     return errors
 
 
+def exported_meta(path):
+    """Default metadata for generated files exported without YAML front matter."""
+    if path in EXPORTED_META:
+        return dict(EXPORTED_META[path])
+    if path.startswith(STABLE_NOTES_DIR) and path.endswith(".md"):
+        version = Path(path).stem
+        return {
+            "title": f"Stable release {version}",
+            "audience": "daily",
+            "commands": [],
+            "summary": f"Customer release notes for Dockingbird stable version {version}.",
+        }
+    return {}
+
+
 def load_page(path, ids):
     """A page's metadata, title, lines and code mask; and its errors."""
     text, errors = (ROOT / path).read_text(encoding="utf-8"), []
@@ -382,7 +415,7 @@ def load_page(path, ids):
         meta, body = None, text
         errors.append(f"{path}: {error}")
     if meta is None:
-        meta = dict(CATALOGUE_META) if path == CATALOGUE else {}
+        meta = exported_meta(path)
         errors += [] if errors or meta else [f"{path}: no front matter (title, summary, audience, commands)"]
     else:
         errors += [f"{path}: {error}" for error in meta_errors(meta)]
@@ -390,7 +423,7 @@ def load_page(path, ids):
     mask, opened = code_mask(lines)
     if opened is not None:
         errors.append(f"{path}: the code fence opened at line {opened + offset + 1} is never closed")
-    errors += link_errors(path, lines, mask, ids) if path != CATALOGUE else []
+    errors += link_errors(path, lines, mask, ids) if path not in (CATALOGUE, THIRD_PARTY_NOTICES) else []
     h1 = next((m.group(2) for line, code in zip(lines, mask) if not code
                for m in [HEADING.match(line)] if m and len(m.group(1)) == 1), None)
     title = meta["title"] if isinstance(meta.get("title"), str) and meta["title"].strip() else h1 or path
@@ -400,7 +433,10 @@ def load_page(path, ids):
 def page_chunks(page, ids, entries):
     """A page's chunks in order: the catalogue one per entry, every other page by section and size."""
     out, seen = [], Counter()
-    for section in sections(page["lines"], page["mask"], page["title"]):
+    all_sections = sections(page["lines"], page["mask"], page["title"])
+    if page["path"] == THIRD_PARTY_NOTICES and all_sections:
+        all_sections = all_sections[:1]
+    for section in all_sections:
         entry = entries.get(section["path"][-1]) if page["path"] == CATALOGUE and len(section["path"]) == 3 else None
         groups = [["\n".join(section["lines"]).strip()]] if entry else pack(blocks(section["lines"], section["mask"]))
         seen[tuple(section["path"])] += 1

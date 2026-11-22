@@ -65,7 +65,7 @@ A config has no file option on `start`, `claude` or `codex`. An agent takes a co
 | Key | Values | Default | What it does |
 |---|---|---|---|
 | `turn_minutes` | whole number, at least 1 | none, so no turn deadline | a turn that runs longer is interrupted and reported |
-| `session_hours` | whole number from 1 to the installation's maximum, 168 | 12 | the agent stops itself after this many hours; an agent the fleet starts for a swarm role gets that role's `session_hours`, 48 when the role names none |
+| `session_hours` | `0` (no time limit) or whole number from 1 to the installation's maximum, 168 | 12 | the agent stops itself after this many hours (`0` runs without a time limit); an agent the fleet starts for a swarm role gets that role's `session_hours` (1 to 8760, default 48, held to the host home's `DOCKINGBIRD_CONFIG_SESSION_HOURS_MAX` ceiling) |
 | `cpus` | text such as `"2"` | none | the agent container's CPU limit |
 | `memory` | text such as `"4g"` | none | the agent container's memory limit |
 | any key named here | as above | as above | fixed for the config's agents: `--session-hours`, `--cpus` and `--memory` with another value are refused, the same value is not |
@@ -86,14 +86,14 @@ A role of a swarm definition names settings that a config also takes, and the fl
 
 | Item | What the sources state |
 |---|---|
-| shared keys | a role may name `workspace`, `tools`, `instructions`, `egress`, `allow`, `env`, `connections`, `context` and `subagents`, each with the meaning and the rule the config gives it |
+| shared keys | a role may name `workspace`, `tools`, `instructions`, `egress`, `allow`, `env`, `connections`, `folders`, `context` and `subagents`, each with the meaning and the rule the config gives it |
 | role keys only | `model` and `effort` stay keys of the role; they are not `harness_args` |
-| not a role key | `harness_args`, `browser`, `local_model`, `folders` and `[limits]`; a role's limits are its `needs`, and its `session_hours` is its own key |
+| not a role key | `harness_args`, `browser`, `local_model` and `[limits]`; a role's limits are its `needs`, and its `session_hours` is its own key (1 to 8760) |
 | the carrier | at each start of an agent whose role names any shared key, the engine writes the resolved role as a config file and starts the agent with it |
 | a role that names none | it starts as before and takes the checkout's config marked `default = true`; a role that names any shared key no longer takes that config |
 | `instructions` | text added after Dockingbird's rules and the project's rules, as in a config, and never in place of them |
 | `tools` | a role takes `bus`, `full` or a list that keeps every bus tool; `default` is a config's word |
-| hand start | an agent you start by hand takes no library role and starts as it did before |
+| hand start | `dockingbird start --bus --use ROLE` starts a library role by hand; a hand start without `--use` starts as before |
 
 ## Keys of `[fallback]`
 
