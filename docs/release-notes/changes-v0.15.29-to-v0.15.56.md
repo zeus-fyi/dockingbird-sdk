@@ -63,7 +63,7 @@ Read these two notes before you jump across several releases:
 
 ## v0.15.47
 
-- **GUI and license client legal files:** `dockingbird ui --install` and `dockingbird update` verify and install `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.txt` into `bin/dockingbird-gui.legal/`. When the release pins `zeusfyi-license` notices, they are verified and written into `bin/zeusfyi-license.legal/NOTICES.txt`.
+- **GUI and license client legal files:** `dockingbird ui --install` and `dockingbird update` verify and install the GUI's five pinned legal files (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `dockingbird-gui-licences.json` and `SHA256SUMS`) into `bin/dockingbird-gui.legal/`. When the release pins `zeusfyi-license` notices, they are verified and written into `bin/zeusfyi-license.legal/NOTICES.txt`.
 - **Auto-resume for held swarms:** a swarm held for `no_agents` resumes automatically once its home lists one of its agents again. Review `dockingbird fleet queue` and run `dockingbird fleet done ID` for any old held swarms you no longer want before upgrading.
 - **Upgrade step:** run `dockingbird org create` for fleet migration `0019_held_outcome` before restarting workers and the admitter.
 

@@ -23,6 +23,7 @@ Only one variable names a folder, `DOCKINGBIRD_HOME`. The database statement tim
 | `DOCKINGBIRD_HOME` | an absolute path | `~/.local/share/dockingbird` | the folder of one Dockingbird installation, its home; another path gives a second, fully separate installation with its own containers, volumes and image tag |
 | `DOCKINGBIRD_DB_QUERY_TIMEOUT_S` | a whole number within its bounds | its built-in value | how long one database statement may run, for the check of `connect --database` and for the agents' queries; `export DOCKINGBIRD_DB_QUERY_TIMEOUT_S=60` raises it |
 | `DOCKINGBIRD_MCP_MAX_CHARS` | a whole number from 1350 to 8000 | 8000 | the most Unicode characters one response of Dockingbird's MCP tools holds, which bounds the context a tool response costs the agent; a value outside 1350 to 8000 stops the command before it runs, since 0.15.11 raised the minimum from 1200, and a home that set a value from 1200 to 1349 must raise it to 1350 or unset it |
+| `DOCKINGBIRD_CONFIG_SESSION_HOURS_MAX` | a whole number from 1 to 8760 | 168 | the longest `session_hours` an added app config may request (up to one year, 8760 hours) |
 | `DOCKINGBIRD_<NAME>` | a whole number within its bounds | its built-in value | any other runtime setting of Dockingbird: a poll interval, a timeout or a page size; the name is upper case and spelled exactly |
 
 ## Message settings

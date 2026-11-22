@@ -445,14 +445,32 @@ def page_chunks(page, ids, entries):
     return out
 
 
+def _stable_note_sort_key(path):
+    """Descending semver key for docs/stable-notes/vX.Y.Z.md, fallback by path."""
+    stem = Path(path).stem
+    if stem.startswith("v"):
+        parts = stem[1:].split(".")
+        if len(parts) == 3 and all(p.isascii() and p.isdecimal() for p in parts):
+            return (0, tuple(-int(p) for p in parts), path)
+    return (1, (), path)
+
+
 def order_pages(found):
     """Pages in reading order (PAGE_GROUPS, then each group's unlisted pages by path), their groups, the unlisted."""
     keys, unlisted = {}, []
     for path in found:
         for g, (_, folders, listed) in enumerate(PAGE_GROUPS):
             if path in listed or path.startswith(folders):
-                keys[path] = (g, listed.index(path) if path in listed else len(listed), path)
-                unlisted += [] if path in listed else [path]
+                if path in listed:
+                    keys[path] = (g, listed.index(path), 0, (), path)
+                elif path.startswith(STABLE_NOTES_DIR) and "docs/stable-notes/README.md" in listed:
+                    readme_idx = listed.index("docs/stable-notes/README.md")
+                    rank, ver, tail = _stable_note_sort_key(path)
+                    keys[path] = (g, readme_idx, 1 + rank, ver, tail)
+                    unlisted.append(path)
+                else:
+                    keys[path] = (g, len(listed), 0, (), path)
+                    unlisted.append(path)
                 break
     return sorted(found, key=keys.get), {path: keys[path][0] for path in found}, unlisted
 
@@ -503,8 +521,9 @@ def main():
             counters.append(counter)
     manifest = [{"page": page["path"], "title": page["title"], "summary": page["meta"].get("summary", ""),
                  "audience": page["meta"].get("audience", ""), "commands": page["meta"].get("commands", []),
-                 "ids": sorted(ids if page["path"] == CATALOGUE else
-                               {n for line in page["lines"] for n in UPPER.findall(line)} & ids)} for page in pages]
+                 "ids": [] if page["path"] == THIRD_PARTY_NOTICES else sorted(
+                     ids if page["path"] == CATALOGUE else
+                     {n for line in page["lines"] for n in UPPER.findall(line)} & ids)} for page in pages]
     write("docs/manifest.json", '{"pages": [\n' + ",\n".join(map(dumps, manifest)) + f'\n], "schema": {SCHEMA}}}\n')
     write("llms.txt", llms_txt(pages, group_of))
     write("search/chunks.jsonl", "".join(dumps(chunk) + "\n" for chunk in chunks))
