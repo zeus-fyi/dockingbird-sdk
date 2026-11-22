@@ -47,7 +47,7 @@ Message id `AGENT_LEAVE_HINT`. The agent keeps working when you close the window
 
 ### When a start is refused for room
 
-A home runs at most 24 agents, the default home included. The 25th start refuses and starts nothing.
+A home runs at most 48 agents, the default home included. The 49th start refuses and starts nothing.
 
 ```text
 The home {home} runs {count:agent|agents}, its cap of {cap},
@@ -260,5 +260,5 @@ Nineteen messages can show up in a normal day. Most only inform, and each one na
 - `dockingbird clean` asks [`CLEAN_ASK_UNSHARED`](../troubleshooting.md#clean_ask_unshared) before it deletes a copy that holds commits. The default answer is no.
 - `dockingbird status NAME` can print [`STATUS_KEPT_WORKTREE`](../troubleshooting.md#status_kept_worktree) when the kept copy has a worktree with commits on no branch. A start under that name then gets a fresh copy.
 - A host that ssh cannot reach shows up as [`FLEET_HOST_NOT_READ`](../troubleshooting.md#fleet_host_not_read) in `dockingbird fleet agents`.
-- A start in a home that runs 24 agents ends with [`HOST_AGENT_CAP`](../troubleshooting.md#host_agent_cap), and one on a loaded pool host with [`HOST_OVERLOADED`](../troubleshooting.md#host_overloaded). Stop an agent or add `--wait` to `dockingbird start`.
+- A start in a home that runs 48 agents ends with [`HOST_AGENT_CAP`](../troubleshooting.md#host_agent_cap), and one on a loaded pool host with [`HOST_OVERLOADED`](../troubleshooting.md#host_overloaded). Stop an agent or add `--wait` to `dockingbird start`.
 - `dockingbird repo release` ends with [`REPO_RELEASE_NO_ANSWER`](../troubleshooting.md#repo_release_no_answer) when Dockingbird gave no answer. Run `dockingbird status`, then try again.

@@ -86,11 +86,11 @@ Before Dockingbird makes an agent's container, a guard on the host checks that t
 
 | Order | Check | Refuses with | When |
 |---|---|---|---|
-| 1 | The agent cap | `HOST_AGENT_CAP` | the home runs 24 agents, counting the starts the host's worker has not sampled yet |
+| 1 | The agent cap | `HOST_AGENT_CAP` | the home runs 48 agents, counting the starts the host's worker has not sampled yet |
 | 2 | The age of the host's reading | `HOST_OVERLOADED`, stale form | the worker's file `guard.json` is older than 180 seconds or does not parse |
 | 3 | The host's gate lines | `HOST_OVERLOADED` | a line reads red on that reading, less what the starts not yet sampled hold |
 
-- The cap counts running agents only, in the default home too. A host that runs more than 24 agents needs a second home on it.
+- The cap counts running agents only, in the default home too. A host that runs more than 48 agents needs a second home on it.
 - A computer outside the pool has no worker and no `guard.json`, so the cap is its one check.
 - A start the fleet engine announced is counted and never refused. So is a start inside a `fleet run` lease that the host runs.
 - `dockingbird start --wait TIME` decides again every 30 seconds until the host has room or the time is up.

@@ -37,12 +37,15 @@ Getting dockingbird-gui 0.1.21 from GUI_REPO ...
 Installed dockingbird-gui 0.1.21:
   ~/.local/share/dockingbird/bin/dockingbird-gui
   On your PATH: ~/.local/bin/dockingbird-gui
+  Licences: ~/.local/share/dockingbird/bin/dockingbird-gui.legal
 Open it: dockingbird ui
 ```
 
-The first line is `GUI_INSTALLING`, with the repository's name in place of `GUI_REPO`. The last four lines are `GUI_INSTALLED`. The install needs no terminal, so it runs in a script too.
+The first line is `GUI_INSTALLING`, with the repository's name in place of `GUI_REPO`. The lines after it are `GUI_INSTALLED` (including the `Licences:` line when the release pins licence texts). The install needs no terminal, so it runs in a script too.
 
-Dockingbird compares the file's SHA-256 with the checksum it pins for that version before it writes anything, and writes the GUI's `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.txt` (each verified against its pinned checksum) into `bin/dockingbird-gui.legal/` beside the binary. A different checksum installs nothing ([`GUI_CHECKSUM_MISMATCH`](../troubleshooting.md#gui_checksum_mismatch)), and a build with no pinned checksum is not installed at all.
+> **Package-index installs:** The desktop GUI is not yet distributed through the package index. On an index install, `dockingbird ui --install` and `dockingbird update` skip the GUI step without failing; every command-line command works without it.
+
+Dockingbird compares the file's SHA-256 with the checksum it pins for that version before it writes anything, and writes the GUI's five pinned legal files (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `dockingbird-gui-licences.json` and `SHA256SUMS`, each verified against its pinned checksum) into `bin/dockingbird-gui.legal/` beside the binary. A different checksum installs nothing ([`GUI_CHECKSUM_MISMATCH`](../troubleshooting.md#gui_checksum_mismatch)), and a build with no pinned checksum is not installed at all.
 
 The file lands in `bin/dockingbird-gui` of your Dockingbird folder. A link to it goes beside `dockingbird` on your `PATH`, so `dockingbird-gui` also works as a command. Run bare, that command opens herdr's default session, not Dockingbird's: use `dockingbird ui`. A file of your own where the link would go is left as it is ([`GUI_LINK_IN_THE_WAY`](../troubleshooting.md#gui_link_in_the_way)), and a folder that refuses the link is named ([`GUI_LINK_REFUSED`](../troubleshooting.md#gui_link_refused)). The GUI is installed either way, and `dockingbird ui` runs it.
 

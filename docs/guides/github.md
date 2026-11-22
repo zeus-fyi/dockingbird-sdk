@@ -119,7 +119,7 @@ Five options on `dockingbird connect NAME --github OWNER/REPO` let agents push t
 
 - `--push-to PATTERN` (repeatable): allows agents with the connection to push to a branch matching `PATTERN` in addition to the bound branch, by passing `"parameters": {"branch": "feat/x"}` on `git.push`. Pushes are never forced, so git creates the branch or fast-forwards it and refuses anything else.
 - `--pulls --base PATTERN`: asks for a GitHub token without echo after the SSH key, checks it from Dockingbird's side before saving, and lets agents open pull requests against matching base branches (`github.pr.create`) and comment on pull requests (`github.pr.comment`).
-- `--merge-into PATTERN` and `--merge-method METHOD`: let agents merge pull requests targeting matching base branches (`github.pr.merge`, naming the exact head commit they expect).
+- `--merge-into PATTERN` and `--merge-method METHOD`: let agents merge pull requests targeting matching base branches (`github.pr.merge`, naming the exact head commit they expect); `METHOD` is `merge`, `squash` or `rebase`.
 
 Each `PATTERN` is either an exact branch name or a prefix ending in `/`, `-`, `.` or `_` followed by `*` (such as `feat/*`), so no pattern matches `main` unless you write `main`. Every list is empty unless you pass it. The token stays in Dockingbird's store and is removed by `dockingbird disconnect NAME` and `dockingbird clean --all`. `dockingbird connections` lists each connection's push patterns and pull request allowances.
 

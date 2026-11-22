@@ -171,9 +171,9 @@ The first line is the summary under `--json`. Without `--json` the plain form pr
       "connections": ["search", "scores", "insert-score", "next-ideas"],
       "count": {"type": "int", "min": 1, "max": 8, "default": 4, "from": "params.N"},
       "min": {"type": "int", "min": 0, "max": 8, "default": 1, "from": "file"},
-      "max": {"type": "int", "min": 4, "max": 24, "default": 8, "from": "file"},
+      "max": {"type": "int", "min": 4, "max": 48, "default": 8, "from": "file"},
       "effort": {"type": "choice", "choice": ["low", "medium", "high", "xhigh", "max"], "default": "xhigh", "from": "params.effort"},
-      "session_hours": {"type": "int", "min": 1, "max": 168, "default": 24, "from": "library"},
+      "session_hours": {"type": "int", "min": 1, "max": 8760, "default": 24, "from": "library"},
       "subagents": {
         "helper": {
           "max": {"type": "int", "min": 0, "max": 20, "default": 4, "from": "params.y"}
@@ -287,10 +287,10 @@ A field owns the rule for its values, whatever the source. The source may be a l
 
 | Field | Own rule | What a submit prints for a value outside it |
 |---|---|---|
-| `count` | a whole number from 1 to 24, the agents one home takes; at most the role's `max` | `not a whole number from 1 to HOME_AGENT_CAP` at `role[N].count` |
+| `count` | a whole number from 1 to 48, the agents one home takes; at most the role's `max` | `not a whole number from 1 to HOME_AGENT_CAP` at `role[N].count` |
 | `min` | a whole number from 0 to the role's `count`; the fleet admits a swarm once every role's `min` fits | `not a whole number from 0 to the role's count` at `role[N].min` |
-| `max` | a whole number from the role's `count` to 24; `add` stops here | `not a whole number from the role's count to HOME_AGENT_CAP` at `role[N].max` |
-| `session_hours` | a whole number from 1 to 168 | `not a whole number of hours from 1 to the longest an agent may run` |
+| `max` | a whole number from the role's `count` to 48; `add` stops here | `not a whole number from the role's count to HOME_AGENT_CAP` at `role[N].max` |
+| `session_hours` | a whole number from 1 to 8760 | `not a whole number of hours from 1 to the longest an agent may run` |
 | subagent `max` | a whole number from 0 to 20, the most helpers one agent runs at once; 0 allows none | `outside the parameter's own bounds or words` at `role[N].subagents.<name>.max` |
 | `effort` | the harness's words; Claude takes `low`, `medium`, `high`, `xhigh` and `max` | `not an effort the harness takes` |
 | `model` | the harness's model rule | `not a model name the harness takes` |
@@ -300,7 +300,7 @@ These points follow from the rules.
 - A `count` of 9 beside a role `max` of 8 is refused at the role's `max`, as `role[2].max`.
 - A role without `session_hours` runs its agents for 48 hours. The library role above sets 24.
 - A subagent's `max` caps every helper the agent's session runs. A role takes one `[subagents.<name>]` table.
-- A parameter whose range lies outside its field's, such as `N` with `max = 30` against the 24-agent bound, prints `refused: params.N.max: wider than the field it binds to`.
+- A parameter whose range lies outside its field's, such as `N` with `max = 60` against the 48-agent bound, prints `refused: params.N.max: wider than the field it binds to`.
 - A parameter with no `min` or `max` declares no bound, so it is never `wider` for that bound. The field's own range checks its values.
 - One parameter may not bind fields of different types. It may not bind the `effort` or `model` of roles on different harnesses either. Both print `bound to fields of different types or harnesses`.
 

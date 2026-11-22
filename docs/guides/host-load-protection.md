@@ -14,7 +14,7 @@ commands:
 
 # Host load protection
 
-This page explains the start guard, the check that runs before Dockingbird makes an agent's container. The guard refuses a start when the home already runs 24 agents or when the host is too loaded to take another. It stops nothing that already runs. Pool hosts and their gate lines are set up in [the fleet scheduler guide](fleet-scheduler.md).
+This page explains the start guard, the check that runs before Dockingbird makes an agent's container. The guard refuses a start when the home already runs 48 agents or when the host is too loaded to take another. It stops nothing that already runs. Pool hosts and their gate lines are set up in [the fleet scheduler guide](fleet-scheduler.md).
 
 ## What the guard checks
 
@@ -24,11 +24,11 @@ It makes three checks, in this order. The first refusal ends the check.
 
 | Order | Check | Refuses with | When |
 |---|---|---|---|
-| 1 | The agent cap | `HOST_AGENT_CAP` | the home runs 24 agents, counting the starts the host's worker has not sampled yet |
+| 1 | The agent cap | `HOST_AGENT_CAP` | the home runs 48 agents, counting the starts the host's worker has not sampled yet |
 | 2 | The age of the host's reading | `HOST_OVERLOADED`, stale form | the file `guard.json` is older than 180 seconds or does not parse |
 | 3 | The host's gate lines | `HOST_OVERLOADED` | a line reads red on that reading, less what the starts not yet sampled hold |
 
-- The cap is 24 agents per home, the default home included. A host that runs more than 24 agents needs a second home on it. Only running agents count: a stopped agent holds no slot.
+- The cap is 48 agents per home, the default home included. A host that runs more than 48 agents needs a second home on it. Only running agents count: a stopped agent holds no slot.
 - A gate line is a bound you set with `--line` in `fleet hosts add` or `fleet hosts policy`, such as `free_mib=16384,32768`. A figure the worker did not read counts as red.
 - A computer outside the pool has no worker and no `guard.json`, so the cap is its one check.
 - A start the fleet engine announced is counted and never refused. So is a start inside a [`fleet run`](fleet-scheduler.md#6-run-a-check-under-a-lease) lease that the host runs. Setting `DOCKINGBIRD_FLEET_LEASE` by hand grants nothing, because the guard looks the lease up in its records.
@@ -112,7 +112,7 @@ dockingbird fleet host-history cloud --since 2h
 
 ## When it fails
 
-- [`HOST_AGENT_CAP`](../troubleshooting.md#host_agent_cap) means the home runs 24 agents. Stop one, start in another home, or wait with `--wait`.
+- [`HOST_AGENT_CAP`](../troubleshooting.md#host_agent_cap) means the home runs 48 agents. Stop one, start in another home, or wait with `--wait`.
 - [`HOST_OVERLOADED`](../troubleshooting.md#host_overloaded) means a gate line is red or the worker's reading is stale. Stop an agent, wait, or start the worker.
 - [`START_WAIT_INVALID`](../troubleshooting.md#start_wait_invalid) means `--wait` has no unit or is longer than a day. Write `30m` or `2h`.
 - `agent_start` of the MCP server answers both refusals with `PROJECT_BUSY` and the refusal's id as its cause. Its caller calls it again.
