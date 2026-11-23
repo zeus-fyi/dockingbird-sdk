@@ -227,6 +227,8 @@ class Index:
         for c in set(scores) | phrase_hits:
             chunk = self.chunks[c]
             score = scores.get(c, 0.0) * (AUDIENCE_BOOST if audience and chunk["audience"] == audience else 1.0)
+            if chunk["path"].startswith(("docs/stable-notes/", "docs/release-notes/")):
+                score *= 0.5
             phrase = c in phrase_hits
             catalogue_rank = 0 if chunk["catalogue"] == (phrase or catalogue_first) else 1
             ranked.append(((0 if phrase else 1, catalogue_rank, -score, chunk["order"][0], chunk["order"][1]),
