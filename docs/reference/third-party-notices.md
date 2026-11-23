@@ -10311,7 +10311,7 @@ benchmark (`benches/broadcast.rs`) come from the async-broadcast crate
 Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina & Zeeshan Ali Khan
 ```
 
-### zeusfyi-license 0.1.3
+### zeusfyi-license 0.1.4
 
 - addr2line 0.25.1: `Apache-2.0 OR MIT`.
 
