@@ -5,6 +5,7 @@ audience: daily
 commands:
   - dockingbird claude
   - dockingbird codex
+  - dockingbird antigravity
   - dockingbird status
   - dockingbird sync
   - dockingbird stop
@@ -68,9 +69,9 @@ Statuses 0, 1 and 2 are on every command, and [exit-codes.md](integration/exit-c
 | `--verbose` | before the command | adds ids, codes, paths and timings, and shows each message's id in brackets such as `[NOTHING_NEEDS_YOU]` |
 | `--home NAME` | before the command | runs in the home `homes/NAME` of the default home; refused with exit 2 when `DOCKINGBIRD_HOME` is also set; see [home-layout.md](files/home-layout.md) |
 | `-h`, `--help` | alone, or after any command | prints the help; under `--json` it is an envelope whose `id` is `HELP` |
-| `-v`, `--version` | alone | prints the versions of Dockingbird, Claude Code and Codex, and marks a pinned one |
+| `-v`, `--version` | alone | prints the versions of Dockingbird, Claude Code and Codex, and marks a pinned one (`--json` also includes `antigravity`) |
 
-For `claude` and `codex` the global options go before the tool's name, as in `dockingbird --verbose claude`, because everything after it belongs to the tool.
+For `claude`, `codex` and `antigravity` the global options go before the tool's name, as in `dockingbird --verbose claude`, because everything after it belongs to the tool.
 After a command, `--home NAME` belongs to `--host` on `status`, `swarm` and `inspect`, and names a home of that host.
 
 ## Everyday
@@ -98,7 +99,7 @@ After a command, `--home NAME` belongs to `--host` on `status`, `swarm` and `ins
 
 | Command | Arguments | What it does | Exit | Guide |
 |---|---|---|---|---|
-| `start` | `[TASK] [--command NAME] [--use ROLE] [--terminal] [--bus] [--harness TOOL] [--fallback [TOOL]] [--fallback-model MODEL] [--fallback-effort LEVEL] [--fallback-placement any or require-login] [--egress MODE] [--cpus N] [--memory SIZE] [--compact-at N] [--session-hours N] [--cpu-shares N] [--pids-limit N] [--no-toolchain] [--no-deps] [--agent-md PATH] [--claude-md PATH] [--skills PATHS] [--harness-config PATH] [--as NAME] [--swarm NAME] [--role ROLE] [--new] [--wait TIME] [--file PATH]... [--task -] [-- TOOL ARGS]` | gives an agent a task; it works in the background on the bus and `start` prints its name; `--bus --use ROLE` starts a library role by hand; `--session-hours 0` sets no session time limit; `--fallback TOOL` and the three after it fill the keys of the `[fallback]` table a config leaves unset, and `--as NAME --fallback` picks up an agent that stopped to move on its fallback tool; `--wait TIME`, such as `30m` or `2h`, waits up to that long for room when the host is busy, where a start otherwise refuses | 0, 1, 2 | [delegating-tasks.md](../guides/delegating-tasks.md), [host-load-protection.md](../guides/host-load-protection.md) |
+| `start` | `[TASK] [--command NAME] [--use ROLE] [--terminal] [--bus] [--no-screen] [--harness TOOL] [--fallback [TOOL]] [--fallback-model MODEL] [--fallback-effort LEVEL] [--fallback-placement any or require-login] [--egress MODE] [--cpus N] [--memory SIZE] [--compact-at N] [--session-hours N] [--cpu-shares N] [--pids-limit N] [--no-toolchain] [--no-deps] [--agent-md PATH] [--claude-md PATH] [--skills PATHS] [--harness-config PATH] [--as NAME] [--swarm NAME] [--role ROLE] [--new] [--wait TIME] [--file PATH]... [--task -] [-- TOOL ARGS]` | gives an agent a task; it works in the background on the bus and `start` prints its name; `--no-screen` starts a bus agent in headless stream form without a screen (one-shot per start; refused beside `--terminal` or against a config fixing `mode = "terminal"`); `--bus --use ROLE` starts a library role by hand; `--session-hours 0` sets no session time limit; `--fallback TOOL` and the three after it fill the keys of the `[fallback]` table a config leaves unset, and `--as NAME --fallback` picks up an agent that stopped to move on its fallback tool; `--wait TIME`, such as `30m` or `2h`, waits up to that long for room when the host is busy, where a start otherwise refuses | 0, 1, 2 | [delegating-tasks.md](../guides/delegating-tasks.md), [host-load-protection.md](../guides/host-load-protection.md) |
 | `send` | `NAME TEXT [--file PATH]... [--reply-to ROW] [--kind KIND] [--payload JSON] [--withdraw ROW] [--requires-ack] [--reply-required]`, or `--all`, `--role ROLE`, `--swarm SWARM [--role ROLE]` followed by `TEXT` | answers an agent's question or gives it more to do; `--all`, `--role` and `--swarm` send one message to every live agent they name, of kind `status` unless `--kind` says another; `--requires-ack` keeps the message open until its target replies or acknowledges it; `--reply-required` demands a reply to a work message | 0, 1, 2 | [delegating-tasks.md](../guides/delegating-tasks.md), [reliable-messages.md](../guides/reliable-messages.md) |
 | `expect` | `KIND --from NAME --within SECONDS [--prefix TEXT] [--since TIME]`, `--list [--closed]`, `--withdraw ID` | registers a message you expect: one of KIND from the agent NAME, whose subject starts with `--prefix`, within SECONDS from now; the bus sends you one alert when none arrived in time; `--list` shows your open expectations, every state with `--closed`; `--withdraw` takes one back | 0, 1, 2 | [reliable-messages.md](../guides/reliable-messages.md) |
 | `inbox` | `[--all] [--page N] [--priority P0 to P3] [--questions] [--clear] [--swarm NAME,NAME] [--engine ID,ID] [--no-swarm]` | lists the questions and results waiting for you, one numbered row each | 0, 1, 2 | [delegating-tasks.md](../guides/delegating-tasks.md) |
@@ -136,7 +137,7 @@ Each `swarm` action changes this home's record only: no agent starts, stops or i
 | `license status` | `[--refresh]` | shows the plan, the seats and the day the term ends; `--refresh` asks the license server first | 0, 1, 2 | [licensing.md](../guides/licensing.md) |
 | `license activations` | `[--release ID]` | lists the computers that hold a seat; `--release ID` frees one | 0, 1, 2 | [licensing.md](../guides/licensing.md) |
 | `license deactivate` | none | gives this computer's seat back | 0, 1, 2 | [licensing.md](../guides/licensing.md) |
-| `update` | `[--check] [--wait]` | gets the newest Dockingbird with Claude Code and Codex; with agents running, the new release takes over at once and each agent moves to it at its next stopping point, in the same container and with its conversation kept; `--wait` blocks until the roll reaches an outcome | 0, 1, 2 | [updates.md](../guides/updates.md) |
+| `update` | `[--check] [--wait]` | gets the newest Dockingbird with Claude Code, Codex and Antigravity; with agents running, the new release takes over at once and each agent moves to it at its next stopping point, in the same container and with its conversation kept; `--wait` blocks until the roll reaches an outcome | 0, 1, 2 | [updates.md](../guides/updates.md) |
 | `update wait` | `[--to VERSION]` | waits until a rolling update in progress on this home reaches its outcome (or `--to VERSION`) | 0, 1, 2 | [updates.md](../guides/updates.md) |
 | `pin` | `TOOL VERSION`, `--clear TOOL` | runs one version of Claude Code, Codex or Antigravity, or follows the latest again (`stable` is Claude Code only); writes `versions.toml` | 0, 1, 2 | [updates.md](../guides/updates.md) |
 | `clean` | `[NAME ...] [--all] [--yes]` | frees disk; with names, deletes those stopped agents; `--all` removes everything Dockingbird made after you type `delete` | 0, 1, 2 | [clean-and-uninstall.md](../guides/clean-and-uninstall.md) |
@@ -153,7 +154,7 @@ The scheduler's commands read your org login first; [org-file.md](files/org-file
 | `fleet scrape` | `[--json]` | reads this home's metrics | 0, 1, 2 | [metrics.md](../guides/metrics.md) |
 | `fleet hosts` | `[--json]` | lists the hosts of `hosts.toml` | 0, 1, 2 | [hosts.md](../guides/hosts.md) |
 | `fleet agents` | `[--json] [--host NAME]` | lists every agent on every host | 0, 1, 2 | [hosts.md](../guides/hosts.md) |
-| `fleet attach` | `[--host NAME] --container ID` | opens a remote agent's screen; the container id comes from `fleet agents --json` | 0, 1, 2 | [hosts.md](../guides/hosts.md) |
+| `fleet attach` | `[--host NAME] --container ID` | opens a remote agent's screen (or follows a no-screen container's logs, exiting cleanly when the container stops with status 0); the container id comes from `fleet agents --json` | 0, 1, 2 | [hosts.md](../guides/hosts.md) |
 | `fleet hosts set` | `NAME --ssh DEST [--path PATH] [--home HOME] [--docker-host URL]`, `NAME --gcloud VM --zone ZONE --project PROJECT` | adds or updates a host in `hosts.toml` after reading it | 0, 1, 2 | [hosts.md](../guides/hosts.md) |
 | `fleet hosts rename` | `OLD NEW` | renames a host in `hosts.toml` | 0, 1, 2, 69, 78 | [hosts.md](../guides/hosts.md) |
 | `fleet hosts forget` | `NAME` | removes a host from `hosts.toml` | 0, 1, 2, 69, 78 | [hosts.md](../guides/hosts.md) |
@@ -244,7 +245,7 @@ Every `work` action takes `--json`, which prints one JSON line for each line it 
 
 | Command | Arguments | What it does | Exit | Guide |
 |---|---|---|---|---|
-| `mcp install` | `[--show] [--connected NAME] [--check]` | connects Dockingbird's tools to each Claude Code and Codex on your path and prints how to undo it | 0, 1, 2 | [mcp-server.md](../guides/mcp-server.md) |
+| `mcp install` | `[--show] [--connected NAME] [--check]` | connects Dockingbird's tools to each Claude Code, Codex and Antigravity (`agy`) on your path and prints how to undo it | 0, 1, 2 | [mcp-server.md](../guides/mcp-server.md) |
 | `mcp` | none | the stdio server your harness starts; you never run it yourself; tools in [mcp.md](integration/mcp.md) | 0, 1, 2 | [mcp-server.md](../guides/mcp-server.md) |
 | `ui` | none | opens the Dockingbird GUI, `dockingbird-gui`, in this terminal over your inbox and every agent, one tab for each terminal agent; `ctrl+b q` leaves it with the agents working, and `ui` opens it again as it was; it needs a terminal and refuses a pipe or a script | 0, 1, 2 | [gui.md](../guides/gui.md) |
 | `ui stop` | none | stops the GUI's one server, which ends every attached view; needs no terminal | 0, 1, 2 | [gui.md](../guides/gui.md) |

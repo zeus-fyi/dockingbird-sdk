@@ -31,27 +31,27 @@ Every key is optional, and a key you leave out takes the default in the tables b
 |---|---|---|---|
 | `command` | text | the file's name, `app` | the command's name, as in `dockingbird review`; a name Dockingbird keeps (`status`, `start`, `claude`) refuses the whole config |
 | `summary` | text | none | one line shown by `dockingbird -h`, `config list` and, for your own harness, `dockingbird mcp` |
-| `default` | `true` or `false` | `false` | `dockingbird start` with no `--command` runs this command in this checkout; `claude` and `codex` never use it |
+| `default` | `true` or `false` | `false` | `dockingbird start` with no `--command` runs this command in this checkout; `claude`, `codex` and `antigravity` never use it |
 | `skill` | path to a Markdown file | none | on the bus, the file's text with `$TASK` replaced by the task is the first turn |
-| `[skills]` | table of `path` and `into` | none | skills the agent's tool lists as its own (Claude Code's Skill tool and `/` menu, Codex's `$` mention); [its keys](#keys-of-skills) are below, and [skills.md](../../guides/skills.md) gives them step by step |
+| `[skills]` | table of `path` and `into` | none | skills the agent's tool lists as its own (Claude Code's Skill tool and `/` menu, Codex's `$` mention, Antigravity's skills); [its keys](#keys-of-skills) are below, and [skills.md](../../guides/skills.md) gives them step by step |
 | `instructions` | path | none | role text given to the agent after Dockingbird's own rules |
-| `harness` | `claude` or `codex` | `claude` | the tool; once set it is fixed, and `--harness` on a start cannot change it |
+| `harness` | `claude`, `codex` or `antigravity` | `claude` | the tool; once set it is fixed, and `--harness` on a start cannot change it |
 | `workspace` | `repo` or `scratch` | `repo` | a copy of this repo, or an empty folder of its own that needs no git repo |
-| `mode` | `bus` or `terminal` | `bus` | in the background through messages, or at your terminal; once set it is fixed, and `--terminal` cannot change it |
+| `mode` | `bus` or `terminal` | `bus` | in the background through messages, or at your terminal; once set it is fixed, and `--terminal`, `--bus` or `--no-screen` that disagrees is refused |
 | `context` | `kept` or `fresh` | `kept` | bus only: `kept` is one conversation for every delivery; `fresh` starts a new conversation for each task delivery under the same rules, while a delivery of another kind, such as a status, an answer or a decision, continues the conversation that holds the task; `fresh` with `mode = "terminal"` is refused as a conflict |
 | `repo_settings` | `true` or `false` | `false` | load the repo's own Claude Code or Codex settings, hooks and MCP servers, once the checkout is trusted |
 | `tools` | `bus`, `default` or `full` | `bus` | A config takes `bus` (messages and files, the default), `default` (claims and commits) or `full` (both); a swarm role takes `bus`, `full` or a list that keeps every bus tool. Commits made under `default` or `full` reach you through `dockingbird sync` |
 | `egress` | `allowlist`, `models`, `none` or `full` | `full`, or what `dockingbird egress` set | what the agent may reach on the network |
 | `allow` | list of hosts and presets | the list `dockingbird egress` set, else nothing beyond the tool's own hosts | with `allowlist`, the presets `registries` and `github`, or hosts such as `docs.python.org` and `*.corp.example` |
-| `harness_args` | list of words | none | fixed arguments for the tool: Claude takes `--model`, `--fallback-model`, `--max-turns` and `--effort` (`low`, `medium`, `high`, `xhigh` or `max`); Codex takes `--model`, `-m` and `-c model_reasoning_effort=LEVEL`; anything else is refused |
-| `harness_config` | a path, or a table by tool such as `{ claude = "claude-settings.json" }` | none | the tool's own settings file, a path beside this file, which the agent's tool takes as its base under Dockingbird's own keys |
+| `harness_args` | list of words | none | fixed arguments for the tool: Claude takes `--model`, `--fallback-model`, `--max-turns` and `--effort` (`low`, `medium`, `high`, `xhigh` or `max`); Codex takes `--model`, `-m` and `-c model_reasoning_effort=LEVEL`; Antigravity takes `--model` and `--effort` (`low`, `medium`, `high`, `xhigh` or `max`); anything else is refused |
+| `harness_config` | a path, or a table by tool such as `{ claude = "claude-settings.json", antigravity = "agy-settings.json" }` | none | the tool's own settings file (`settings.json` for Claude or Antigravity, `config.toml` for Codex), a path beside this file, which the agent's tool takes as its base under Dockingbird's own keys (Antigravity strips six reserved keys: `modelProvider`, `customModelsConfig`, `gcp`, `sandboxProxy`, `trustedWorkspaces`, `statusLine`) |
 | `mise_env` | text | none | mise's environments for the agent's toolchain, comma separated; `ci` makes mise read `mise.ci.toml` over `mise.toml` |
 | `[folders]` | table of connection name to `read` or `write` | `read` for every name left out | the access a folder connection gives the agent, for the connections an added config names in `connections`: `read` mounts the folder read-only and `write` mounts it read-write, at `/dockingbird/folders/NAME`; [connections.md](../../guides/connections.md) gives the steps |
 | `[subagents.NAME]` | one table | none | one helper the agent's tool may run, with its own `instructions` (required), `model`, `effort`, `max` and `tools`; a config holds one such table at most; [the subagent block](roles-and-connections.md#subagent-block) lists the keys |
 | `[env]` | table of text | none | variables the agent's tool sees; settings, never secrets, because the agent can read and send them |
 | `[fallback]` | table | none, so every failed turn is reported | what a failed turn on the bus does: a retry, a report or a move to the other tool; [its keys](#keys-of-fallback) are below |
 
-A config has no file option on `start`, `claude` or `codex`. An agent takes a config by `dockingbird start --command NAME`, by the command's own name as in `dockingbird NAME`, or, with `start` alone, as the config marked `default = true`.
+A config has no file option on `start`, `claude`, `codex` or `antigravity`. An agent takes a config by `dockingbird start --command NAME`, by the command's own name as in `dockingbird NAME`, or, with `start` alone, as the config marked `default = true`.
 
 ## Keys of `[skills]`
 
@@ -112,7 +112,7 @@ server = "retry"
 
 | Key | Values | Default | What it does |
 |---|---|---|---|
-| `harness` | `claude` or `codex`, never the config's own tool | none: no move, and the rules still retry and report | the tool the agent moves to |
+| `harness` | `claude`, `codex` or `antigravity`, never the config's own tool | none: no move, and the rules still retry and report | the tool the agent moves to (all six directed pairs across `claude`, `codex` and `antigravity` are supported) |
 | `model` | that tool's model word | that tool's own | the fallback tool's model; given only beside `harness` |
 | `effort` | that tool's effort word | that tool's own | the fallback tool's effort; given only beside `harness` |
 | `placement` | `any` or `require-login` | `any` | `any` starts the agent where the fallback tool is not signed in, with its move off; `require-login` starts it only where that tool is signed in |

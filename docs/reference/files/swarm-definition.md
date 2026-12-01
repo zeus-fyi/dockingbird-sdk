@@ -80,7 +80,7 @@ Each `[[role]]` is one kind of agent.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `name` | slug | required | the role's name |
-| `harness` | `claude` or `codex` | required, or from the library role or project file | the tool the agents run |
+| `harness` | `claude`, `codex` or `antigravity` | required, or from the library role or project file | the tool the agents run |
 | `model`, `effort` | string | [where they come from](#where-a-roles-model-and-effort-come-from) | override only; a role none of the sources gives one is refused |
 | `count` | integer or `"{{N}}"` | required | agents of the role at the start; at most 48 per home |
 | `min` | integer | the role's `count` | the fewest agents a retire leaves; the fleet admits a swarm once every role's `min` fits; a role that reviews or tests keeps at least 1 |
@@ -99,7 +99,7 @@ Each `[[role]]` is one kind of agent.
 | `context` | `kept` or `fresh` | `kept` | `fresh` starts each task delivery of every agent of the role in a new conversation, under the same rules and settings; the entry's key wins over its library role's, and another word is refused at `role[N].context` |
 | `tools` | `bus`, `full` or a list | as in a config | A config takes `bus` (messages and files, the default), `default` (claims and commits) or `full` (both); a swarm role takes `bus`, `full` or a list that keeps every bus tool; a list that drops a bus tool gives `refused: role[N].tools: drops a tool of the bus set` |
 | `harness_config` | a path, or a table by harness | none | the harness's own settings file, the base under Dockingbird's own keys, read under the definition's folder or the library role's; never expanded |
-| `compact_at` | `500000`, `500k` or `auto` | the library role's: `300k` for `coordinator` and `hands`, `500k` for the other four; else `500000` for a fleet-started agent | the point at which the agent's context compacts; `--set ROLE.compact_at=POINT` overrides it at submit |
+| `compact_at` | `500000`, `500k` or `auto` | the library role's: `300k` for `coordinator`, `500k` for the other four; else `500000` for a fleet-started agent | the point at which the agent's context compacts (`100K` to `1M` for Claude Code and Antigravity, any token count for Codex); `--set ROLE.compact_at=POINT` overrides it at submit |
 | `session_hours` | integer, 1 to 8760 | 48 for a fleet-started agent | how long each agent may run; the home still holds each start to its own `DOCKINGBIRD_CONFIG_SESSION_HOURS_MAX` ceiling |
 | `needs` | cpus, memory and pids, each with `request` and `limit` | measured | the role's resource reservation |
 | `args` | list from a closed set of start words | none | extra words a start takes |
@@ -140,7 +140,7 @@ An earlier release's `fleet submit` refuses the key as an unknown key. `dockingb
 
 ## Library roles
 
-The shipped roles are `coordinator`, `implementer`, `reviewer`, `tester`, `reader` and `hands`. Each names its `harness`, `brief`, `instructions`, `workspace`, `tools` and `compact_at`, and none names a model or an effort. `coordinator` and `hands` compact at `300k`, the other four at `500k`. `hands` carries out a coordinator's host requests with no clone of its own: `workspace = "scratch"` and a list of tools.
+The shipped roles are `coordinator`, `implementer`, `reviewer`, `tester` and `reader`. Each names its `harness`, `brief`, `instructions`, `workspace`, `tools` and `compact_at`, and none names a model or an effort. `coordinator` compacts at `300k`, the other four at `500k`.
 
 `dockingbird init` copies them into `.dockingbird/roles/` with the library's `index.toml`, and a copy you edited survives a later `init`. A key the entry gives replaces the library role's whole value. Two tables merge field by field instead, the entry's field winning: `needs` and each `subagents.<name>`. A `skills` or a `fallback` table the entry gives replaces the library role's whole. [The roles and connections reference](roles-and-connections.md) lists the library file's keys and `index.toml`.
 
@@ -156,7 +156,7 @@ The first source that gives a value wins, separately for `model` and for `effort
 
 A role none of them gives is refused, as `refused: role[N].model: missing`. The lookup name is the role's `kind`, else the name `index.toml` `[defaults]` gives for what the role does: `reviewer` for a role that reviews, `tester` for one that tests, `implementer` otherwise. A role that names a new key, such as `use`, `instructions`, `skills` or `send_to`, tries its own name first, then its library role's name, then those two. The first name with a row in the project file or the store gives the values.
 
-A Claude effort is checked against `low`, `medium`, `high`, `xhigh` and `max` at submit. A Codex effort and every model word reach the tool as given, so a word the tool does not take fails at the agent's first request. [Claude Code and Codex](../../concepts/claude-code-and-codex.md#model-and-effort-per-role) recommends a model and an effort for each kind of role.
+Claude and Antigravity efforts are checked against `low`, `medium`, `high`, `xhigh` and `max` at submit. A Codex effort and every model word reach the tool as given, so a word the tool does not take fails at the agent's first request. [Claude Code, Codex and Antigravity](../../concepts/claude-code-and-codex.md#model-and-effort-per-role) recommends a model and an effort for each kind of role.
 
 ## A role's fallback
 

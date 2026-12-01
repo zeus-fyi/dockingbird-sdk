@@ -127,7 +127,7 @@ build-1 ended: done.
 
 ## Words the board accepts
 
-Your organisation owns four words: an area, a model, an effort and a project. An area is a slug of lowercase letters, digits and `-`, at most 63 characters long, and a project is the slug of one of your projects. The other fields take only the words in the table. A word outside the table is refused by the field's name, and the command prints the words that field takes. The agent kinds are the six roles Dockingbird ships, plus `other`.
+Your organisation owns four words: an area, a model, an effort and a project. An area is a slug of lowercase letters, digits and `-`, at most 63 characters long, and a project is the slug of one of your projects. The other fields take only the words in the table. A word outside the table is refused by the field's name, and the command prints the words that field takes. The agent kinds are the five roles Dockingbird ships, plus `other`.
 
 | Field | Words |
 |---|---|
@@ -136,7 +136,7 @@ Your organisation owns four words: an area, a model, an effort and a project. An
 | kind | `feature`, `bug`, `task`, `decision`, `program` |
 | owner | `main` (the coordinating session), `user` (the operator), `agent` (the agent the item names), `none` |
 | ETA kind | `measured`, `estimate`, `none` |
-| agent kind | `coordinator`, `implementer`, `reviewer`, `tester`, `hands`, `reader`, `other` |
+| agent kind | `coordinator`, `implementer`, `reviewer`, `tester`, `reader`, `other` |
 | agent outcome | `done`, `partial`, `blocked`, `stopped` |
 | request kind | `bug`, `feature`, `question`, `handoff`, `claim`, `progress`, `finish`, `release` |
 | answer decision | `accepted`, `granted`, `refused`, `done`, `needs-info`, `answered` |

@@ -46,7 +46,7 @@ dockingbird fleet hosts add cloud --os linux --cores 60 --memory 230g --line idl
 dockingbird fleet queue --host cloud
 ```
 
-A line is `FIGURE=BOUND,CLEAR`. `--agent-cap N` is the most agents one home on the host runs, 48 at most, which is also the default (raise hosts enrolled before 0.15.42 with `dockingbird fleet hosts policy NAME --agent-cap 48`). `--lease-headroom CORES,SIZE` keeps room for leases, `--no-swarms` keeps swarms off the host, and `--rank N` sets its place in the order, 1 first. The host's line appears once its worker has published a sample, and says `no sample yet` before that. The same lines guard every agent start on the host, yours included: a start is refused while one reads red, as [the host load protection guide](host-load-protection.md) says.
+A line is `FIGURE=BOUND,CLEAR`. On a Mac, give `fleet hosts add` the required five-minute net swap growth line alongside `idle_millicores` and `free_mib`, for example `--line swap_growth_pages_per_min=1000,200` (swap-outs minus swap-ins floored at zero, replacing gross swap-outs while preserving existing host bounds across rolling updates; both raw rates remain in `fleet host-history NAME --json` and `fleet queue --metrics`). `--agent-cap N` is the most agents one home on the host runs, 48 at most, which is also the default (raise hosts enrolled before 0.15.42 with `dockingbird fleet hosts policy NAME --agent-cap 48`). `--lease-headroom CORES,SIZE` keeps room for leases, `--no-swarms` keeps swarms off the host, and `--rank N` sets its place in the order, 1 first. The host's line appears once its worker has published a sample, and says `no sample yet` before that. The same lines guard every agent start on the host, yours included: a start is refused while one reads red, as [the host load protection guide](host-load-protection.md) says.
 
 ```text
 cloud: {liveness}, {policy}, sample {age} old
@@ -105,7 +105,7 @@ cloud: {hold}, {figure} {reading}, bound {line_bound}
 
 A swarm held for a missing checkout names the home and the host, and ends `fleet release ID` as the next step. Link the checkout, then release it. A release starts a new attempt that first fetches and fast-forwards the worker's own clone, so a fix you pushed reaches it.
 
-A swarm with a role whose `[role.fallback]` says `placement = "require-login"` is held off each host whose home is not signed in to the role's tool and its fallback tool, as of the host's last sample, and `fleet why ID` names the hold `no_fallback_login`. Sign in in that home with `dockingbird login claude` or `dockingbird login codex`. Each pass of the admitter judges the hold again.
+A swarm with a role whose `[role.fallback]` says `placement = "require-login"` is held off each host whose home is not signed in to the role's tool and its fallback tool, as of the host's last sample, and `fleet why ID` names the hold `no_fallback_login`. Sign in in that home with `dockingbird login claude`, `dockingbird login codex` or `dockingbird login antigravity`. Each pass of the admitter judges the hold again.
 
 ## 5. Control a workload
 
