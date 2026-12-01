@@ -108,7 +108,7 @@ One command of a repo's configs may say `default = true`. In that checkout, `doc
 Using review from .dockingbird/review.toml for this checkout
 ```
 
-Two configs that each mark one command cancel each other out. A config that marks two commands is refused whole. A default in an added config is ignored, and `dockingbird claude`, `dockingbird codex` and `dockingbird antigravity` never use one.
+Two configs that each mark one command cancel each other out. A config that marks two commands is refused whole. A default in an added config is ignored, and `dockingbird claude`, `dockingbird codex` and `dockingbird agy` never use one.
 
 ## Share a config across repos
 

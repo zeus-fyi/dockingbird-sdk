@@ -4,8 +4,8 @@
 
 [commands]
 ga = [
+    "agy",
     "answer",
-    "antigravity",
     "claude",
     "clean",
     "codex",

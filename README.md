@@ -13,7 +13,7 @@ commands:
   - dockingbird init
   - dockingbird claude
   - dockingbird codex
-  - dockingbird antigravity
+  - dockingbird agy
   - dockingbird status
   - dockingbird status --json
   - dockingbird sync
@@ -111,10 +111,10 @@ These commands cover a first day.
 | `cd your-repo` then `dockingbird init` | Makes the repo ready: project file, rules, example swarm, skills |
 | `dockingbird claude` | Starts Claude Code on the repo you are in, in its own container |
 | `dockingbird codex` | Starts Codex on the same repo, in another terminal |
-| `dockingbird antigravity` | Starts Antigravity (`agy` / Gemini) on the same repo, in its own container |
+| `dockingbird agy` | Starts Antigravity (`agy` / Gemini) on the same repo, in its own container |
 | `dockingbird status` | Shows who is working on what, and what needs you |
 | `dockingbird sync` | Takes the agents' commits and sends them yours |
-| `dockingbird login claude` | Signs in again (`claude`, `codex` or `antigravity`); `--api-key` uses an API key (Anthropic, OpenAI or Gemini) and `login antigravity --adc -` imports Google Cloud ADC |
+| `dockingbird login claude` | Signs in again (`claude`, `codex` or `agy`); `--api-key` uses an API key (Anthropic, OpenAI or Gemini) and `login agy --adc -` imports Google Cloud ADC |
 | `dockingbird update` | Gets the latest Dockingbird, Claude Code, Codex and Antigravity |
 | `dockingbird clean` | Frees disk space |
 | `dockingbird stop` | Turns everything off; nothing is lost |
@@ -131,7 +131,7 @@ An agent started with `start` works on the bus without a terminal. You hear from
 
 | Command | What it does | Guide |
 |---|---|---|
-| `dockingbird start "fix the flaky test"` | Hands an agent a task; it works without a terminal (`--harness codex` or `--harness antigravity` picks another tool; `--no-screen` runs in headless stream form) | [Delegate tasks](docs/guides/delegating-tasks.md) |
+| `dockingbird start "fix the flaky test"` | Hands an agent a task; it works without a terminal (`--harness codex` or `--harness agy` picks another tool; `--no-screen` runs in headless stream form) | [Delegate tasks](docs/guides/delegating-tasks.md) |
 | `dockingbird start --wait 30m "task"` | Waits up to 30 minutes for room when the host is busy | [Host load protection](docs/guides/host-load-protection.md) |
 | `dockingbird send claude-1 "yes"` | Answers a question, or sends a new task | [Delegate tasks](docs/guides/delegating-tasks.md) |
 | `dockingbird send --swarm NAME "pause and report"` | Sends one message to every live agent of a swarm; `--all` and `--role` pick other groups | [Reliable messages](docs/guides/reliable-messages.md) |
@@ -304,7 +304,7 @@ Dockingbird turns itself off after 30 minutes with no agent, and the next comman
 ## Exit codes
 
 Exit codes are 0 for done, 1 for a problem with its next step printed, and 2 for a usage error.
-`dockingbird claude`, `dockingbird codex` and `dockingbird antigravity` exit with the tool's own status.
+`dockingbird claude`, `dockingbird codex` and `dockingbird agy` exit with the tool's own status.
 [Exit codes](docs/reference/integration/exit-codes.md) lists every code.
 
 ## Where to go next
