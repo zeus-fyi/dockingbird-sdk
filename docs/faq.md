@@ -52,7 +52,7 @@ When Docker Desktop was asleep, the screen shows `Waking Docker ...` and the com
 See [the daily loop](guides/daily-loop.md).
 
 ## Claude Code, Codex or Antigravity (Gemini), and how do I pick the model?
-Run `dockingbird claude` for Claude Code, `dockingbird codex` for Codex, or `dockingbird antigravity` for Antigravity (`agy` / Gemini). Each signs in once inside its container (or uses an API key, or Google Cloud ADC for Antigravity).
+Run `dockingbird claude` for Claude Code, `dockingbird codex` for Codex, or `dockingbird agy` for Antigravity (Gemini). Each signs in once inside its container (or uses an API key, or Google Cloud ADC for Antigravity).
 `dockingbird set NAME --model MODEL --effort LEVEL` changes the model and effort of a running agent.
 See [Claude Code, Codex and Antigravity](concepts/claude-code-and-codex.md).
 

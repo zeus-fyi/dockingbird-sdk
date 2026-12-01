@@ -5,7 +5,7 @@ audience: daily
 commands:
   - dockingbird claude
   - dockingbird codex
-  - dockingbird antigravity
+  - dockingbird agy
   - dockingbird init
   - dockingbird status
   - dockingbird homes
@@ -61,13 +61,13 @@ With a license key, install from Zeusfyi's release index: copy the key from your
 
 | Command | What it does |
 |---|---|
-| `dockingbird claude`, `dockingbird codex`, `dockingbird antigravity` | Start Claude Code, Codex or Antigravity (`agy` / Gemini) on the repo you are in, each in its own container. The first run sets everything up |
+| `dockingbird claude`, `dockingbird codex`, `dockingbird agy` | Start Claude Code, Codex or Antigravity (`agy` / Gemini) on the repo you are in, each in its own container. The first run sets everything up |
 | `dockingbird status`, `dockingbird status claude-1` | Who is working on what, what was shared today, and what needs you; with a name, one agent in detail. An agent that reported on its task and has nothing waiting for it shows idle until `dockingbird stop NAME`, one whose tool says its turn ended, or that it waits at its prompt, shows idle too, and one that asks you something shows "asks you" with how many questions it waits for and `dockingbird questions` (an agent that asked without waiting, `blocking` false, shows working or idle as its hooks say, and its question stays listed under what needs you); `status NAME` lists each of its shares that was not published, with why. It only looks: it never starts anything |
 | `dockingbird homes` | Every Dockingbird home on this computer, one line each: each `DOCKINGBIRD_HOME`, the default one included, read back from its coordinator's own `logs` folder, with its folder, its coordinator (running or stopped) and version (a home under `homes/` of the default home is listed by its name, the default home as `default`; a home of that folder with no coordinator yet reads "no Dockingbird started here yet"), and whether its commands would leave its coordinator as it is; a home whose commands would not says whether `dockingbird inspect swarm` reads it ("readable for inspection") and what a command from here would do (see [Reading across versions](#reading-across-versions)); a home whose folder is gone, or whose `logs` folder is not its own, shows no folder. `--json` gives each home's `home` (its folder, or null), `profile`, `version`, `coordinator`, `readable`, `agents_running`, `this`, `default`, `gone`, `name` (its name, or null for a home outside the default home's folder), `inspectable` and `inspect_from`, which the GUI reads. It only reads: it starts, builds and changes nothing, in any home |
 | `dockingbird ui` | The Dockingbird GUI (see "The GUI"), built from herdr, mouse first: a tab for each running agent at a terminal, a sidebar row for each agent and one for the inbox, and a command bar for the agent you select; `ctrl+b`, then `d`, then a letter acts on an agent (`n` starts one, `x` stops a working agent and deletes a stopped one after a y, `a` opens its screen, where you answer it), each action showing the `dockingbird` command it runs, and `i` opens the inbox in a tab. It reads Dockingbird again every 2 minutes, and at once on `r`. It has no key that changes an agent's settings or sends it a message: `dockingbird set NAME` and `dockingbird send NAME TEXT` (or `send --all`, `--role ROLE` or `--swarm SWARM` for a group) do. `ctrl+b q` detaches and every pane keeps running. `dockingbird ui stop` stops its server, and `dockingbird ui --install` installs or updates it |
 | `dockingbird sync` | Take the agents' commits on the branch you are on, and send them yours |
-| `dockingbird login claude`, `dockingbird login codex`, `dockingbird login antigravity` | Sign in again, or as someone else; `--api-key` uses an API key instead (`--adc -` imports Google Cloud ADC for Antigravity) |
-| `dockingbird logout claude`, `dockingbird logout codex`, `dockingbird logout antigravity` | Sign out in Docker and remove the saved API key |
+| `dockingbird login claude`, `dockingbird login codex`, `dockingbird login agy` | Sign in again, or as someone else; `--api-key` uses an API key instead (`--adc -` imports Google Cloud ADC for Antigravity) |
+| `dockingbird logout claude`, `dockingbird logout codex`, `dockingbird logout agy` | Sign out in Docker and remove the saved API key |
 | `dockingbird update` | Get the latest Dockingbird, Claude Code, Codex and Antigravity, and on a Mac keep an installed Dockingbird GUI at the version Dockingbird pins; `--check` only says whether one is out. With agents running, it gets and builds the new version now, keeps the one they run for your commands, and switches by itself when the last one ends. |
 | `dockingbird clean`, `dockingbird clean codex-1` | Free disk space; with names, delete those stopped agents (each one's kept copy, results and history), so `status` no longer lists them; `--all` removes everything Dockingbird made |
 | `dockingbird stop`, `dockingbird stop claude-1`, `dockingbird stop claude-1 codex-1` | Stop every agent and turn Dockingbird off, or stop each named agent in turn. Nothing is lost |

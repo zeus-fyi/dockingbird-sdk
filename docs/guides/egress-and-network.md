@@ -65,7 +65,7 @@ Dockingbird checks no Engine version. Engine 27 refuses the agent's network with
    Agents already running keep theirs.
    ```
 
-3. Change one start. The flag exists on `claude`, `codex`, `antigravity` and `start`. An agent you pick up again keeps the mode of its last start.
+3. Change one start. The flag exists on `claude`, `codex`, `agy` and `start`. An agent you pick up again keeps the mode of its last start.
 
    ```bash
    dockingbird claude --egress models
