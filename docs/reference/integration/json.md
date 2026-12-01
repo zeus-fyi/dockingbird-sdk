@@ -46,7 +46,7 @@ A script that reads three of them, the id, the fields and the exit code, keeps w
 | a repo heading | `behind`, `both_moved`, `head` |
 | `today` | `count`, `names` |
 | a kept copy under "Needs your attention" | `state` (`stopped` or `crashed`), `terminal`, `next_step`, `next_argv`, `mode`, `command` |
-| the first line | `claude` and `codex`, each `api-key`, `signed-in` or `none` |
+| the first line | `claude` and `codex`, each `api-key`, `signed-in` or `none` (when an Antigravity sign-in or agent is present, a separate `STATUS_SIGNIN_ANTIGRAVITY` row reports Antigravity) |
 
 ## What a script reads
 

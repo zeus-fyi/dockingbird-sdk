@@ -1,12 +1,12 @@
 # Dockingbird
 
-> Dockingbird runs Claude Code and Codex side by side on your git repo, each agent in its own container.
+> Dockingbird runs Claude Code, Codex and Antigravity (Gemini) side by side on your git repo, each agent in its own container.
 
 These are the customer docs, one line per page in reading order. Search them from a clone with `python3 search/search.py "your words"` ([how the search ranks](docs/search.md)). [docs/manifest.json](docs/manifest.json) lists the same pages with their audience, commands and message ids.
 
 ## Start here
 
-- [Dockingbird](README.md): Dockingbird runs Claude Code and Codex side by side on your git repo, each agent in its own container.
+- [Dockingbird](README.md): Dockingbird runs Claude Code, Codex and Antigravity (Gemini) side by side on your git repo, each agent in its own container.
 - [Quickstart](docs/quickstart.md): The one-page path from a fresh computer to a first agent, a daily loop and a clean uninstall.
 - [Prerequisites](docs/getting-started/prerequisites.md): What a computer needs before Dockingbird installs, with one check for each item.
 - [Install](docs/getting-started/install.md): Install the dockingbird command from Zeusfyi's release index with a license key, and check that it runs.
@@ -23,7 +23,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Agents and the bus](docs/concepts/agents-and-the-bus.md): How a task reaches an agent, how its answers come back, what each bus command moves, and what an agent's life looks like from start to stop.
 - [Message persistence](docs/concepts/message-persistence.md): Where bus messages and deliveries are stored, what survives a restart, an update, a roll to a new engine and a take-over, what each delivery state means, and when old message bodies expire.
 - [The sync model](docs/concepts/sync-model.md): How the agents' commits reach your branch and yours reach them, what sync does when one or both sides moved, and what it refuses.
-- [Claude Code and Codex](docs/concepts/claude-code-and-codex.md): Where the two tools an agent runs differ in Dockingbird, covering sign-in, naming, one-shot forms, API keys, config keys, rules files, versions, and the model and effort recommended for each swarm role on each tool.
+- [Claude Code, Codex and Antigravity](docs/concepts/claude-code-and-codex.md): Where the three tools an agent runs differ in Dockingbird (Claude Code, Codex and Antigravity for Gemini), covering sign-in, API keys, Google Cloud ADC, naming, one-shot forms, config keys, rules files, versions, and the model and effort recommended for each swarm role on each tool.
 - [Swarms and roles](docs/concepts/swarms-and-roles.md): What a swarm definition holds, how roles, counts and send_to shape a team, where a role's model and effort come from, how values are given at submit, and what a workload is.
 - [Fleet and hosts](docs/concepts/fleet-and-hosts.md): How the hosts file differs from the scheduler's pool, why a host keeps one name, how placement orders hosts, and what a worker and an admitter do.
 - [The fleet scheduler](docs/concepts/fleet-scheduler.md): The fleet scheduler is a pool of hosts on your organisation's PostgreSQL store that queues swarms and check runs and admits each where it fits.
@@ -48,7 +48,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Hosts](docs/guides/hosts.md): Add a second computer or a cloud VM as a host, read every agent on every host, attach to one, and read one Mac's load.
 - [Licensing](docs/guides/licensing.md): Activate a computer, read its status, list and free seats, move a seat to a new laptop, give a seat back, start a trial, and read each license message.
 - [Updates](docs/guides/updates.md): Check for a new release, update with or without agents running, know which changes cannot be undone, pin a tool version, read homes on other versions, and move a fleet to a release.
-- [Start agents from your own Claude Code or Codex](docs/guides/mcp-server.md): Install dockingbird mcp into your own harness so it starts agents, messages them, reads their replies and saves their results through eleven tools.
+- [Start agents from your own Claude Code, Codex or Antigravity](docs/guides/mcp-server.md): Install dockingbird mcp into your own harness so it starts agents, messages them, reads their replies and saves their results through eleven tools.
 - [Clean and uninstall](docs/guides/clean-and-uninstall.md): Free disk, delete stopped agents, remove everything Dockingbird made, give the seat back and uninstall the tool.
 - [Backup and restore](docs/guides/backup-and-restore.md): What a Dockingbird home and its Docker volumes hold, what to save before you replace a computer, and how to start fresh on the new one.
 - [Data and privacy](docs/guides/data-and-privacy.md): What leaves your computer when you use Dockingbird, where its data is kept, and the commands that show it.
@@ -108,9 +108,9 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [First start stops](docs/troubleshooting/first-start-stops.md): Each place the first dockingbird claude can stop, in the order you meet it, with what the screen shows and the fix.
 - [Troubleshooting index: install, Docker, licensing and the command line](docs/troubleshooting/install.md): The 65 message ids about installing, Docker, the license and typing a command, each with when it appears.
 - [Troubleshooting index: homes, checkouts and toolchains](docs/troubleshooting/homes.md): The 120 message ids about Dockingbird homes, your checkout and its branches, init, toolchains, project rules and trust, each with when it appears.
-- [Troubleshooting index: agents, status, sync and clean](docs/troubleshooting/agents.md): The 343 message ids about starting agents, their status, sync, stop and clean, each with when it appears.
+- [Troubleshooting index: agents, status, sync and clean](docs/troubleshooting/agents.md): The 342 message ids about starting agents, their status, sync, stop and clean, each with when it appears.
 - [Troubleshooting index: the bus](docs/troubleshooting/bus.md): The 78 message ids about tasks on the bus: send, wait, the inbox, read, questions and results, each with when it appears.
-- [Troubleshooting index: configs, connections and host resources](docs/troubleshooting/connections.md): The 216 message ids about your own commands, connections, served resources, browsers and watch, each with when it appears.
+- [Troubleshooting index: configs, connections and host resources](docs/troubleshooting/connections.md): The 217 message ids about your own commands, connections, served resources, browsers and watch, each with when it appears.
 - [Troubleshooting index: the fleet, swarms and the work queue](docs/troubleshooting/fleet.md): The 239 message ids about hosts, the fleet scheduler, the control plane, swarms and the work queue, each with when it appears.
 - [Troubleshooting index: benchmark jobs](docs/troubleshooting/benchmarks.md): The 51 message ids about Harbor benchmark jobs, each with when it appears.
 - [Troubleshooting index: sign-ins and the org store](docs/troubleshooting/sign-ins.md): The 91 message ids about signing in, API keys, signing out and the org login, each with when it appears.
@@ -123,7 +123,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Commands](docs/reference/commands.md): Every command a customer can type, with its arguments, one line of purpose, its exit statuses and the guide that explains it.
 - [Exit codes](docs/reference/integration/exit-codes.md): The one table of the exit statuses a dockingbird command ends with, and what a script does on each.
 - [The --json envelope](docs/reference/integration/json.md): The keys of the one-line JSON envelope every message becomes under --json, and how a script reads it.
-- [The dockingbird mcp host tools](docs/reference/integration/mcp.md): The eleven tools the dockingbird mcp server gives your own Claude Code or Codex, with each tool's arguments.
+- [The dockingbird mcp host tools](docs/reference/integration/mcp.md): The eleven tools the dockingbird mcp server gives your own Claude Code, Codex or Antigravity, with each tool's arguments.
 - [Compatibility, what you can build on](docs/reference/integration/compatibility.md): The surfaces a script may rely on and the promise about how they change between releases.
 - [hosts.toml](docs/reference/files/hosts-file.md): Every key of hosts.toml, the file that names the other computers you reach, and the commands that write it.
 - [org.toml and the password file](docs/reference/files/org-file.md): The keys of org.toml, the file that names your organisation's store, and the ~/.pgpass line that holds each role's password.
@@ -148,6 +148,6 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Stable releases](docs/stable-notes/README.md): What a stable Dockingbird release is and where each promoted version's notes live.
 - [Stable release v0.15.60](docs/stable-notes/v0.15.60.md): Customer release notes for Dockingbird stable version v0.15.60.
 - [Next release, draft](docs/release-notes/next.md): The draft notes of the next Dockingbird release, written as its changes land.
-- [Dockingbird changes from v0.15.29 to v0.15.60](docs/release-notes/changes-v0.15.29-to-v0.15.60.md): One page of the customer-facing changes in each release from v0.15.29 to v0.15.60, newest first, with the upgrade step of each release that needs one.
+- [Dockingbird changes from v0.15.29 to v0.15.64](docs/release-notes/changes-v0.15.29-to-v0.15.64.md): One page of the customer-facing changes in each release from v0.15.29 to v0.15.64, newest first, with the upgrade step of each release that needs one.
 - [Dockingbird changes from v0.7.0 to v0.15.28](docs/release-notes/changes-v0.7.0-to-v0.15.28.md): One page of the changes a customer sees in each release from v0.7.0 to v0.15.28, newest first, with the upgrade step of each release that needs one.
 - [Dockingbird v0.6.5](docs/release-notes/v0.6.5.md): The notes of release v0.6.5, which adds fleet hosts set, rename and forget and places a swarm in the pool's host order.

@@ -5,6 +5,7 @@ audience: first-day
 commands:
   - dockingbird claude --agent-md
   - dockingbird codex --agent-md
+  - dockingbird antigravity --agent-md
   - dockingbird start --agent-md
 ---
 
@@ -14,9 +15,9 @@ commands:
 
 <!--
 Copy this file to the root of your repository as AGENTS.md. Delete the front matter, the line that starts with ">"
-and this comment. Then fill in each part for your project. Claude Code and Codex read AGENTS.md when they start, and
+and this comment. Then fill in each part for your project. Claude Code, Codex and Antigravity read AGENTS.md when they start, and
 so does every agent Dockingbird runs on your repository, after Dockingbird's own rules. To give one agent a different
-file and leave your checkout as it is, start it with `dockingbird claude --agent-md FILE` (or `codex`, or `start`).
+file and leave your checkout as it is, start it with `dockingbird claude --agent-md FILE` (or `codex`, `antigravity`, or `start`).
 For each rule, say what the agent should do and which command shows that it did.
 -->
 

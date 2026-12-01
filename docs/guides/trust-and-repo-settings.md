@@ -130,7 +130,7 @@ mkdir -p "$DOCKINGBIRD_HOME/instructions"
 $EDITOR "$DOCKINGBIRD_HOME/instructions/claude.md"
 ```
 
-With no `DOCKINGBIRD_HOME` set, the home is `~/.local/share/dockingbird`. The files are `claude.md` and `codex.md`. Dockingbird copies a changed file into Docker the way it copies a key, read-only to agents, and never mounts it. A repo has its own rules too: the file that `[rules] file` names in `.dockingbird/project.toml` is read from the checkout at each start, `.dockingbird/rules.md` when the key is unset. It reaches Claude and Codex after Dockingbird's rules and before a config's own instructions.
+With no `DOCKINGBIRD_HOME` set, the home is `~/.local/share/dockingbird`. The files are `claude.md`, `codex.md` and `antigravity.md`. Dockingbird copies a changed file into Docker the way it copies a key, read-only to agents, and never mounts it. A repo has its own rules too: the file that `[rules] file` names in `.dockingbird/project.toml` is read from the checkout at each start, `.dockingbird/rules.md` when the key is unset. It reaches Claude, Codex and Antigravity after Dockingbird's rules and before a config's own instructions.
 
 A rules file the project names that is missing, a link, not UTF-8 text or holding a Dockingbird credential stops the start. So does a total of rules longer than 64 KB. In an untrusted repo the project's file is not read. These commands print no done line. Start an agent and ask it to quote its rules.
 

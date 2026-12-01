@@ -250,7 +250,7 @@ The sidecar runs only while its agent runs.
 
 1. The start makes the socket volume, then the sidecar, and waits for its ready line.
 2. The agent's container is created and started.
-3. When the agent ends or you run `dockingbird stop surf-1`, the agent's container goes first. Then Dockingbird stops the sidecar, removes it, and removes the socket volume. If a removal fails, the sweep that later commands run removes what is left.
+3. When you run an asked stop without `--for-pickup` (`dockingbird stop surf-1`) or `dockingbird clean surf-1`, the agent's container goes first, then Dockingbird stops the sidecar, removes it, and removes the socket volume. Across unasked exits and `--for-pickup` stops, Dockingbird records the live sidecar and its egress proxy in `DOCKINGBIRD_HOME/agents/<name>/browser.json` and keeps them running for up to 72 hours so a matching continuation (`dockingbird start --as NAME`) adopts the running browser with its open tabs, forms and staged files intact (if the sidecar dies, settings change, or 72 hours pass without continuation, the sweep removes what is left).
 4. If Chrome stops while the agent uses it, the agent's next browser call is refused and the sidecar's container stops. [`BROWSER_EXITED`](../troubleshooting.md#browser_exited) says how it ended and quotes the last line it wrote.
 
 ### A sidecar that runs an older version

@@ -18,8 +18,8 @@ Egress is how far an agent's network reaches, and Dockingbird's own default is `
 
 | Mode | What the agent reaches | How |
 |---|---|---|
-| `allowlist` | its tool's own hosts (the model API and the sign-in), the hosts of its presets, and the hosts of the config's `allow`; and Claude's login gateway, when the login has one | through a proxy container of its own, and nothing else |
-| `models` | its tool's own hosts alone, and Claude's login gateway when the login has one | through the same proxy |
+| `allowlist` | its tool's own hosts (the model API and the sign-in — including Gemini, Vertex AI, Cloud Code, Business AI Code, Discovery Engine, `oauth2.googleapis.com`, `iamcredentials.googleapis.com` and `sts.googleapis.com` for Antigravity), the hosts of its presets, and the hosts of the config's `allow`; and Claude's or Codex's login gateway, when the login has one | through a proxy container of its own, and nothing else |
+| `models` | its tool's own hosts alone, and Claude's or Codex's login gateway when the login has one | through the same proxy |
 | `none` | nothing, not even the model's API | no network at all |
 | `full` | the whole internet | the agent's own network with NAT out, and no proxy |
 
@@ -65,7 +65,7 @@ Dockingbird checks no Engine version. Engine 27 refuses the agent's network with
    Agents already running keep theirs.
    ```
 
-3. Change one start. The flag exists on `claude`, `codex` and `start`. An agent you pick up again keeps the mode of its last start.
+3. Change one start. The flag exists on `claude`, `codex`, `antigravity` and `start`. An agent you pick up again keeps the mode of its last start.
 
    ```bash
    dockingbird claude --egress models
@@ -93,13 +93,13 @@ Dockingbird checks no Engine version. Engine 27 refuses the agent's network with
    Agents already running keep theirs.
    ```
 
-## A Claude login that goes through a gateway
+## A Claude or Codex login that goes through a gateway
 
-Your Claude login may go through a gateway, such as a proxy on your Mac that Claude Code uses (the address is `ANTHROPIC_BASE_URL` in Claude Code's `settings.json`). Since v0.15.21 a Claude agent in `models` or `allowlist` egress starts and runs its turns on such a home. Its proxy admits the gateway's host on the gateway's port alone, at the addresses that host resolves to when the proxy starts. For a gateway on this Mac the host is `host.docker.internal`, the name agents use for the Mac. Every other address of this computer, every other port of the gateway's host and every private range stay refused with the `407`.
+Your Claude or Codex login may go through a gateway, such as a proxy on your Mac (`ANTHROPIC_BASE_URL` in Claude Code's `settings.json` for a followed `--here` login, or an explicit `--base-url URL` given to `dockingbird login claude` or `dockingbird login codex`). A Claude or Codex agent in `models` or `allowlist` egress starts and runs its turns through that gateway. Its proxy admits the gateway's host on the gateway's port alone, at the addresses that host resolves to when the proxy starts. For a gateway on this Mac the host is `host.docker.internal`, the name agents use for the Mac. Every other address of this computer, every other port of the gateway's host and every private range stay refused with the `407`.
 
-- The gateway must be named by a host name. A gateway named by an IP address, such as `https://10.0.0.5:8443`, cannot be admitted. The start prints [`START_GATEWAY_UNREACHABLE`](../troubleshooting.md#start_gateway_unreachable) and makes nothing. Point Claude Code at the gateway's host name, or start with `--egress full`, which reaches the gateway directly.
+- The gateway must be named by a host name. A gateway named by an IP address, such as `https://10.0.0.5:8443`, cannot be admitted. The start prints [`START_GATEWAY_UNREACHABLE`](../troubleshooting.md#start_gateway_unreachable) and makes nothing. Point the tool at the gateway's host name, or start with `--egress full`, which reaches the gateway directly.
 - A gateway whose host name resolves to a public address is admitted like any other allowed host, on every port.
-- The rule covers Claude's login gateway alone. A gateway for Codex is not covered.
+- Antigravity does not accept `--base-url`; its default `models` and `allowlist` hosts already include Gemini (`generativelanguage.googleapis.com`), Vertex AI (`aiplatform*.googleapis.com`), Cloud Code, Business AI Code, Discovery Engine, `oauth2.googleapis.com`, `iamcredentials.googleapis.com` and `sts.googleapis.com`.
 - An agent keeps the gateway and the proxy rules it started with. A changed gateway reaches it at its next start. [sign-in-and-api-keys.md](sign-in-and-api-keys.md) says how Dockingbird follows the login.
 
 ## What a blocked host sees

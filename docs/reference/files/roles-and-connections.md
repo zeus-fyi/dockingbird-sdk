@@ -18,7 +18,7 @@ A role library holds the settings a swarm role reuses, and a service connection 
 | Key | Type | Meaning |
 |---|---|---|
 | `name` | slug | optional; when given, the file's own name, else `use-name` |
-| `harness` | `claude` or `codex` | the tool the agents run |
+| `harness` | `claude`, `codex` or `antigravity` | the tool the agents run |
 | `model`, `effort` | string | the role's model and effort; the shipped roles name neither, so the project file or your organisation's store gives them |
 | `brief` | path | the Markdown file of the first task |
 | `instructions` | path | text added after Dockingbird's rules and the project's, never in place of them |
@@ -29,7 +29,7 @@ A role library holds the settings a swarm role reuses, and a service connection 
 | `tools` | as in a config | A config takes `bus` (messages and files, the default), `default` (claims and commits) or `full` (both); a swarm role takes `bus`, `full` or a list that keeps every bus tool |
 | `harness_config` | a path, or a table by harness | the harness's own settings file, relative to `.dockingbird/roles/`; never expanded |
 | `needs` | cpus, memory, pids | the role's resource reservation |
-| `compact_at` | `500000`, `500k` or `auto` | the point at which the agent's context compacts; the shipped roles name `300k` for `coordinator` and `hands` and `500k` for the other four |
+| `compact_at` | `500000`, `500k` or `auto` | the point at which the agent's context compacts (`100K` to `1M` for Claude Code and Antigravity, any token count for Codex); the shipped roles name `300k` for `coordinator` and `500k` for the other four |
 | `session_hours` | integer, 1 to 8760 | how long each agent may run |
 | `skills` | table of `path` and `into` | skills its agents' tool lists as its own, as a config's `[skills]` takes them; each `path` is from the top of the swarm's source, not from `.dockingbird/roles/`; see [skills.md](../../guides/skills.md) |
 | `[fallback]`, `[fallback.on]` | tables | the tool its agents move to after a failed turn, and each error class's rule, as a config's `[fallback]` takes them; see [app-config.md](app-config.md#keys-of-fallback) |
@@ -46,7 +46,7 @@ A `[[role]]` entry that uses the file replaces each key it gives. `needs` and ea
 `.dockingbird/roles/index.toml` lists the library's roles and the names a role is looked up by. `dockingbird init` installs the shipped one.
 
 ```toml
-roles = ["coordinator", "implementer", "reviewer", "tester", "reader", "hands"]
+roles = ["coordinator", "implementer", "reviewer", "tester", "reader"]
 
 [defaults]
 reviews = "reviewer"

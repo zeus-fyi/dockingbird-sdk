@@ -121,7 +121,7 @@ Each row of `status --json` is an envelope of its own. A running agent's row car
 | `profile` | The home | Every agent line and every relay line |
 | `agent` | The agent's name | Every agent line |
 | `session` | The agent's session | Every agent line |
-| `tool` | `claude` or `codex` | Every agent line |
+| `tool` | `claude`, `codex` or `antigravity` | Every agent line |
 | `team`, `role` | The swarm and the role of a fleet agent | An agent of a swarm |
 | `node` | The node that sent the request | The relay's per-node lines |
 
