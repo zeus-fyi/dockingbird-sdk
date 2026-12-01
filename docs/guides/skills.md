@@ -185,7 +185,7 @@ Past its budget, Codex shortens the descriptions, then leaves out whole skills, 
 | Files in one skill | 64 |
 | Depth of a file under its skill folder | 8 path parts |
 | One file of a skill | 1 MiB |
-| One agent's skills together, as Dockingbird records them | 4 MiB |
+| One agent's skills together, as Dockingbird records them | 16 MiB |
 | Codex's `skills.max_context_tokens` for an agent with skills | 10,000 tokens |
 
 A refusal past a bound names the key that went over.

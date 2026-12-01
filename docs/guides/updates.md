@@ -19,7 +19,7 @@ commands:
 
 # Updates
 
-A Dockingbird home takes a new release in one of a few ways, and this page walks through each. `dockingbird update` fetches the latest Dockingbird, Claude Code and Codex. When agents are running, the home switches in place. Each agent picks up the new code at its next stopping point and keeps its conversation. Later sections cover the changes an update cannot undo, version pins, homes on other versions, a repo's own files and a whole fleet.
+A Dockingbird home takes a new release in one of a few ways, and this page walks through each. `dockingbird update` fetches the latest Dockingbird, Claude Code, Codex and Antigravity. When agents are running, the home switches in place. Each agent picks up the new code at its next stopping point and keeps its conversation. Later sections cover the changes an update cannot undo, version pins, homes on other versions, a repo's own files and a whole fleet.
 
 ## Before you start
 
@@ -63,7 +63,7 @@ This update changes Dockingbird's records.
 Once it takes over, it can't go back to 0.15.2.
 ```
 
-On a Mac installed from git, `update` then installs the Dockingbird GUI that this release pins, version 0.1.24 in 0.15.60, with its five pinned legal files under `bin/dockingbird-gui.legal/`, when none is installed or another version is, and links `dockingbird-gui` beside `dockingbird` on your `PATH`. On a package-index install, the desktop GUI is not yet distributed through the index, so `update` skips the GUI step cleanly and exits 0. When a git install's GUI step fails, Dockingbird itself is already updated: `update` says so, ends with the GUI message and exits 1; run `dockingbird ui --install` again to retry it. On any other computer, such as a cloud VM, `update` downloads no GUI and leaves one already there as it is. A `dockingbird-gui` link that already opens a GUI of this release from another home stays where it is. See [the GUI](gui.md).
+On a Mac installed from git, `update` then installs the Dockingbird GUI that this release pins, version 0.1.26 in 0.15.64, with its five pinned legal files under `bin/dockingbird-gui.legal/`, when none is installed or another version is, and links `dockingbird-gui` beside `dockingbird` on your `PATH`. On a package-index install, the desktop GUI is not yet distributed through the index, so `update` skips the GUI step cleanly and exits 0. When a git install's GUI step fails, Dockingbird itself is already updated: `update` says so, ends with the GUI message and exits 1; run `dockingbird ui --install` again to retry it. On any other computer, such as a cloud VM, `update` downloads no GUI and leaves one already there as it is. A `dockingbird-gui` link that already opens a GUI of this release from another home stays where it is. See [the GUI](gui.md).
 
 ### Where the release is installed
 
@@ -89,6 +89,7 @@ A release that changes Dockingbird's records applies a kernel migration to each 
 | 0.15.37 | `0035_session_renewal` | session renewal support for `session_hours = 0` (sessions with no time limit) |
 | 0.15.40 | `0036_deliveries_successor` | index for successor checks when a session takes over on a home with many deliveries |
 | 0.15.41 | `0037_github_operations` | broker support for branch pushes and GitHub pull request operations (`github.pr.create`, `comment`, `merge`) |
+| 0.15.52 | `0038_antigravity_harness` | Antigravity (`agy`) harness vocabulary support in the home's database |
 
 Each home's PostgreSQL moved from 17 to 18.6 in 0.15.4, and a new home starts on 18 with data checksums on. The first start of each home after that update upgrades its database in place, which takes a few seconds. The old database stays beside the new one as `pg.old-17-TIME` in the `dockingbird-state` volume until a later release removes it. The upgrade cannot go back once done. When the new Dockingbird then does not come up, `status` says so with `UPDATE_SWITCH_FAILED` and this line: `Dockingbird 0.15.4 changed the records but didn't come up, and 0.15.3 can't run on them.` Fix the cause and run `dockingbird update` again.
 
@@ -236,7 +237,7 @@ Claude Code will run 2.1.285 from its next start; agents already running keep th
 Claude Code follows the latest release from its next start.
 ```
 
-Message ids `PIN_DONE` and `PIN_FOLLOWS`. `dockingbird --version` shows a pin as `Claude Code 2.1.285 (pinned)`. A start or an update never changes a pinned version. `latest` and `--clear` follow the latest release. `stable` is Claude Code's slower channel and Codex has none. See [lock the tools your agents run](../../examples/lock-tool-versions/README.md).
+Message ids `PIN_DONE` and `PIN_FOLLOWS`. `dockingbird --version` shows a pin as `Claude Code 2.1.285 (pinned)`. A start or an update never changes a pinned version. `latest` and `--clear` follow the latest release. `stable` is Claude Code's slower channel; Codex and Antigravity have none, and pinning Antigravity holds the installed copy. See [lock the tools your agents run](../../examples/lock-tool-versions/README.md).
 
 ## 5. Read homes on other versions
 

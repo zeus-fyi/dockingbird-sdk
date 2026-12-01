@@ -5,6 +5,7 @@ audience: daily
 commands:
   - claude
   - codex
+  - antigravity
   - claude --as NAME
   - status
   - sync
@@ -35,7 +36,7 @@ cd myapp
 dockingbird claude
 ```
 
-Use `dockingbird codex` for Codex. The first agent is `claude-1`, and the numbers climb across the whole installation, so the next one is `claude-2`. `--as NAME` picks a name made of lowercase letters, digits and `-`. `--new` always starts a new agent instead of reconnecting to one.
+Use `dockingbird codex` for Codex or `dockingbird antigravity` for Antigravity (`agy` / Gemini). The first agent is `claude-1` (or `codex-1`, `antigravity-1`), and the numbers climb across the whole installation, so the next one is `claude-2`. `--as NAME` picks a name made of lowercase letters, digits and `-`. `--new` always starts a new agent instead of reconnecting to one.
 
 The agent works in its own copy of your branch, in its own container. The last start line is the done line.
 

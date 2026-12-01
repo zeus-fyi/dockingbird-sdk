@@ -1,10 +1,11 @@
 ---
-title: Dockingbird changes from v0.15.29 to v0.15.60
-summary: One page of the customer-facing changes in each release from v0.15.29 to v0.15.60, newest first, with the upgrade step of each release that needs one.
+title: Dockingbird changes from v0.15.29 to v0.15.64
+summary: One page of the customer-facing changes in each release from v0.15.29 to v0.15.64, newest first, with the upgrade step of each release that needs one.
 audience: daily
 commands:
   - dockingbird antigravity
   - dockingbird login antigravity
+  - dockingbird start --no-screen
   - dockingbird update
   - dockingbird update --wait
   - dockingbird stop --for-pickup
@@ -14,20 +15,47 @@ commands:
   - dockingbird fleet update
   - dockingbird fleet submit
   - dockingbird fleet assign
+  - dockingbird fleet attach
+  - dockingbird fleet hosts policy
   - dockingbird org create
   - dockingbird ui --install
 ---
 
 > Part of the Dockingbird customer docs. The index for agents is [llms.txt](../../llms.txt).
 
-# Dockingbird changes from v0.15.29 to v0.15.60
+# Dockingbird changes from v0.15.29 to v0.15.64
 
-This page lists the customer-facing changes across releases v0.15.29 through v0.15.60, newest first: new commands and flags, changed defaults, GUI updates and the upgrade step when a release needs one. Earlier releases are on [v0.7.0 to v0.15.28](changes-v0.7.0-to-v0.15.28.md) and [v0.6.5](v0.6.5.md); [the next release's draft](next.md) holds unreleased changes. [Updates](../guides/updates.md) explains `dockingbird update`, and [Commands](../reference/commands.md) lists every argument.
+This page lists the customer-facing changes across releases v0.15.29 through v0.15.64, newest first: new commands and flags, changed defaults, GUI updates and the upgrade step when a release needs one. Earlier releases are on [v0.7.0 to v0.15.28](changes-v0.7.0-to-v0.15.28.md) and [v0.6.5](v0.6.5.md); [the next release's draft](next.md) holds unreleased changes. [Updates](../guides/updates.md) explains `dockingbird update`, and [Commands](../reference/commands.md) lists every argument.
 
 Read these two notes before you jump across several releases:
 
 - **Kernel migrations cannot be undone:** v0.15.37 (`0035_session_renewal`), v0.15.40 (`0036_deliveries_successor`), v0.15.41 (`0037_github_operations`) and `0038_antigravity_harness`. A home that applies a migration cannot run an older coordinator image (`SCHEMA_AHEAD`).
 - **Fleet-store migrations need `dockingbird org create` first:** run `dockingbird org create` as the fleet schema owner before restarting workers and the admitter on v0.15.33 (`0015_ledger_refused`, `0016_pinned_pairs`), v0.15.42 (`0017_host_sample_bytes`, `0018_agent_names_key_first`), v0.15.47 (`0019_held_outcome`) and `0020_antigravity_harness`. Older workers keep running beside it until restarted.
+
+## v0.15.64
+
+- **Codex resume stability and browser sidecar hand-on:** fixes Codex bus agents exiting on `dialog_again` after a resume (writing `[features] hooks = false` and `[tui] resume_cwd = "current"` into managed Codex config on Codex 0.171.0+ screen-mode bus sessions, and holding deliveries in `screen_held` if a modal blocks) and preserves established browser sidecars and egress proxies across unasked exits and `--for-pickup` continuations for up to 72 hours (`agents/<name>/browser.json`).
+- **1,028 registered session configs with LRU eviction:** raises the registered session-config cap (`CONFIGS_MAX`) from `32` to `1,028` and evicts inactive copies in least-recently-used order so high-volume launches no longer fail with `TOO_MANY`, while live and selected configs stay protected.
+- **macOS net swap growth gate:** changes the macOS fleet swap admission gate to evaluate five-minute net swap growth (`swap_growth_pages_per_min`, swap-outs minus swap-ins floored at zero) instead of gross swap-outs, stopping routine compressor flushes from holding healthy Macs red while preserving existing host bounds across rolling updates.
+
+## v0.15.63
+
+- **Explicit `--no-screen` flag on `start` and config commands:** adds `--no-screen` to start a bus agent in headless stream form without a screen, and removes the implicit argument-sniffing screen drop (`START_STREAM_FORM`). Owner arguments after `--` (such as `--disallowedTools` and `--strict-mcp-config`) and a config's `harness_args` now keep the screen form unless `--no-screen` is passed; `--no-screen` is one-shot per start and is refused beside `--terminal` or against a config fixing `mode = "terminal"`.
+- **Antigravity compact point (`--compact-at`):** enables `--compact-at` and role `compact_at` (`100K` to `1M` tokens, or `auto`) for Antigravity agents, passed to `agy` as `AGY_CLI_AUTO_COMPACT_OVERRIDE` on start and on `dockingbird set NAME --compact-at`.
+
+## v0.15.62
+
+- **Clean `fleet attach` exit for no-screen containers:** `dockingbird fleet attach` for no-screen containers now exits cleanly on its own when the followed container stops and `docker logs --follow` ends with status 0, closing its GUI tab automatically instead of blocking on input; non-zero log disconnects still stay open with `FLEET_FOLLOW_FAILED`.
+- **GUI `0.1.26`:** pins `dockingbird-gui` `0.1.26`. Finished container and agent-screen tabs now close automatically on clean fleet and status polls even when an attached log view, older CLI, remote attach, or held screen does not exit on its own, while fresh failed starts stay held until Enter and worktree parent workspaces are preserved.
+
+## v0.15.61
+
+- **Licensing (`zeusfyi-license 0.1.4`):** pins `zeusfyi-license` `0.1.4` (macOS and Linux arm64 binaries and notices), embedding both the active `2026-10` production signing key and the offline standby `2026-11` key.
+- **GUI `0.1.25`:** pins `dockingbird-gui` `0.1.25`. An agent's tab is now the agent's own screen rather than a shell with the attach typed into it, so the tab closes when the agent ends or you detach, a cold restart no longer brings agent tabs back as idle shells, and a lost binding no longer opens a duplicate tab. A screen that fails within 10 seconds keeps its message on screen until Enter.
+- **Antigravity macOS Keychain login watch:** `dockingbird login antigravity --here` now reads and watches Antigravity OAuth tokens stored in the macOS Keychain (`go-keyring`) in addition to the token file.
+- **Explicit `--base-url` login gateways in proxy egress modes:** preserves explicit `--base-url` login gateways for both Claude and Codex in `models` and `allowlist` proxy egress modes.
+- **Shipped roles streamlined:** retires the `hands` library role and `dockingbird-hands` agent definition; Dockingbird ships five roles (`coordinator`, `implementer`, `reviewer`, `tester`, and `reader`).
+- **Screen-mode error telemetry:** classifies safety refusals (`error_class`) and captures in-turn tool error telemetry in screen (`tty`) mode.
 
 ## v0.15.60
 

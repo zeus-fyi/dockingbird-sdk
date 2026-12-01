@@ -15,11 +15,11 @@ A definition is a TOML file at `schema = 1`. It names a `project`, a `priority` 
 
 ## Roles
 
-A role is one kind of agent. It names a `harness` (`claude` or `codex`), a `count`, and a `brief`, a Markdown file that is the agent's first task. It may add `min` and `max`, the fewest agents a retire leaves and the most an add reaches. Both default to the count. A role marks its job with `reviews` or `tests`, which name the roles whose commits it checks.
+A role is one kind of agent. It names a `harness` (`claude`, `codex` or `antigravity`), a `count`, and a `brief`, a Markdown file that is the agent's first task. It may add `min` and `max`, the fewest agents a retire leaves and the most an add reaches. Both default to the count. A role marks its job with `reviews` or `tests`, which name the roles whose commits it checks.
 
 The model and the effort come from the first place that gives them: a value given at submit, the role, its library role, then `[roles.<name>]` in `.dockingbird/project.toml` when its harness is the role's, then your organisation's store. A role that none of them covers is refused. The name the last two are read by is the role's `kind`, else `reviewer` when it reviews, `tester` when it tests and `implementer` otherwise, the names the library's `index.toml` gives. A role that uses a library role, or names another new key, tries its own name and its library role's name first. [The definition reference](../reference/files/swarm-definition.md#where-a-roles-model-and-effort-come-from) gives the whole order, and [the swarms guide](../guides/swarms.md#choose-each-roles-model-and-effort) recommends a model and an effort for each kind of role.
 
-A role can take its settings from a library. `use = "<name>"` reads `.dockingbird/roles/<name>.toml` in the project. `use = "dockingbird/<name>"` reads one of the roles Dockingbird ships: `coordinator`, `implementer`, `reviewer`, `tester`, `reader` and `hands`. None of them names a model or an effort. `dockingbird init` copies those into the project, and a copy you edited survives a later `init`. Each key the swarm gives replaces the library role's, but `needs` and a subagent's table, which merge field by field.
+A role can take its settings from a library. `use = "<name>"` reads `.dockingbird/roles/<name>.toml` in the project. `use = "dockingbird/<name>"` reads one of the five roles Dockingbird ships: `coordinator`, `implementer`, `reviewer`, `tester` and `reader`. None of them names a model or an effort. `dockingbird init` copies those into the project, and a copy you edited survives a later `init`. Each key the swarm gives replaces the library role's, but `needs` and a subagent's table, which merge field by field.
 
 A role can also name a fallback tool, a `[role.fallback]` table with the keys of a config's `[fallback]`. After a failed turn its agents retry, report, or move to the other tool with their conversation, as the table's rules say.
 
@@ -35,7 +35,7 @@ A submit may set a role's `count`, `min`, `max`, `model`, `effort`, `compact_at`
 
 A workload is the unit the scheduler queues, and it is either a swarm or a lease. A successful submit prints `<id> pending, position <n>`, and that id names the workload in every later command. The controls `hold`, `release`, `pause`, `resume`, `cancel` and `done` take it. [The fleet scheduler](fleet-scheduler.md) explains how a workload waits and how it is admitted.
 
-Agents the fleet starts get `--compact-at 500000` and `--session-hours 48` unless their role names its own. The shipped roles name their compact point: `300k` for `coordinator` and `hands`, `500k` for the other four. A role's `compact_at`, or `--set ROLE.compact_at=POINT` at submit, overrides it. An agent that hands its parent a message beginning `status: done` is retired on its own word.
+Agents the fleet starts get `--compact-at 500000` and `--session-hours 48` unless their role names its own. The shipped roles name their compact point: `300k` for `coordinator`, `500k` for the other four. A role's `compact_at`, or `--set ROLE.compact_at=POINT` at submit, overrides it. An agent that hands its parent a message beginning `status: done` is retired on its own word.
 
 ## What it never does
 

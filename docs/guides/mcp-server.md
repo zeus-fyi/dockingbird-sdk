@@ -1,5 +1,5 @@
 ---
-title: Start agents from your own Claude Code or Codex
+title: Start agents from your own Claude Code, Codex or Antigravity
 summary: Install dockingbird mcp into your own harness so it starts agents, messages them, reads their replies and saves their results through eleven tools.
 audience: integrator
 commands:
@@ -9,21 +9,21 @@ commands:
   - mcp install --connected
 ---
 
-# Start agents from your own Claude Code or Codex
+# Start agents from your own Claude Code, Codex or Antigravity
 
 > Part of the Dockingbird customer docs. The index for agents is [llms.txt](../../llms.txt).
 
-`dockingbird mcp` is an MCP server, over stdio, for the Claude Code or Codex you work in on this computer. Through eleven tools your harness starts agents in Dockingbird, sends them messages, reads what they send back, saves their results and stops them. Your harness starts the server. You never run it yourself. The tool table and arguments are also on [the integration reference](../reference/integration/mcp.md).
+`dockingbird mcp` is an MCP server, over stdio, for the Claude Code, Codex or Antigravity (`agy`) you work in on this computer. Through eleven tools your harness starts agents in Dockingbird, sends them messages, reads what they send back, saves their results and stops them. Your harness starts the server. You never run it yourself. The tool table and arguments are also on [the integration reference](../reference/integration/mcp.md).
 
 ## Before you start
 
 - Dockingbird is set up. `dockingbird status` must not print "Dockingbird isn't set up yet."
-- Claude Code or Codex is installed, so `command -v claude` or `command -v codex` prints a path. Another harness takes step 3 instead.
+- Claude Code, Codex or Antigravity is installed, so `command -v claude`, `command -v codex` or `command -v agy` prints a path. Another harness takes step 3 instead.
 - Your harness runs in the checkout whose configs you want, because the server works in whatever folder the harness runs in.
 
 ## Steps
 
-1. Connect Dockingbird's tools to each harness it finds. For each one the command runs that harness's own `mcp add`, records the result, and prints the undo.
+1. Connect Dockingbird's tools to each harness it finds. For Claude Code and Codex, the command runs that harness's own `mcp add`; for Antigravity (`agy`), it writes Dockingbird into `agy`'s `mcp_config.json`. It records each result and prints the undo.
 
    ```bash
    dockingbird mcp install
@@ -77,7 +77,7 @@ commands:
 
 | Tool | Required | Optional | What it does |
 |---|---|---|---|
-| `agent_start` | none | `command`, `task`, `name`, `harness` (`claude` or `codex`), `idempotency_key` | starts an agent, or continues one that ended when `name` names it; `task` is its first message |
+| `agent_start` | none | `command`, `task`, `name`, `harness` (`claude`, `codex` or `antigravity`), `idempotency_key` | starts an agent, or continues one that ended when `name` names it; `task` is its first message |
 | `agent_list` | none | `cursor` | one page of your agents with name, state, mode, model, effort and inbox counts |
 | `agent_status` | `agent` | none | one agent: its last turn, model and effort, pending obligations and kept results |
 | `agent_send` | `agent`, `text` | `kind`, `reply_to`, `artifacts`, `payload`, `reply_required`, `requires_ack`, `idempotency_key` | sends a new task (`task_request`, the default) or answers a question with `reply_to`; the first line of `text` is the subject; `reply_required` marks a `task_request`, `handoff` or `review_request` and `requires_ack` a `status`, `decision`, `review_result`, `alert`, `answer` or `question`, as `dockingbird send --reply-required` and `--requires-ack` do. `reply_required` on another kind is refused before anything is sent: `VALIDATION_FAILED`, with the details `{"field": "reply_required", "reason": "INCONSISTENT"}` |

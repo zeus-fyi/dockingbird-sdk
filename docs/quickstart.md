@@ -9,8 +9,10 @@ commands:
   - dockingbird init
   - dockingbird claude
   - dockingbird codex
+  - dockingbird antigravity
   - dockingbird login claude --api-key
   - dockingbird login codex --api-key
+  - dockingbird login antigravity --api-key
   - dockingbird status
   - dockingbird sync
   - dockingbird stop
@@ -33,7 +35,7 @@ commands:
 This page takes you from a fresh computer to a running agent, then through the daily loop and a clean uninstall.
 Each step ends with the line Dockingbird prints when it worked, and each step links to its own page for detail.
 
-Dockingbird runs Claude Code and Codex side by side on your git repo, each in its own container.
+Dockingbird runs Claude Code, Codex and Antigravity (Gemini) side by side on your git repo, each in its own container.
 They never overwrite each other or touch your Mac, and their work comes back to you as commits.
 
 ## Before you start

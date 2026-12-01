@@ -1,6 +1,6 @@
 ---
 title: The dockingbird mcp host tools
-summary: The eleven tools the dockingbird mcp server gives your own Claude Code or Codex, with each tool's arguments.
+summary: The eleven tools the dockingbird mcp server gives your own Claude Code, Codex or Antigravity, with each tool's arguments.
 audience: integrator
 commands:
   - dockingbird mcp
@@ -11,10 +11,10 @@ commands:
 
 # `dockingbird mcp`: the host tools
 
-`dockingbird mcp` is an MCP server, over stdio, for the harness you work in on this computer (Claude Code or Codex).
+`dockingbird mcp` is an MCP server, over stdio, for the harness you work in on this computer (Claude Code, Codex or Antigravity).
 Through its eleven tools that harness starts agents in Dockingbird, sends them messages, reads what they send back,
 saves their results and stops them. Your harness starts the server; you never run it yourself:
-`dockingbird mcp install` connects each harness it finds with that harness's own `mcp add` command and prints the
+`dockingbird mcp install` connects each harness it finds (running `mcp add` for Claude Code and Codex, or writing `agy`'s `mcp_config.json` for Antigravity) and prints the
 undo, and for another harness the server's definition is `{"command": "dockingbird", "args": ["mcp"]}`.
 
 The server works in the folder your harness runs in, and starts agents of that checkout's configs and of the ones
@@ -29,7 +29,7 @@ The Required column lists the arguments a call must carry; the Optional column l
 
 | Tool | Required | Optional | What it does |
 |---|---|---|---|
-| `agent_start` | none | `command`, `task`, `name`, `harness` (`claude` or `codex`), `idempotency_key` | Starts an agent; `task` is its first message. Returns its name, its ids and the command that applied: `command` when given, else this checkout's default command, else the default environment |
+| `agent_start` | none | `command`, `task`, `name`, `harness` (`claude`, `codex` or `antigravity`), `idempotency_key` | Starts an agent; `task` is its first message. Returns its name, its ids and the command that applied: `command` when given, else this checkout's default command, else the default environment |
 | `agent_list` | none | `cursor` | One page of your agents: name, state, mode, model, effort and inbox counts |
 | `agent_status` | `agent` | none | One agent: its last turn, model and effort, pending obligations and kept results |
 | `agent_send` | `agent`, `text` | `kind`, `reply_to`, `artifacts`, `payload`, `reply_required`, `requires_ack`, `idempotency_key` | Messages an agent: a new task (`task_request`, the default), or an answer to its question with `reply_to`; `text`'s first line is the subject, `artifacts` takes ids from `agent_artifact_put`; `reply_required` marks a `task_request`, `handoff` or `review_request` and `requires_ack` a `status`, `decision`, `review_result`, `alert`, `answer` or `question`, as `dockingbird send --reply-required` and `--requires-ack` do. `reply_required` on another kind is refused before anything is sent: `VALIDATION_FAILED`, with the details `{"field": "reply_required", "reason": "INCONSISTENT"}` |

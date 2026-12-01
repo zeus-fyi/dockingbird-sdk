@@ -13,7 +13,7 @@ commands:
 
 > Part of the Dockingbird customer docs. The index for agents is [llms.txt](../../llms.txt).
 
-A config is a small TOML file that adds a command to Dockingbird, such as `dockingbird review "Check the login flow"`. Each command runs Claude Code or Codex with the settings you chose filled in. This page writes one, runs it, makes it the default, shares it across repos and removes it. Every key is in [the app config reference](../reference/files/app-config.md).
+A config is a small TOML file that adds a command to Dockingbird, such as `dockingbird review "Check the login flow"`. Each command runs Claude Code, Codex or Antigravity with the settings you chose filled in. This page writes one, runs it, makes it the default, shares it across repos and removes it. Every key is in [the app config reference](../reference/files/app-config.md).
 
 A command is a preset. `dockingbird review "Check the login flow"` is `dockingbird start --command review "Check the login flow"`, and the agent it starts is a delegated agent, named `review-1`, `review-2` and so on. Dockingbird ships no such command. The names `review`, `triage` and `notes` here are examples, and none exists until a config of yours adds it.
 
@@ -81,7 +81,7 @@ or add one: dockingbird config add PATH
 |---|---|---|
 | `tools` | `bus` (default), `default`, `full` | `bus` moves messages and files only, and no commits reach `sync`. `default` and `full` let the agent's commits reach you through `dockingbird sync`. |
 | `workspace` | `repo` (default), `scratch` | `repo` is a copy of the repo. `scratch` is an empty folder of its own, needs no git repo, and an added config's command then runs from any folder. |
-| `mode` | `bus` (default), `terminal` | `bus` runs the agent in the background through messages. `terminal` runs it at your terminal. A `mode` you write is fixed, and `--terminal` or `--bus` that disagrees is refused. |
+| `mode` | `bus` (default), `terminal` | `bus` runs the agent in the background through messages (pass `--no-screen` for headless stream form). `terminal` runs it at your terminal. A `mode` you write is fixed, and `--terminal`, `--bus` or `--no-screen` that disagrees is refused. |
 | `context` | `kept` (default), `fresh` | `kept` is one conversation for every task delivery. `fresh` starts a new conversation for each, under the same rules. Bus only. |
 
 The file can also pin start flags. Write harness, mode, a limit or a fallback key in it, and a start that asks for something else is refused before anything starts. A key left out stays open to its flag.
@@ -89,7 +89,7 @@ The file can also pin start flags. Write harness, mode, a limit or a fallback ke
 | File key | Flag it fixes |
 |---|---|
 | `harness` | `--harness` |
-| `mode` | `--terminal` and `--bus` |
+| `mode` | `--terminal`, `--bus` and `--no-screen` |
 | `[limits]` `cpus`, `memory`, `session_hours` | `--cpus`, `--memory`, `--session-hours` |
 | `[fallback]` `harness`, `model`, `effort`, `placement` | `--fallback TOOL`, `--fallback-model`, `--fallback-effort`, `--fallback-placement` |
 
@@ -108,11 +108,11 @@ One command of a repo's configs may say `default = true`. In that checkout, `doc
 Using review from .dockingbird/review.toml for this checkout
 ```
 
-Two configs that each mark one command cancel each other out. A config that marks two commands is refused whole. A default in an added config is ignored, and `dockingbird claude` and `dockingbird codex` never use one.
+Two configs that each mark one command cancel each other out. A config that marks two commands is refused whole. A default in an added config is ignored, and `dockingbird claude`, `dockingbird codex` and `dockingbird antigravity` never use one.
 
 ## Share a config across repos
 
-Adding a config copies it, with the files it names, into Dockingbird, and its commands then work in every repo. The copy is what runs, so add the file again after each change. The config takes its file's name unless you pass `--name NAME`.
+Adding a config copies it, with the files it names, into Dockingbird, and its commands then work in every repo. The copy is what runs, so add the file again after each change. The config takes its file's name unless you pass `--name NAME`. Dockingbird retains up to 1,028 registered configs (`CONFIGS_MAX`) and evicts inactive copies in least-recently-used order after an add, while keeping live and selected configs protected.
 
 ```bash
 dockingbird config add agents/triage.toml
@@ -206,11 +206,11 @@ A config's `[fallback]` table sets what a failed turn of its agents does: try it
 
 A repo's own config comes with the repo, so whoever can push to it decides what it says. In a checkout you marked untrusted with `dockingbird trust --off`, five keys are off: `harness_args`, `[env]`, `[skills]`, `harness_config` and `repo_settings = true`. An added config's `harness_args`, `[env]`, `[skills]` and `harness_config` apply everywhere, since you chose to add it. The page [trust-and-repo-settings.md](trust-and-repo-settings.md) has the whole trust model.
 
-`harness_args` take only Claude Code's `--model`, `--fallback-model`, `--max-turns` and `--effort`, with `low`, `medium`, `high`, `xhigh` or `max` as the effort. For Codex they take `--model`, `-m` and `-c model_reasoning_effort=LEVEL`. Anything else is refused, and the refusal names the allowed flags.
+`harness_args` take only Claude Code's `--model`, `--fallback-model`, `--max-turns` and `--effort`, with `low`, `medium`, `high`, `xhigh` or `max` as the effort; Codex's `--model`, `-m` and `-c model_reasoning_effort=LEVEL`; and Antigravity's `--model` and `--effort` (`low`, `medium`, `high`, `xhigh` or `max`). Anything else is refused, and the refusal names the allowed flags.
 
 Only an added config may name `connections` and `browser`, and only by the names of connections you recorded with `dockingbird connect`, never as a value. See [connections.md](connections.md). A value in any config's `[env]` flows into the agent's environment, where the agent can read it. A key or a password therefore goes in an added config and never in the repo's file. Dockingbird refuses a config that holds one of its own tokens, or a sign-in or API key it keeps.
 
-Your own Claude Code or Codex can start these commands too, through `dockingbird mcp`. See [mcp-server.md](mcp-server.md).
+Your own Claude Code, Codex or Antigravity can start these commands too, through `dockingbird mcp`. See [mcp-server.md](mcp-server.md).
 
 ## When it fails
 

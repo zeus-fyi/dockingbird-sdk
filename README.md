@@ -1,6 +1,6 @@
 ---
 title: Dockingbird
-summary: Dockingbird runs Claude Code and Codex side by side on your git repo, each agent in its own container.
+summary: Dockingbird runs Claude Code, Codex and Antigravity (Gemini) side by side on your git repo, each agent in its own container.
 audience: first-day
 commands:
   - uv tool install
@@ -13,6 +13,7 @@ commands:
   - dockingbird init
   - dockingbird claude
   - dockingbird codex
+  - dockingbird antigravity
   - dockingbird status
   - dockingbird status --json
   - dockingbird sync
@@ -64,7 +65,7 @@ commands:
 
 # Dockingbird
 
-Dockingbird runs Claude Code and Codex side by side on your git repo, each in its own container.
+Dockingbird runs Claude Code, Codex and Antigravity (Gemini) side by side on your git repo, each in its own container.
 Agents never overwrite each other and never touch your Mac.
 Each agent works on its own copy of your branch, and its work comes back to you as commits through `dockingbird sync`.
 Zeusfyi makes it, and it runs on an Apple silicon Mac or on arm64 Linux.
@@ -103,17 +104,18 @@ The index serves an active license only, so a trial cannot install from it.
 
 ## Use it
 
-These ten commands cover a first day.
+These commands cover a first day.
 
 | Command | What it does |
 |---|---|
 | `cd your-repo` then `dockingbird init` | Makes the repo ready: project file, rules, example swarm, skills |
 | `dockingbird claude` | Starts Claude Code on the repo you are in, in its own container |
 | `dockingbird codex` | Starts Codex on the same repo, in another terminal |
+| `dockingbird antigravity` | Starts Antigravity (`agy` / Gemini) on the same repo, in its own container |
 | `dockingbird status` | Shows who is working on what, and what needs you |
 | `dockingbird sync` | Takes the agents' commits and sends them yours |
-| `dockingbird login claude` | Signs in again; `dockingbird login claude --api-key` uses an API key instead |
-| `dockingbird update` | Gets the latest Dockingbird, Claude Code and Codex |
+| `dockingbird login claude` | Signs in again (`claude`, `codex` or `antigravity`); `--api-key` uses an API key (Anthropic, OpenAI or Gemini) and `login antigravity --adc -` imports Google Cloud ADC |
+| `dockingbird update` | Gets the latest Dockingbird, Claude Code, Codex and Antigravity |
 | `dockingbird clean` | Frees disk space |
 | `dockingbird stop` | Turns everything off; nothing is lost |
 | `dockingbird egress` | Shows or sets what agents can reach |
@@ -129,7 +131,7 @@ An agent started with `start` works on the bus without a terminal. You hear from
 
 | Command | What it does | Guide |
 |---|---|---|
-| `dockingbird start "fix the flaky test"` | Hands an agent a task; it works without a terminal | [Delegate tasks](docs/guides/delegating-tasks.md) |
+| `dockingbird start "fix the flaky test"` | Hands an agent a task; it works without a terminal (`--harness codex` or `--harness antigravity` picks another tool; `--no-screen` runs in headless stream form) | [Delegate tasks](docs/guides/delegating-tasks.md) |
 | `dockingbird start --wait 30m "task"` | Waits up to 30 minutes for room when the host is busy | [Host load protection](docs/guides/host-load-protection.md) |
 | `dockingbird send claude-1 "yes"` | Answers a question, or sends a new task | [Delegate tasks](docs/guides/delegating-tasks.md) |
 | `dockingbird send --swarm NAME "pause and report"` | Sends one message to every live agent of a swarm; `--all` and `--role` pick other groups | [Reliable messages](docs/guides/reliable-messages.md) |
@@ -156,7 +158,7 @@ An agent started with `start` works on the bus without a terminal. You hear from
 | `dockingbird env` | Shows the toolchain this repo's agents get; `env install`, `env lock` and `env use node 22` change it | [Toolchains](docs/guides/toolchains.md) |
 | `dockingbird homes` | Lists every Dockingbird home on this computer | [Updates](docs/guides/updates.md) |
 | `dockingbird --home NAME status` | Runs one command in the home named NAME | [Commands](docs/reference/commands.md) |
-| `dockingbird mcp install` | Lets your own Claude Code or Codex start agents and talk to them | [MCP server](docs/guides/mcp-server.md) |
+| `dockingbird mcp install` | Lets your own Claude Code, Codex or Antigravity start agents and talk to them | [MCP server](docs/guides/mcp-server.md) |
 
 [Agent tools](docs/reference/agent-tools.md) lists every tool an agent gets from Dockingbird.
 
@@ -269,7 +271,7 @@ Every command here only reads.
 |---|---|---|
 | `dockingbird update --check` | Says whether a newer release is out | [Updates](docs/guides/updates.md) |
 | `dockingbird update` | Gets the latest release; with agents running, the new one takes over in place (`--wait` waits for the roll) | [Updates](docs/guides/updates.md) |
-| `dockingbird pin claude 2.1.285` | Runs one version of Claude Code or Codex; `pin --clear claude` follows the latest again | [Updates](docs/guides/updates.md) |
+| `dockingbird pin claude 2.1.285` | Runs one version of Claude Code, Codex or Antigravity; `pin --clear claude` follows the latest again | [Updates](docs/guides/updates.md) |
 | `dockingbird clean` | Frees disk space | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
 | `dockingbird clean claude-1` | Deletes that stopped agent, its kept copy, results and history | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
 | `dockingbird clean --all` | Removes everything Dockingbird made | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
@@ -302,7 +304,7 @@ Dockingbird turns itself off after 30 minutes with no agent, and the next comman
 ## Exit codes
 
 Exit codes are 0 for done, 1 for a problem with its next step printed, and 2 for a usage error.
-`dockingbird claude` and `dockingbird codex` exit with the tool's own status.
+`dockingbird claude`, `dockingbird codex` and `dockingbird antigravity` exit with the tool's own status.
 [Exit codes](docs/reference/integration/exit-codes.md) lists every code.
 
 ## Where to go next
@@ -316,7 +318,7 @@ Exit codes are 0 for done, 1 for a problem with its next step printed, and 2 for
 - [Swarms](docs/guides/swarms.md), [swarm parameters](docs/guides/swarm-parameters.md) and [host load protection](docs/guides/host-load-protection.md) cover groups of agents and the host they run on.
 - [Run your own control plane](docs/guides/control-plane-setup.md) and [install a team fleet](docs/guides/team-fleet.md) cover a team's shared hosts.
 - [Message persistence](docs/concepts/message-persistence.md) and [agent tools](docs/reference/agent-tools.md) explain where messages live and what tools an agent gets.
-- [Changes from v0.15.29 to v0.15.60](docs/release-notes/changes-v0.15.29-to-v0.15.60.md) and [v0.7.0 to v0.15.28](docs/release-notes/changes-v0.7.0-to-v0.15.28.md) list what each release changed; [Stable releases](docs/stable-notes/README.md) holds promoted release notes.
+- [Changes from v0.15.29 to v0.15.64](docs/release-notes/changes-v0.15.29-to-v0.15.64.md) and [v0.7.0 to v0.15.28](docs/release-notes/changes-v0.7.0-to-v0.15.28.md) list what each release changed; [Stable releases](docs/stable-notes/README.md) holds promoted release notes.
 - [Troubleshooting](docs/troubleshooting.md) lists every message Dockingbird prints, by its id, with the next step.
 - [Third-party notices](docs/reference/third-party-notices.md) lists the licences and notices of the third-party software Dockingbird carries.
 - [Operator guide](docs/operator-guide.md) is the long form, with sign-ins, update, clean, licensing and what lives where.

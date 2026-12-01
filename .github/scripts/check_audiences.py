@@ -15,7 +15,7 @@ preview or plumbing names per spec 036 FR-2.2) and verifies:
    `--use dockingbird/<role>`) across customer Markdown pages (including CHANGELOG.md)
    is in [skills].ga, [agents].ga, or [roles].ga.
 5. Every concrete `--harness <tool>` value inside inline code spans or fenced code blocks
-   is a GA harness (present in [commands].ga, i.e., `claude` or `codex`).
+   is a GA harness (present in [commands].ga, i.e., `claude`, `codex` or `antigravity`).
 
 Standard library only. Exits 0 when clean, 1 on any violation, 2 when required files cannot be read.
 """
@@ -28,7 +28,14 @@ ROOT = Path(__file__).resolve().parents[2]
 AUDIENCES = ROOT / "docs" / "reference" / "audiences.toml"
 COMMANDS_MD = ROOT / "docs" / "reference" / "commands.md"
 WALK = ("README.md", "CHANGELOG.md", "docs/", "examples/", "templates/")
+# Skip planning notes and generated third-party notices.
 SKIP_PREFIXES = ("docs/plan/", "docs/reference/third-party-notices.md")
+# Immutable historical promoted stable-release snapshots (`docs/stable-notes/v*.md`)
+# remain checked against the GA allowlists, with only explicitly retired historical
+# roles/agents that were GA in those promoted releases allowed there.
+HISTORICAL_STABLE_PREFIX = "docs/stable-notes/v"
+HISTORICAL_STABLE_RETIRED_ROLES = frozenset(("hands",))
+HISTORICAL_STABLE_RETIRED_AGENTS = frozenset(("dockingbird-hands",))
 # Global CLI flags documented in docs/reference/commands.md that are not subcommands.
 GLOBAL_FLAGS = frozenset(("--home", "--json", "--verbose", "-h", "-v", "--help", "--version"))
 GLOBAL_ALIASES = {"help": "--help", "version": "--version"}
@@ -231,14 +238,16 @@ def main() -> int:
             if skill not in ga_skills:
                 errors.append(f"{rel}: references skill path `skills/{skill}` not in [skills].ga")
 
+        is_historical_stable = rel.startswith(HISTORICAL_STABLE_PREFIX)
+
         # 2c. Shipped agents referenced by path must be in [agents].ga.
         for agent in sorted(set(AGENT_PATH_RE.findall(text))):
-            if agent not in ga_agents:
+            if agent not in ga_agents and not (is_historical_stable and agent in HISTORICAL_STABLE_RETIRED_AGENTS):
                 errors.append(f"{rel}: references agent path `agents/{agent}.md` not in [agents].ga")
 
         # 2d. Shipped library roles (`use = "dockingbird/<role>"` or `--use dockingbird/<role>`) must be in [roles].ga.
         for role in sorted(set(SHIPPED_ROLE_USE_RE.findall(text))):
-            if role not in ga_roles and role not in PLACEHOLDER_WORDS:
+            if role not in ga_roles and role not in PLACEHOLDER_WORDS and not (is_historical_stable and role in HISTORICAL_STABLE_RETIRED_ROLES):
                 errors.append(f"{rel}: references shipped role `dockingbird/{role}` not in [roles].ga")
 
         # 2e. Shell invocations and `--harness <tool>` flags in code must use GA commands/harnesses.
