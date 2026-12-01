@@ -12,8 +12,8 @@ commands:
 
 | | |
 |---|---|
-| Entries | None yet (changes through v0.15.60 are listed on [v0.15.29 to v0.15.60](changes-v0.15.29-to-v0.15.60.md)) |
-| Released versions | [v0.15.29 to v0.15.60](changes-v0.15.29-to-v0.15.60.md), [v0.7.0 to v0.15.28](changes-v0.7.0-to-v0.15.28.md) and [v0.6.5](v0.6.5.md) |
+| Entries | None yet (changes through v0.15.64 are listed on [v0.15.29 to v0.15.64](changes-v0.15.29-to-v0.15.64.md)) |
+| Released versions | [v0.15.29 to v0.15.64](changes-v0.15.29-to-v0.15.64.md), [v0.7.0 to v0.15.28](changes-v0.7.0-to-v0.15.28.md) and [v0.6.5](v0.6.5.md) |
 | Stable releases | [Stable releases](../stable-notes/README.md) |
 | Changelog | [CHANGELOG.md](../../CHANGELOG.md) |
 

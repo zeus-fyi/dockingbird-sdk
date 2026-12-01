@@ -22,9 +22,9 @@ This page lists what leaves your computer when you use Dockingbird, where each k
 
 | Traffic | To whom | When |
 |---|---|---|
-| The agent's own tool, Claude Code or Codex, sending its requests | Anthropic or OpenAI, or the gateway you set with `--base-url` | Whenever an agent works, under your sign-in or your API key |
+| The agent's own tool, Claude Code, Codex or Antigravity, sending its requests | Anthropic, OpenAI or Google (Gemini / Vertex AI), or the gateway you set with `--base-url` (Claude and Codex) | Whenever an agent works, under your sign-in, API key or Google Cloud ADC |
 | The tool's sign-in | The tool's own sign-in hosts | When you sign in |
-| Downloads of Claude Code and Codex | Their vendors | The first start of each tool, and `dockingbird update` |
+| Downloads of Claude Code, Codex and Antigravity | Their vendors | The first start of each tool, and `dockingbird update` |
 | Dockingbird's own releases | Zeusfyi's release index, with this computer's activation as the password | `dockingbird update` and `update --check` |
 | License actions | Zeusfyi's license server | `license activate`, `license trial`, `license status --refresh`, `license activations`, `license deactivate`, and `clean --all`, which gives the seat back first |
 | The license client download | Zeusfyi, checked against a SHA-256 Dockingbird pins | The first `license` command |
@@ -55,7 +55,7 @@ Under `full`, a hijacked agent can send out the repo it works on and its own Doc
 | Data | Where | Notes |
 |---|---|---|
 | Your repo's history in each agent's copy | The Docker volume `dockingbird-state` | Never on your computer's disk as a folder you open |
-| Sign-ins and saved API keys | The Docker volumes `dockingbird-home-claude` and `dockingbird-home-codex` | A key is mode 0600, never in an argument list, a container environment, a log or a file on your computer |
+| Sign-ins, saved API keys and Google Cloud ADC | The Docker volumes `dockingbird-home-claude`, `dockingbird-home-codex` and `dockingbird-home-antigravity` | A key or ADC file is mode 0600, never in an argument list, a container environment, a log or a file on your computer |
 | Files an agent attached | `DOCKINGBIRD_HOME/results/<agent>/` | Mode 0700, files 0600 |
 | Each agent's log | `logs/agents/<name>-<stamp>.log` | Dockingbird's own events, never the tool's output |
 | Unexpected errors | `logs/dockingbird.log` | Redacted, rotated |

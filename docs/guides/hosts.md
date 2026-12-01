@@ -120,7 +120,7 @@ The first command lists every agent as JSON, with the full container id of each,
 Opening claude-1 on lab. Ctrl-] then Ctrl-\ leaves it running.
 ```
 
-That line is `FLEET_ATTACHING`. Some agents have no screen. You then see the agent's log as it grows, and each line you type and send with Enter reaches the agent as a message (`FLEET_FOLLOWING`). Press Ctrl-C to close that view. The agent keeps working either way.
+That line is `FLEET_ATTACHING`. Some agents have no screen (for example those started with `--no-screen`). You then see the agent's log as it grows, and each line you type and send with Enter reaches the agent as a message (`FLEET_FOLLOWING`). When the followed container stops and `docker logs --follow` ends with status 0, `fleet attach` exits cleanly on its own (closing its GUI tab automatically); non-zero log disconnects stay open with `FLEET_FOLLOW_FAILED`. Press Ctrl-C to close that view at any time. The agent keeps working either way.
 
 Messages to an agent with no screen are sent by its home's own `dockingbird send`. The hosts file must therefore name that program for the home, and [the hosts file](../reference/files/hosts-file.md) shows how. On another host, the log may end with a line from ssh itself, `Connection to NAME closed.`
 

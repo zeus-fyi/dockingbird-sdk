@@ -33,8 +33,8 @@ dockingbird ui --install
 ```
 
 ```text
-Getting dockingbird-gui 0.1.24 from GUI_REPO ...
-Installed dockingbird-gui 0.1.24:
+Getting dockingbird-gui 0.1.26 from GUI_REPO ...
+Installed dockingbird-gui 0.1.26:
   ~/.local/share/dockingbird/bin/dockingbird-gui
   On your PATH: ~/.local/bin/dockingbird-gui
   Licences: ~/.local/share/dockingbird/bin/dockingbird-gui.legal
@@ -57,7 +57,7 @@ The file lands in `bin/dockingbird-gui` of your Dockingbird folder. A link to it
 dockingbird ui
 ```
 
-`ui` opens the GUI that `dockingbird ui --install` put in Dockingbird's folder, else a `dockingbird-gui` on your `PATH`. It runs only the version this Dockingbird pins, 0.1.24 for Dockingbird 0.15.60. Another version stops with `GUI_WRONG_VERSION` and the install command.
+`ui` opens the GUI that `dockingbird ui --install` put in Dockingbird's folder, else a `dockingbird-gui` on your `PATH`. It runs only the version this Dockingbird pins, 0.1.26 for Dockingbird 0.15.64. Another version stops with `GUI_WRONG_VERSION` and the install command.
 
 ```bash
 dockingbird ui stop
@@ -69,8 +69,8 @@ Closing a tab leaves its agent working, as closing a terminal window does. `ctrl
 
 ## 3. What the window shows
 
-- **A tab for each agent.** Each running agent at a terminal gets a tab named after it, whose pane is the agent's screen. Tabs sit in a workspace for the agent's repo and branch, such as `My App (main)`. The pane runs the same `dockingbird claude --as NAME` (or `codex`) that you would type, so it takes the agent over from any terminal that shows it. A tab you close stays closed until you open it from the agent's row.
-- **An agent without a screen.** A click on the row of a running agent that has no screen, such as a Codex bus agent (`screen: none` in `dockingbird --json status`), opens its log as it grows, with a line to send it messages. The log opens when `fleet agents` lists the agent's container. Without that, the row is only selected.
+- **A tab for each agent.** Each running agent at a terminal gets a tab named after it, whose pane is the agent's own screen (not a shell with the attach typed into it). Tabs sit in a workspace for the agent's repo and branch, such as `My App (main)`. The pane runs the same `dockingbird claude --as NAME` (or `codex` or `antigravity`) that you would type, so it takes the agent over from any terminal that shows it. The tab closes automatically when the agent ends or you detach, cold restarts no longer bring agent tabs back as idle shells, lost bindings no longer open duplicate tabs, and finished container and agent-screen tabs close on clean fleet and status polls (while worktree parent workspaces are preserved). A screen that fails within 10 seconds keeps its message on screen until you press Enter. A tab you close stays closed until you open it from the agent's row.
+- **An agent without a screen.** A click on the row of a running agent that has no screen, such as a bus agent started with `--no-screen` (`screen: none` in `dockingbird --json status`), opens its log as it grows, with a line to send it messages. When the followed container stops and `docker logs --follow` exits 0, `dockingbird fleet attach` exits cleanly and closes its tab automatically (non-zero log disconnects stay open with `FLEET_FOLLOW_FAILED`). The log opens when `fleet agents` lists the agent's container. Without that, the row is only selected.
 - **The sidebar.** Under the workspaces, the `dockingbird` section lists the inbox and one row for each agent whose container runs, with the agents that ask first. A row shows the agent's name and state, its tool and computer (with `no screen` for an agent without one), and its repo and branch.
 - **The inbox.** The first row, such as `Inbox (3)`, opens the inbox tab: the questions first, each with its numbered options, then the messages. The GUI never answers a question for you. A question opens the asking agent's screen, where you answer it.
 - **The command bar.** One row under the panes shows the selected agent, its model, effort and context, one note, and the buttons for what you can do next, such as `results`, `stop`, `answer`, `sync` and `start`.
@@ -108,7 +108,7 @@ When the GUI is not connected to its server, the keys and clicks you send a pane
 
 ## How it is updated
 
-Dockingbird pins one GUI version. Dockingbird 0.15.60 pins 0.1.24. `dockingbird update` keeps the GUI at the pin on a Mac and does nothing about it elsewhere.
+Dockingbird pins one GUI version. Dockingbird 0.15.64 pins 0.1.26. `dockingbird update` keeps the GUI at the pin on a Mac and does nothing about it elsewhere.
 
 - With no GUI at `bin/dockingbird-gui`, once Dockingbird is set up, `update` installs the pinned one after its own last line.
 - With a GUI at another version, one that gives no version or one that cannot start, `update` replaces it with the pin.

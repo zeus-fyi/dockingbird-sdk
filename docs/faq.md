@@ -51,10 +51,10 @@ Closing the terminal leaves the agent working, and a bare `dockingbird claude` i
 When Docker Desktop was asleep, the screen shows `Waking Docker ...` and the command goes on once Docker answers.
 See [the daily loop](guides/daily-loop.md).
 
-## Claude Code or Codex, and how do I pick the model?
-Run `dockingbird claude` for Claude Code or `dockingbird codex` for Codex. Each signs in once, inside its container.
+## Claude Code, Codex or Antigravity (Gemini), and how do I pick the model?
+Run `dockingbird claude` for Claude Code, `dockingbird codex` for Codex, or `dockingbird antigravity` for Antigravity (`agy` / Gemini). Each signs in once inside its container (or uses an API key, or Google Cloud ADC for Antigravity).
 `dockingbird set NAME --model MODEL --effort LEVEL` changes the model and effort of a running agent.
-See [Claude Code and Codex](concepts/claude-code-and-codex.md).
+See [Claude Code, Codex and Antigravity](concepts/claude-code-and-codex.md).
 
 ## Something failed: where do I ask, and what do I send?
 Every message says what to do next, and the [catalogue](troubleshooting.md) lists them all by id.

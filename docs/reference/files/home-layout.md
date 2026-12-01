@@ -14,7 +14,7 @@ commands:
 
 # The home folder layout
 
-A Dockingbird home is one folder on your computer, `~/.local/share/dockingbird` by default, plus five Docker volumes that never appear in Finder or in your file listings.
+A Dockingbird home is one folder on your computer, `~/.local/share/dockingbird` by default, plus six fixed Docker volumes (and per-agent cache, temp and browser-socket volumes) that never appear in Finder or in your file listings.
 Dockingbird never writes into a folder that lacks the marker file, and `dockingbird clean --all` removes nothing from such a folder.
 The folder itself has mode 0700.
 
@@ -27,7 +27,7 @@ The folder itself has mode 0700.
 | `egress.toml` | optional; what new agents may reach, written by `dockingbird egress` | 0600 |
 | `browser.toml` | optional, yours, in the default home's folder and read for every home of the computer; its one key is `local_network_access`, a list of up to 32 Chrome URL patterns of at most 512 characters, such as `["[*.]example.com"]`, whose pages may reach the local network without Chrome's question; every agent with a browser started afterwards gets them as Chrome's managed policy `LocalNetworkAccessAllowedForUrls`; Dockingbird never writes it, and a file it cannot read or that holds anything else refuses every start of an agent with a browser (`BROWSER_SETTINGS_INVALID`) | |
 | `versions.toml` | optional; which version each tool runs, written by `dockingbird pin` or by you | |
-| `instructions/claude.md`, `instructions/codex.md` | optional, yours; rules for every agent of that tool in this home | |
+| `instructions/claude.md`, `instructions/codex.md`, `instructions/antigravity.md` | optional, yours; rules for every agent of that tool in this home | |
 | `repos.toml` | each checkout: its display name, path, repo name, branches and their root commits | |
 | `hosts.toml` | the other computers you reach; see [hosts-file.md](hosts-file.md) | 0600 when Dockingbird writes it |
 | `fleet.toml` | optional, yours; the older form of the fleet database login, see [org-file.md](org-file.md) | 0600 |
@@ -46,14 +46,15 @@ The folder itself has mode 0700.
 | `docker-config/config.json` | the docker configuration every docker call of Dockingbird runs with; it holds no logins | 0600 |
 | `results/AGENT/` | the files `dockingbird results` saved, one folder per agent | 0700, files 0600 |
 | `connections/ID.json` | the catalogue `dockingbird connect` saved for one connection: each repo, branch and key path; a key's copy lives in a Docker volume, never here | 0700 |
-| `configs/NAME/` | a config you added: its copy, `config.toml` and the files it names | 0700, files 0600 |
+| `agents/NAME/spec.json`, `tmp.json`, `browser.json` | how each agent started (for rolling updates), its kept `/tmp` and `/var/tmp` volumes (`tmp.json`), and its live browser sidecar and egress proxy record (`browser.json`, kept for up to 72 hours across unasked exits and `--for-pickup` continuations); `clean NAME` removes all three and the resources they name | 0700, files 0600 |
+| `configs/NAME/` | a config you added: its copy, `config.toml` and the files it names (up to 1,028 registered configs, with inactive copies evicted in least-recently-used order while live and selected configs stay protected) | 0700, files 0600 |
 | `configs/index.json` | the list of the configs you added | 0600 |
 | `vaults/` | the password stores a vault connection reads | 0700 |
 | `logs/coordinator.log` | the log of the coordinator, the background process that Dockingbird turns off after 30 idle minutes | |
 | `logs/agents/NAME-STAMP.log` | each agent's log, copied when it ends, with control characters escaped; an agent's `supervisor.log` moves to `supervisor.log.1` at half its bound, and this copy keeps the last part of both, so the lines that say how the agent ended survive; the supervisor log also holds `SETTLE_INHERITED` and `SETTLED` for each delivery a successor settles after an update, and `TASK_PACKET` for each task packet written | |
 | `logs/dockingbird.log` | an unexpected error's details, redacted, and one line for each start of the home's coordinator: the command that started it, the start's form (run or start), the container, and the process and its parent, so the wake of an idle home traces to a command; rotated to `.1` | |
 | `tmp/` | sync bundles in flight; empty between commands | |
-| `bin/dockingbird-gui`, `bin/dockingbird-gui.legal/` | the GUI that `dockingbird ui` runs, version 0.1.24 in this release, and its five pinned legal files (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `dockingbird-gui-licences.json` and `SHA256SUMS`); `dockingbird ui --install` and, on a Mac, `dockingbird update` put them here and link `dockingbird-gui` beside `dockingbird` on your `PATH`; the file is missing until one of them has run, and `dockingbird ui` then prints `GUI_MISSING`; see [the GUI](../../guides/gui.md) | |
+| `bin/dockingbird-gui`, `bin/dockingbird-gui.legal/` | the GUI that `dockingbird ui` runs, version 0.1.26 in this release, and its five pinned legal files (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `dockingbird-gui-licences.json` and `SHA256SUMS`); `dockingbird ui --install` and, on a Mac, `dockingbird update` put them here and link `dockingbird-gui` beside `dockingbird` on your `PATH`; the file is missing until one of them has run, and `dockingbird ui` then prints `GUI_MISSING`; see [the GUI](../../guides/gui.md) | |
 | `bin/zeusfyi-license`, `bin/zeusfyi-license.legal/NOTICES.txt`, `bin/zeusfyi-license.fetch-failed` | the license client, its pinned third-party notices (when pinned for the release) and the time of its last failed download | 0700 |
 | `license.json` | the license client's file: the license, this computer's id and label, the last check-in, the terms accepted; `clean --all` gives the seat back, then removes it | 0600 |
 | `completion/dockingbird.SHELL` | the tab completion script `completion --install` wrote; `dockingbird update` keeps it current | 0700, files 0600 |
@@ -69,18 +70,20 @@ The folder itself has mode 0700.
 |---|---|---|
 | `config.toml` | `trust = "untrusted"` or `trust = "trusted"` | what a checkout with no mark is; no line means `"trusted"`; any other value is refused by every command that reads trust, and Dockingbird changes no byte of the file but its `last_build_seconds` line |
 | `egress.toml` | `egress = "MODE"`, `allow = [...]` | `MODE` is `allowlist`, `models`, `none` or `full`; `allow` appears only with `allowlist` |
-| `versions.toml` | `claude = "2.1.285"`, `codex = "0.162.1"` | a version Dockingbird downloads if it lacks it; `"latest"` or no line follows the latest release; `"stable"` is Claude Code's slower channel and works for Claude only; any other line, an unknown key or a file that is not plain TOML of yours stops the command and names the line |
-| `instructions/claude.md`, `instructions/codex.md` | Markdown | Dockingbird copies a changed file into Docker the way it copies a key, read-only to agents, and never mounts it |
+| `versions.toml` | `claude = "2.1.285"`, `codex = "0.162.1"`, `antigravity = "VERSION"` | a version Dockingbird downloads if it lacks it (for Antigravity, holds the installed copy); `"latest"` or no line follows the latest release; `"stable"` is Claude Code's slower channel and works for Claude only; any other line, an unknown key or a file that is not plain TOML of yours stops the command and names the line |
+| `instructions/claude.md`, `instructions/codex.md`, `instructions/antigravity.md` | Markdown | Dockingbird copies a changed file into Docker the way it copies a key, read-only to agents, and never mounts it |
 
 ## Docker volumes, kept by Docker and named with a `-ID` suffix in a second installation
 
 | Volume | What it holds |
 |---|---|
 | `dockingbird-state` | the database, the tokens, the agents' protected copies of each linked branch and every agent's own copy |
-| `dockingbird-tools` | the program store: each downloaded version of Claude Code and Codex |
+| `dockingbird-tools` | the program store: each downloaded version of Claude Code, Codex and Antigravity |
+| `dockingbird-toolchains` | the toolchain store: language versions installed by mise for your repos' agents |
 | `dockingbird-home-claude` | Claude's credentials store, its saved API key and your rules' copy |
 | `dockingbird-home-codex` | Codex's credentials store, its saved API key and your rules' copy |
-| `dockingbird-browser-sock-NAME` | one per agent whose config asks for a browser; removed once the agent's container is gone |
+| `dockingbird-home-antigravity` | Antigravity's credentials store (OAuth token, saved Gemini API key or Google Cloud ADC) and your rules' copy |
+| `dockingbird-browser-sock-NAME` | per-agent volume (one per agent whose config asks for a browser); removed once the agent's container is gone (or kept for up to 72 hours across unasked exits and `--for-pickup` continuations) |
 
 ## In your checkout
 

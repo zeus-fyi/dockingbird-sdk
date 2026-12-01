@@ -100,7 +100,7 @@ With `--power gcloud`, the pool's admitter starts the stopped VM when work waits
 
 ## Size the disk
 
-The sources give no single size, so measure it. Each agent's copy holds its repo's history, and Dockingbird keeps five Docker volumes, a toolchain store and Docker's build cache.
+The sources give no single size, so measure it. Each agent's copy holds its repo's history, and Dockingbird keeps six fixed Docker volumes (including the toolchain store) plus per-agent caches and Docker's build cache.
 
 ```bash
 docker system df

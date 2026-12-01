@@ -64,7 +64,6 @@ ga = [
 [agents]
 ga = [
     "dockingbird-coordinator",
-    "dockingbird-hands",
     "dockingbird-implementer",
     "dockingbird-reader",
     "dockingbird-reviewer",
@@ -74,7 +73,6 @@ ga = [
 [roles]
 ga = [
     "coordinator",
-    "hands",
     "implementer",
     "reader",
     "reviewer",
