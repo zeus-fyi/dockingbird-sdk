@@ -35,7 +35,7 @@ Give an agent a task, then do something else. The agent runs in its own containe
 dockingbird start "Fix the failing test"
 ```
 
-The command prints a line for each step it waits on, then returns once the agent runs, about half a minute later. It runs Claude unless you add `--harness codex` or `--harness antigravity`. By default a bus agent runs with its tool's own screen so you can attach to it; pass `--no-screen` to start it in headless stream form without a screen instead (one-shot per start, refused beside `--terminal` or against a config fixing `mode = "terminal"`; owner arguments after `--` and a config's `harness_args` keep the screen form unless `--no-screen` is passed). `--task -` reads the task from standard input, and `--file PATH` attaches a text file (repeatable). Done when it prints the agent, the thread and the way to follow it.
+The command prints a line for each step it waits on, then returns once the agent runs, about half a minute later. It runs Claude unless you add `--harness codex` or `--harness agy`. By default a bus agent runs with its tool's own screen so you can attach to it; pass `--no-screen` to start it in headless stream form without a screen instead (one-shot per start, refused beside `--terminal` or against a config fixing `mode = "terminal"`; owner arguments after `--` and a config's `harness_args` keep the screen form unless `--no-screen` is passed). `--task -` reads the task from standard input, and `--file PATH` attaches a text file (repeatable). Done when it prints the agent, the thread and the way to follow it.
 
 ```text
 claude-1 started on myapp (main).

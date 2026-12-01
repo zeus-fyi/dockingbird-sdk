@@ -9,10 +9,10 @@ commands:
   - dockingbird init
   - dockingbird claude
   - dockingbird codex
-  - dockingbird antigravity
+  - dockingbird agy
   - dockingbird login claude --api-key
   - dockingbird login codex --api-key
-  - dockingbird login antigravity --api-key
+  - dockingbird login agy --api-key
   - dockingbird status
   - dockingbird sync
   - dockingbird stop

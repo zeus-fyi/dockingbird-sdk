@@ -11,7 +11,7 @@ You hand a delegated agent a task, and it works in the background while you do s
 
 ## What the bus is
 
-Besides `dockingbird claude`, `dockingbird codex` and `dockingbird antigravity`, which you work in, Dockingbird runs agents that you give a task and then talk to by message. Each one has its own container and its own copy of the branch. Every exchange command acts as one client of yours on this computer, the host client. A question an agent asks you therefore waits in a single inbox, and every message you send names you as its sender, so the agent can answer you.
+Besides `dockingbird claude`, `dockingbird codex` and `dockingbird agy`, which you work in, Dockingbird runs agents that you give a task and then talk to by message. Each one has its own container and its own copy of the branch. Every exchange command acts as one client of yours on this computer, the host client. A question an agent asks you therefore waits in a single inbox, and every message you send names you as its sender, so the agent can answer you.
 
 ## How a message travels
 

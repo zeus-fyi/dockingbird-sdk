@@ -185,7 +185,7 @@ This table names no `model` or `effort`, so the submit takes them from the `code
 | `model` or `effort` left out takes the fallback tool's row by the role's lookup names: `[roles.<name>]` of the project file when its `harness` is the fallback's, else the store's row of the name and that tool | `fallback-model` when no row gives one |
 | `placement = "require-login"` and the role's `hosts` pin a host whose home is not signed in to the role's tool and its fallback tool, as of its last sample | `no-login-host` at `role[N].fallback.placement` |
 
-With `placement = "require-login"`, the fleet also holds the swarm off a host whose home is not signed in to the role's tool and its fallback tool, and `fleet why ID` names the hold `no_fallback_login`. Sign in there with `dockingbird login claude`, `dockingbird login codex` or `dockingbird login antigravity`. The role's config carries the table to each of its agents, which follow its rules as an agent started with that config does.
+With `placement = "require-login"`, the fleet also holds the swarm off a host whose home is not signed in to the role's tool and its fallback tool, and `fleet why ID` names the hold `no_fallback_login`. Sign in there with `dockingbird login claude`, `dockingbird login codex` or `dockingbird login agy`. The role's config carries the table to each of its agents, which follow its rules as an agent started with that config does.
 
 ## Values at submit
 
