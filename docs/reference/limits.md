@@ -67,7 +67,8 @@ P0 must stay below P1, and P1 below P2.
 | Files of one skill | 64 | the files under one skill folder | [skills.md](../guides/skills.md) |
 | Depth of a skill's file | 8 path parts | how deep a file may sit under its skill folder | [skills.md](../guides/skills.md) |
 | One skill file | 1 MiB | one file of a skill | [skills.md](../guides/skills.md) |
-| One agent's skills | 4 MiB | all its skills together, as Dockingbird records them | [skills.md](../guides/skills.md) |
+| One agent's skills | 16 MiB | all its skills together, as Dockingbird records them (`CONFIG_SKILLS_MAX_BYTES`) | [skills.md](../guides/skills.md) |
+| Registered session configs | 1,028 | registered configs per installation (`CONFIGS_MAX`), with least-recently-used eviction of inactive copies while live and selected configs stay protected; checkout configs under `.dockingbird/` are read without cap | [your-own-commands.md](../guides/your-own-commands.md) |
 | Codex's skills listing | 10,000 tokens | the `skills.max_context_tokens` Dockingbird sets for a Codex agent with skills | [skills.md](../guides/skills.md) |
 | `hosts.toml` | 1 MiB | a regular file of yours; a larger one is refused | [hosts-file.md](files/hosts-file.md) |
 | Host name | 56 characters | lowercase letters, digits and dashes, one per file, never `local` | [hosts-file.md](files/hosts-file.md) |
@@ -134,6 +135,6 @@ P0 must stay below P1, and P1 below P2.
 
 | Bound | Figure | What it limits | Explained in |
 |---|---|---|---|
-| First tool download | 15 minutes | how long a start waits for a first download of Claude Code or Codex, or for a version you pinned | [updates.md](../guides/updates.md) |
+| First tool download | 15 minutes | how long a start waits for a first download of Claude Code, Codex or Antigravity, or for a version you pinned | [updates.md](../guides/updates.md) |
 | `agent_wait` | 1 to 45 seconds | the `timeout_s` of the MCP tool | [mcp.md](integration/mcp.md) |
 | Docker waking | 2 minutes | how long a command waits for Docker to answer after a sleep, then it says Docker is answering slowly | [daily-loop.md](../guides/daily-loop.md) |

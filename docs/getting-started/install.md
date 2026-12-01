@@ -62,7 +62,7 @@ The step is done when the command prints a line that starts with `dockingbird` a
 dockingbird {version} (Claude Code {claude_code}, Codex {codex})
 ```
 
-The two tool versions fill in after the first start, which downloads Claude Code and Codex.
+The tool versions fill in after the first start of each tool, which downloads Claude Code, Codex or Antigravity (`--version --json` also includes `antigravity`).
 [First run](first-run.md) covers that start.
 If your shell reports that `dockingbird` is not found, run `uv tool update-shell` and open a new terminal.
 

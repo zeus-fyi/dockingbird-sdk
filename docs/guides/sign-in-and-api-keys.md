@@ -30,18 +30,20 @@ Agents need a Claude, Codex or Antigravity sign-in, and Dockingbird has four way
 
 ## 1. Let the first start reuse your computer's login
 
-The first start that needs a sign-in reads the login Claude Code or Codex already uses on this computer, keeps a copy in Dockingbird's store and follows it from then on. When it finds one, it says so.
+The first start that needs a sign-in reads the login Claude Code, Codex or Antigravity (`agy`) already uses on this computer, keeps a copy in Dockingbird's store and follows it from then on. When it finds one, it says so.
 
 ```text
 Claude uses this computer's login from now on (dockingbird logout claude stops that).
 ```
 
-Message id `LOGIN_HERE_ADOPTED`. Claude's login is looked for in three places, in the order Claude Code uses them: a token in the `env` block of Claude Code's `settings.json`, the macOS Keychain item, then the login file `.credentials.json`. From `settings.json` only the token and its gateway address are read. For Codex it reads `auth.json`. When the computer has no login, the start runs the tool's own sign-in inside the agent's container: open the link it shows on this computer, sign in, and paste the code. Only the first time.
+Message id `LOGIN_HERE_ADOPTED`. Claude's login is looked for in three places, in the order Claude Code uses them: a token in the `env` block of Claude Code's `settings.json`, the macOS Keychain item, then the login file `.credentials.json`. From `settings.json` only the token and its gateway address are read. For Codex it reads `auth.json`. For Antigravity it reads `agy`'s OAuth token from the macOS Keychain (`go-keyring`) or `~/.gemini/antigravity-cli/antigravity-oauth-token`. When the computer has no login, the start runs the tool's own sign-in inside the agent's container: open the link it shows on this computer, sign in, and paste the code. Only the first time.
 
 ## 2. Use your computer's login on demand
 
 ```bash
 dockingbird login claude --here
+dockingbird login codex --here
+dockingbird login antigravity --here
 ```
 
 Run it again whenever you like; when nothing changed it says so. Done when the line prints.
@@ -50,7 +52,7 @@ Run it again whenever you like; when nothing changed it says so. Done when the l
 Claude uses this computer's login now, and Dockingbird follows it.
 ```
 
-Message id `LOGIN_HERE_DONE`. The copy leaves out the refresh token, which never leaves your computer, so no agent can renew or sign out your login. Your own Claude Code or Codex keeps it fresh by being used. When Dockingbird is on, it copies a renewed login at once. A gateway in `settings.json` must be an `https://` address, or an address of this computer itself. Dockingbird refuses to send a token to any other plain `http://` gateway (`LOGIN_HERE_GATEWAY_NOT_HTTPS`). An agent in `models` or `allowlist` egress reaches such a gateway through its own proxy when the gateway has a host name; see [egress-and-network.md](egress-and-network.md). If macOS asks whether security may read the login, choose Always Allow.
+Message id `LOGIN_HERE_DONE`. For Claude and Codex, the copy leaves out the refresh token, which never leaves your computer, so no agent can renew or sign out your login; your own Claude Code or Codex keeps it fresh by being used. For Antigravity, `--here` keeps `agy`'s sign-in whole with its refresh token so containers refresh short-lived access tokens themselves (and an expired access token on the host does not lapse a followed Antigravity login, though a removed host login still refuses with `START_LOGIN_HERE_GONE`). When Dockingbird is on, it copies a renewed login at once (watching the macOS Keychain `go-keyring` item as well as the token file for Antigravity). A gateway in `settings.json` must be an `https://` address, or an address of this computer itself. Dockingbird refuses to send a token to any other plain `http://` gateway (`LOGIN_HERE_GATEWAY_NOT_HTTPS`). An agent in `models` or `allowlist` egress reaches such a gateway (and explicit `--base-url` gateways for Claude and Codex) through its own proxy when the gateway has a host name; see [egress-and-network.md](egress-and-network.md). If macOS asks whether security may read the login, choose Always Allow.
 
 ## 3. Sign in again, or as someone else
 
@@ -110,7 +112,7 @@ Message id `API_KEY_PROMPT`. Done when the line prints.
 Saved. Claude will use this key; your Claude sign-in is not used.
 ```
 
-Message id `API_KEY_SAVED`. While a key is saved, `dockingbird status` says "Claude uses an API key". The key goes from the prompt through a container's standard input into the tool's volume, mode 0600. It is never in an argument list, a container environment, a log or a file on your computer. An agent asks Dockingbird for its own tool's key at its start and cannot change it or read the other tool's. `--base-url URL`, with an `https://` address, sends that tool's requests to a gateway of yours. Give Codex's URL in the form of `OPENAI_BASE_URL`, ending in `/v1`.
+Message id `API_KEY_SAVED`. While a key is saved, `dockingbird status` says "Claude uses an API key" (or the matching line for Codex or Antigravity). The key goes from the prompt through a container's standard input into the tool's volume, mode 0600. It is never in an argument list, a container environment, a log or a file on your computer. An agent asks Dockingbird for its own tool's key at its start and cannot change it or read another tool's. `--base-url URL`, with an `https://` address, sends Claude or Codex requests to a gateway of yours (and is preserved in `models` and `allowlist` proxy egress modes). Give Codex's URL in the form of `OPENAI_BASE_URL`, ending in `/v1`. Antigravity does not accept `--base-url`.
 
 A key the provider refuses is refused in seconds ("its provider refused the saved Claude key"), never after the tool's own timeout.
 
@@ -138,7 +140,7 @@ This removes that tool's sign-in and saved API key from Dockingbird's store. Whe
 Signed out of Claude. Dockingbird has no Claude sign-in or key now.
 ```
 
-Message id `SIGNED_OUT`. With neither there, the line is `Claude wasn't signed in. Nothing to do.` (`LOGOUT_NOT_SIGNED_IN`, exit 0). A sign-out revokes nothing at Anthropic or OpenAI. If an agent may have copied the sign-in, also sign out in your account. To follow your computer's login again, run `dockingbird login claude --here`.
+Message id `SIGNED_OUT`. With neither there, the line is `Claude wasn't signed in. Nothing to do.` (`LOGOUT_NOT_SIGNED_IN`, exit 0). A sign-out revokes nothing at Anthropic, OpenAI or Google. If an agent may have copied the sign-in, also sign out in your account. To follow your computer's login again, run `dockingbird login claude --here` (or `codex` / `antigravity`).
 
 ## 8. Give a pool host your Codex login
 
@@ -151,11 +153,11 @@ ssh = "lab.example"
 login_push = ["codex"]
 ```
 
-Restart the worker. Within 30 seconds of each change to `~/.codex/auth.json` on the worker's computer, the worker writes a copy to the same path on the host, mode 0600. The copy leaves out the refresh token, as `login codex --here` does, so it works until its access token expires. Codex on the worker's computer renews its token as you use it, and a new Codex sign-in there gives the host a new copy. `dockingbird status` shows when the pushed copy expires, and an expired copy is refused, never used. Claude needs no such copy, because a pool host reaches Claude through its gateway. [hosts-file.md](../reference/files/hosts-file.md) lists the rules, what happens to a host's own Codex login, and the three steps that stop the copy.
+Restart the worker. Within 30 seconds of each change to `~/.codex/auth.json` on the worker's computer, the worker writes a copy to the same path on the host, mode 0600. The copy leaves out the refresh token, as `login codex --here` does, so it works until its access token expires. Codex on the worker's computer renews its token as you use it, and a new Codex sign-in there gives the host a new copy. `dockingbird status` shows when the pushed copy expires, and an expired copy is refused, never used. `login_push` stays Codex-only by design: Claude reaches its gateway, and Antigravity signs in locally on each host (`--here`, login container, `--api-key`, or `--adc -`) so Google OAuth refresh tokens never leave the host. [hosts-file.md](../reference/files/hosts-file.md) lists the rules, what happens to a host's own Codex login, and the three steps that stop the copy.
 
 ## Where the sign-in lives
 
-Each tool has a Docker volume, `dockingbird-home-claude` and `dockingbird-home-codex`, that holds its credentials store and the saved key. Dockingbird itself mounts them. No agent does: an agent asks for its sign-in at its start and runs with a private home folder. An agent that works without a terminal takes a changed sign-in within about 20 seconds. Claude restarts between two tasks to use it and resumes its conversation. An agent at a terminal gets the new copy within the same time. Dockingbird writes nothing into your own Claude or Codex folders. See [data and privacy](data-and-privacy.md).
+Each tool has a Docker volume — `dockingbird-home-claude`, `dockingbird-home-codex` and `dockingbird-home-antigravity` — that holds its credentials store and saved key (or ADC). Dockingbird itself mounts them. No agent does: an agent asks for its sign-in at its start and runs with a private home folder. An agent that works without a terminal takes a changed sign-in within about 20 seconds. Claude restarts between two tasks to use it and resumes its conversation. An agent at a terminal gets the new copy within the same time. Dockingbird writes nothing into your own Claude, Codex or Antigravity folders. See [data and privacy](data-and-privacy.md).
 
 ## When it fails
 
