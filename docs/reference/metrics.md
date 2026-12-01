@@ -48,7 +48,7 @@ Every family has the prefix `dockingbird_agent_`, the type gauge, and the labels
 | `dockingbird_agent_result_duration_seconds` | gauge | none | seconds | from the release's output | duration of the last result |
 | `dockingbird_agent_result_turns` | gauge | none | count | from the release's output | turns of the last result |
 
-Model tokens and costs count from the start of an agent's process (Claude) or thread/conversation (Codex and Antigravity) and fall to zero when it restarts. Take `delta()` or `deriv()` of them. Codex and Antigravity agents report no `cost_usd`; Codex also reports no `api_retries` and its per-model tokens and compactions stay empty until its rollout has been read.
+Model tokens and costs count from the start of an agent's process (Claude) or thread/conversation (Codex and Antigravity) and fall to zero when it restarts. Take `delta()` or `deriv()` of them. Claude alone reports `api_retries`; Codex and Antigravity report no `cost_usd`, and Codex's per-model tokens and compactions stay empty until its rollout has been read.
 
 ## Fleet families
 
