@@ -29,7 +29,7 @@ Other computers join the picture through `hosts.toml`, which names each one by a
 
 ## Does it need the cloud
 
-Agents run in containers on your computer. Each agent's tool calls its own model API, Anthropic's for Claude Code and OpenAI's for Codex. License check-ins go to the publisher, and the licensing note lists what they send: nothing from a repo or an agent. The [security model](security-model.md) lists what an agent can reach.
+Agents run in containers on your computer. Each agent's tool calls its own model API — Anthropic's for Claude Code, OpenAI's for Codex, and Google's Gemini or Vertex AI API for Antigravity. License check-ins go to the publisher, and the licensing note lists what they send: nothing from a repo or an agent. The [security model](security-model.md) lists what an agent can reach.
 
 ## What it never does
 

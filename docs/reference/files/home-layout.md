@@ -14,7 +14,7 @@ commands:
 
 # The home folder layout
 
-A Dockingbird home is one folder on your computer, `~/.local/share/dockingbird` by default, plus six Docker volumes that never appear in Finder or in your file listings.
+A Dockingbird home is one folder on your computer, `~/.local/share/dockingbird` by default, plus six fixed Docker volumes (and per-agent cache, temp and browser-socket volumes) that never appear in Finder or in your file listings.
 Dockingbird never writes into a folder that lacks the marker file, and `dockingbird clean --all` removes nothing from such a folder.
 The folder itself has mode 0700.
 
@@ -79,10 +79,11 @@ The folder itself has mode 0700.
 |---|---|
 | `dockingbird-state` | the database, the tokens, the agents' protected copies of each linked branch and every agent's own copy |
 | `dockingbird-tools` | the program store: each downloaded version of Claude Code, Codex and Antigravity |
+| `dockingbird-toolchains` | the toolchain store: language versions installed by mise for your repos' agents |
 | `dockingbird-home-claude` | Claude's credentials store, its saved API key and your rules' copy |
 | `dockingbird-home-codex` | Codex's credentials store, its saved API key and your rules' copy |
 | `dockingbird-home-antigravity` | Antigravity's credentials store (OAuth token, saved Gemini API key or Google Cloud ADC) and your rules' copy |
-| `dockingbird-browser-sock-NAME` | one per agent whose config asks for a browser; removed once the agent's container is gone (or kept for up to 72 hours across unasked exits and `--for-pickup` continuations) |
+| `dockingbird-browser-sock-NAME` | per-agent volume (one per agent whose config asks for a browser); removed once the agent's container is gone (or kept for up to 72 hours across unasked exits and `--for-pickup` continuations) |
 
 ## In your checkout
 
