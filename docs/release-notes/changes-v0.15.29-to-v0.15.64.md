@@ -3,8 +3,8 @@ title: Dockingbird changes from v0.15.29 to v0.15.64
 summary: One page of the customer-facing changes in each release from v0.15.29 to v0.15.64, newest first, with the upgrade step of each release that needs one.
 audience: daily
 commands:
-  - dockingbird antigravity
-  - dockingbird login antigravity
+  - dockingbird agy
+  - dockingbird login agy
   - dockingbird start --no-screen
   - dockingbird update
   - dockingbird update --wait

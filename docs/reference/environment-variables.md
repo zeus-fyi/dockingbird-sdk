@@ -68,7 +68,7 @@ You do not set them on your computer.
 Inside a container these tools count the host's CPUs on their own, so a check that started one worker per host CPU in a two-CPU container could use more memory than the container has. With the variables set, it starts two.
 A value you set for one of the worker counts in the config's `[env]` or through mise stays yours.
 A container with no CPU limit keeps the host's count, even when its memory limit is small.
-Set the limit with `--cpus N` on `claude`, `codex`, `antigravity` or `start` ([commands.md](commands.md)). The `[env]` table is in [app-config.md](files/app-config.md).
+Set the limit with `--cpus N` on `claude`, `codex`, `agy` or `start` ([commands.md](commands.md)). The `[env]` table is in [app-config.md](files/app-config.md).
 
 ## What `DOCKINGBIRD_HOME` refuses
 

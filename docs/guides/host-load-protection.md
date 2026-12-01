@@ -84,7 +84,7 @@ Done when the command prints the agent's name. If the time runs out first, it en
 - The wait holds no lock and makes no container, so `dockingbird stop` and a switch typed meanwhile run at once.
 - A bare number such as `--wait 30` is refused with `START_WAIT_INVALID` and exit 2, and nothing starts.
 - A start without `--wait` decides once, before it opens a session, so a refusal leaves no session behind and no peer hears of it.
-- `dockingbird claude`, `dockingbird codex` and `dockingbird antigravity` have no `--wait`. Use `dockingbird start --harness codex --wait 30m` (or `--harness antigravity`) to wait on a start.
+- `dockingbird claude`, `dockingbird codex` and `dockingbird agy` have no `--wait`. Use `dockingbird start --harness codex --wait 30m` (or `--harness agy`) to wait on a start.
 - `agent_start` of [the MCP server](mcp-server.md) has no wait either. It refuses at once with `PROJECT_BUSY`, whose cause is `HOST_AGENT_CAP` or `HOST_OVERLOADED`, and its caller tries again.
 
 ## 3. Read the host's load

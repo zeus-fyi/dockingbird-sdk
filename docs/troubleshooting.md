@@ -7340,7 +7340,7 @@ Exit status: 0 (done).
 
 ### SIGNIN_NEEDED
 
-When: The tool isn't signed in. Either there was no terminal to sign in on, or its sign-in screen showed and didn't finish (you quit, or never used the link). The message gives both routes: a sign-in or an API key. For Antigravity, sign in with `dockingbird login antigravity`, `--api-key`, `--adc -`, or `--here`.
+When: The tool isn't signed in. Either there was no terminal to sign in on, or its sign-in screen showed and didn't finish (you quit, or never used the link). The message gives both routes: a sign-in or an API key. For Antigravity, sign in with `dockingbird login agy`, `--api-key`, `--adc -`, or `--here`.
 
 ```text
 {harness} isn't signed in yet. Sign in first: dockingbird login {tool}
@@ -7356,7 +7356,7 @@ Or use an API key: dockingbird login {tool} --api-key
 Or:
 
 ```text
-Antigravity isn't signed in yet. Sign in first: dockingbird login antigravity
+Antigravity isn't signed in yet. Sign in first: dockingbird login agy
 Or use --api-key, --adc -, or --here (this computer's agy sign-in).
 ```
 
@@ -7364,13 +7364,13 @@ Next step, as the message gives it:
 
 - dockingbird login {tool}
 - dockingbird {tool}
-- dockingbird login antigravity
+- dockingbird login agy
 
 Exit status: 1 (a problem Dockingbird printed).
 
 ### SIGNIN_START
 
-When: You ran `dockingbird login claude`, `login codex`, or `login antigravity`: the tool's own sign-in screen follows, and the line says what it will ask.
+When: You ran `dockingbird login claude`, `login codex`, or `login agy`: the tool's own sign-in screen follows, and the line says what it will ask.
 
 ```text
 Signing in to Claude. Open the link it shows, sign in, then paste the code here.
@@ -7785,7 +7785,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### LOGIN_TOKEN_ON_STDIN
 
-When: You ran `dockingbird login claude --oauth-token -`, `dockingbird login codex --auth-json -`, or `dockingbird login antigravity --adc -` without piping the value in: it is read from standard input only, never from a terminal, a file or your Mac's own sign-ins.
+When: You ran `dockingbird login claude --oauth-token -`, `dockingbird login codex --auth-json -`, or `dockingbird login agy --adc -` without piping the value in: it is read from standard input only, never from a terminal, a file or your Mac's own sign-ins.
 
 ```text
 Copy the token claude setup-token shows, then pipe it in:
@@ -7804,7 +7804,7 @@ Or:
 ```text
 Pipe the file in; nothing is read from a terminal or a path:
 cat ~/.config/gcloud/application_default_credentials.json \
-  | dockingbird login antigravity --adc -
+  | dockingbird login agy --adc -
 ```
 
 Next step: none; it only informs.
@@ -7913,7 +7913,7 @@ Or:
 ```text
 --adc is Antigravity's. Pipe the file in:
 cat ~/.config/gcloud/application_default_credentials.json \
-  | dockingbird login antigravity --adc -
+  | dockingbird login agy --adc -
 ```
 
 Or:
@@ -7966,7 +7966,7 @@ Exit status: 0 (done).
 
 ### LOGIN_HERE_NOT_FOUND
 
-When: You ran `dockingbird login claude --here` (or `codex` or `antigravity`), and this computer has no login of that tool: sign in with that tool here first, or sign in for Dockingbird only with `dockingbird login <tool>` (or `--api-key`, or `--adc -` for Antigravity). When `~/.claude/settings.json` was skipped on the way (a link, or a file others may write, say), the message names it and the rule, since that file may hold your only Claude login: make it a plain file of yours (not a link) that only you can write, readable and under 64 KiB, then run it again. Nothing changed.
+When: You ran `dockingbird login claude --here` (or `codex` or `agy`), and this computer has no login of that tool: sign in with that tool here first, or sign in for Dockingbird only with `dockingbird login <tool>` (or `--api-key`, or `--adc -` for Antigravity). When `~/.claude/settings.json` was skipped on the way (a link, or a file others may write, say), the message names it and the rule, since that file may hold your only Claude login: make it a plain file of yours (not a link) that only you can write, readable and under 64 KiB, then run it again. Nothing changed.
 
 ```text
 There's no {harness} login on this computer to use. Nothing changed.
@@ -8014,7 +8014,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### LOGIN_HERE_UNAVAILABLE
 
-When: You ran `dockingbird login claude --here` (or `codex`), and the login on this computer couldn't be read: the Keychain refused or didn't answer in time (macOS may be asking you to allow it), the login file is a link or readable by others, the login has nothing Dockingbird can use, or the shell's `HOME` isn't your home folder (Dockingbird reads your login only from a shell whose `HOME` is your own). For `antigravity`, the file is `agy`'s sign-in in your home folder, which must hold its refresh token. Nothing changed.
+When: You ran `dockingbird login claude --here` (or `codex` or `agy`), and the login on this computer couldn't be read: the Keychain refused or didn't answer in time (macOS may be asking you to allow it), the login file is a link or readable by others, the login has nothing Dockingbird can use, or the shell's `HOME` isn't your home folder (Dockingbird reads your login only from a shell whose `HOME` is your own). For `agy` (Antigravity), the file is `agy`'s sign-in in your home folder, which must hold its refresh token. Nothing changed.
 
 ```text
 This computer's Keychain didn't give Dockingbird the {harness} login. Nothing changed.
@@ -8442,7 +8442,7 @@ Antigravity uses a saved API key.
 Or:
 
 ```text
-Antigravity isn't signed in. Sign in: dockingbird login antigravity
+Antigravity isn't signed in. Sign in: dockingbird login agy
 Or use --api-key, --adc -, or --here (this computer's agy sign-in).
 ```
 
@@ -8450,14 +8450,14 @@ Or:
 
 ```text
 Dockingbird couldn't copy Antigravity's sign-in {ago} ago: {why}.
-To read it again: dockingbird login antigravity --here
+To read it again: dockingbird login agy --here
 ```
 
 Next step, as the message gives it:
 
 - none, where the message only informs
-- dockingbird login antigravity
-- dockingbird login antigravity --here
+- dockingbird login agy
+- dockingbird login agy --here
 
 Exit status: 0 (done).
 
@@ -15369,7 +15369,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### START_NO_SIGNIN_BUS
 
-When: You started an agent without a terminal for a tool that isn't signed in and has no API key saved: nobody would see its sign-in, so nothing was started. Sign in once with `dockingbird login`. When `~/.claude/settings.json` was skipped on the way (a link, or a file others may write, say), the message names it and the rule, since that file may hold your only Claude login: make it a plain file of yours (not a link) that only you can write, readable and under 64 KiB. For Antigravity, sign in with `dockingbird login antigravity`, `--api-key`, `--adc -`, or `--here`.
+When: You started an agent without a terminal for a tool that isn't signed in and has no API key saved: nobody would see its sign-in, so nothing was started. Sign in once with `dockingbird login`. When `~/.claude/settings.json` was skipped on the way (a link, or a file others may write, say), the message names it and the rule, since that file may hold your only Claude login: make it a plain file of yours (not a link) that only you can write, readable and under 64 KiB. For Antigravity, sign in with `dockingbird login agy`, `--api-key`, `--adc -`, or `--here`.
 
 ```text
 {harness} isn't signed in, so nothing was started.
@@ -15391,14 +15391,14 @@ Or:
 ```text
 Antigravity isn't signed in, so nothing was started.
 An agent without a terminal can't sign in. Sign in first:
-dockingbird login antigravity
+dockingbird login agy
 Or use --api-key, --adc -, or --here (this computer's agy sign-in).
 ```
 
 Next step, as the message gives it:
 
 - dockingbird login {tool}
-- dockingbird login antigravity
+- dockingbird login agy
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -16083,7 +16083,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### FALLBACK_NO_LOGIN
 
-When: A start that needs an agent's fallback tool signed in here found no sign-in for it: `dockingbird start --as NAME --fallback`, which runs the agent on that tool, or a start whose `[fallback]` table says `placement = "require-login"`. Nothing was started: sign the tool in with `dockingbird login claude`, `dockingbird login codex` (a pool host of the fleet gets its Codex login from the computer that pushes it), or `dockingbird login antigravity` (or `--api-key`, `--adc -`, or `--here`), then start again.
+When: A start that needs an agent's fallback tool signed in here found no sign-in for it: `dockingbird start --as NAME --fallback`, which runs the agent on that tool, or a start whose `[fallback]` table says `placement = "require-login"`. Nothing was started: sign the tool in with `dockingbird login claude`, `dockingbird login codex` (a pool host of the fleet gets its Codex login from the computer that pushes it), or `dockingbird login agy` (or `--api-key`, `--adc -`, or `--here`), then start again.
 
 ```text
 {harness} isn't signed in here, so {name} can't move to it and nothing was started.

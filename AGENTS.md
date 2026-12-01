@@ -59,12 +59,12 @@ A command's arguments are on its help screen, `dockingbird <command> -h`, and in
 1. A step is done when its done line is on screen. A step that printed something else is not done.
 2. A failing step stops at its message id. Open the id's entry, read its "Next step:", and report both before you try
    anything else.
-3. A start from your own shell uses `dockingbird start "the task"` (or `--harness codex`, `--harness antigravity`, `--no-screen`). The agent then works on the bus and needs no
-   terminal. `dockingbird claude`, `dockingbird codex` and `dockingbird antigravity` open the tool's screen in a person's terminal.
+3. A start from your own shell uses `dockingbird start "the task"` (or `--harness codex`, `--harness agy`, `--no-screen`). The agent then works on the bus and needs no
+   terminal. `dockingbird claude`, `dockingbird codex` and `dockingbird agy` open the tool's screen in a person's terminal.
 4. A script reads the `--json` envelope's `id`, `fields` and `exit_code`. The words in `lines` change between releases.
 5. The owner of the computer runs the install line and `dockingbird license activate`, and pastes the license key at
    the hidden prompt. The key stays out of every command line, file, chat and report, so never ask for it.
-6. The owner signs each tool in at their own terminal with `dockingbird login claude`, `dockingbird login codex` or `dockingbird login antigravity` (or `--api-key` for an Anthropic, OpenAI or Gemini key, or `login antigravity --adc -` for Google Cloud ADC).
+6. The owner signs each tool in at their own terminal with `dockingbird login claude`, `dockingbird login codex` or `dockingbird login agy` (or `--api-key` for an Anthropic, OpenAI or Gemini key, or `login agy --adc -` for Google Cloud ADC).
    A sign-in shows a link and asks for a code.
 7. `dockingbird clean --all` removes everything Dockingbird made, the home's files among them, and gives the seat
    back. It runs on the owner's word, as does `dockingbird license deactivate`.
