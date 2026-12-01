@@ -21,7 +21,7 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`UNKNOWN_CHOICE`](../troubleshooting.md#unknown_choice) | You gave a choice the command doesn't have. |
 | [`UNEXPECTED_ARGUMENT`](../troubleshooting.md#unexpected_argument) | You gave the command a word it has no place for. |
 | [`OPTION_NEEDS_OPTION`](../troubleshooting.md#option_needs_option) | You gave an option that only works together with another one. |
-| [`OPTIONS_NOT_BOTH`](../troubleshooting.md#options_not_both) | You gave two options that don't go together, such as a start's `--bus` with `--terminal`, or `dockingbird inbox --clear` with another inbox option. |
+| [`OPTIONS_NOT_BOTH`](../troubleshooting.md#options_not_both) | You gave two options that don't go together, such as a start's `--bus` or `--no-screen` with `--terminal`, or `dockingbird inbox --clear` with another inbox option. |
 | [`OPTION_GIVEN_TWICE`](../troubleshooting.md#option_given_twice) | You gave `--agent-md`, `--claude-md` or `--skills` twice on one command. |
 | [`NOT_BUILT_YET`](../troubleshooting.md#not_built_yet) | You ran a command this version doesn't have yet, or the MCP server was asked to start an agent at a terminal: it starts agents without one. |
 | [`INTERNAL_ERROR`](../troubleshooting.md#internal_error) | Something went wrong that Dockingbird has no words for. |

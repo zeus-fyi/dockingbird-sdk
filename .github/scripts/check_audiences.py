@@ -15,7 +15,7 @@ preview or plumbing names per spec 036 FR-2.2) and verifies:
    `--use dockingbird/<role>`) across customer Markdown pages (including CHANGELOG.md)
    is in [skills].ga, [agents].ga, or [roles].ga.
 5. Every concrete `--harness <tool>` value inside inline code spans or fenced code blocks
-   is a GA harness (present in [commands].ga, i.e., `claude` or `codex`).
+   is a GA harness (present in [commands].ga, i.e., `claude`, `codex` or `antigravity`).
 
 Standard library only. Exits 0 when clean, 1 on any violation, 2 when required files cannot be read.
 """
@@ -28,7 +28,10 @@ ROOT = Path(__file__).resolve().parents[2]
 AUDIENCES = ROOT / "docs" / "reference" / "audiences.toml"
 COMMANDS_MD = ROOT / "docs" / "reference" / "commands.md"
 WALK = ("README.md", "CHANGELOG.md", "docs/", "examples/", "templates/")
-SKIP_PREFIXES = ("docs/plan/", "docs/reference/third-party-notices.md")
+# Skip planning notes, generated third-party notices, and immutable historical
+# promoted stable-release snapshots (which record what was GA at that version
+# even if a role/command is retired in a later release; README.md stays checked).
+SKIP_PREFIXES = ("docs/plan/", "docs/reference/third-party-notices.md", "docs/stable-notes/v")
 # Global CLI flags documented in docs/reference/commands.md that are not subcommands.
 GLOBAL_FLAGS = frozenset(("--home", "--json", "--verbose", "-h", "-v", "--help", "--version"))
 GLOBAL_ALIASES = {"help": "--help", "version": "--version"}

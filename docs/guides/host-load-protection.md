@@ -29,7 +29,7 @@ It makes three checks, in this order. The first refusal ends the check.
 | 3 | The host's gate lines | `HOST_OVERLOADED` | a line reads red on that reading, less what the starts not yet sampled hold |
 
 - The cap is 48 agents per home, the default home included. A host that runs more than 48 agents needs a second home on it. Only running agents count: a stopped agent holds no slot.
-- A gate line is a bound you set with `--line` in `fleet hosts add` or `fleet hosts policy`, such as `free_mib=16384,32768`. A figure the worker did not read counts as red.
+- A gate line is a bound you set with `--line` in `fleet hosts add` or `fleet hosts policy`, such as `free_mib=16384,32768`, or on macOS `swap_growth_pages_per_min=1000,200` (five-minute net swap growth: swap-outs minus swap-ins floored at zero, preventing routine compressor flushes from holding healthy Macs red). A figure the worker did not read counts as red.
 - A computer outside the pool has no worker and no `guard.json`, so the cap is its one check.
 - A start the fleet engine announced is counted and never refused. So is a start inside a [`fleet run`](fleet-scheduler.md#6-run-a-check-under-a-lease) lease that the host runs. Setting `DOCKINGBIRD_FLEET_LEASE` by hand grants nothing, because the guard looks the lease up in its records.
 
@@ -84,7 +84,7 @@ Done when the command prints the agent's name. If the time runs out first, it en
 - The wait holds no lock and makes no container, so `dockingbird stop` and a switch typed meanwhile run at once.
 - A bare number such as `--wait 30` is refused with `START_WAIT_INVALID` and exit 2, and nothing starts.
 - A start without `--wait` decides once, before it opens a session, so a refusal leaves no session behind and no peer hears of it.
-- `dockingbird claude` and `dockingbird codex` have no `--wait`. Use `dockingbird start --harness codex --wait 30m` to wait on a Codex start.
+- `dockingbird claude`, `dockingbird codex` and `dockingbird antigravity` have no `--wait`. Use `dockingbird start --harness codex --wait 30m` (or `--harness antigravity`) to wait on a start.
 - `agent_start` of [the MCP server](mcp-server.md) has no wait either. It refuses at once with `PROJECT_BUSY`, whose cause is `HOST_AGENT_CAP` or `HOST_OVERLOADED`, and its caller tries again.
 
 ## 3. Read the host's load
