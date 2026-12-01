@@ -18,22 +18,22 @@ This page says what Dockingbird keeps on your computer and in Docker, which of i
 
 ## What a home holds
 
-A home is the folder `DOCKINGBIRD_HOME`, `~/.local/share/dockingbird` by default. Other homes live in `homes/NAME` below it. The folder holds the files below, and Docker holds the rest in five volumes. See [the home layout](../reference/files/home-layout.md) for every file.
+A home is the folder `DOCKINGBIRD_HOME`, `~/.local/share/dockingbird` by default. Other homes live in `homes/NAME` below it. The folder holds the files below, and Docker holds the rest in six fixed volumes (plus per-agent cache, temp and browser-socket volumes). See [the home layout](../reference/files/home-layout.md) for every file.
 
 | Where | What it holds | Who writes it |
 |---|---|---|
 | `config.toml` | The image tag, the last build's duration and your `trust` line | You and Dockingbird |
 | `hosts.toml`, `fleet.toml` | The other computers you reach, and the fleet database and your role | You, or `fleet hosts` |
 | `versions.toml`, `egress.toml` | Tool pins, and what new agents may reach | `pin`, `egress` |
-| `instructions/` | Your rules for every agent: `claude.md`, `codex.md` | You |
+| `instructions/` | Your rules for every agent: `claude.md`, `codex.md`, `antigravity.md` | You |
 | `configs/` | A copy of each config you added with `config add`, and `configs/index.json` | `config add` |
 | `results/<agent>/` | Files `dockingbird results` saved, one folder per agent | `results` |
 | `connections/`, `vaults/` | The catalogs of your connections; the stores of vault connections | `connect` |
 | `logs/` | Each agent's log, copied when it ends, and Dockingbird's own log | Dockingbird |
 | `bin/`, `license.json` | The license client, the license file and the GUI link | `license`, `ui --install` |
 | Docker volume `dockingbird-state` | Every agent's copy and history, and the protected copy of each linked branch | Dockingbird |
-| Docker volumes `dockingbird-home-claude`, `dockingbird-home-codex` | The sign-ins and the saved API keys | `login` |
-| Docker volume `dockingbird-tools` and the toolchain store | Downloaded versions of Claude Code and Codex, and the language versions agents get | Dockingbird |
+| Docker volumes `dockingbird-home-claude`, `dockingbird-home-codex`, `dockingbird-home-antigravity` | The sign-ins, saved API keys and Google Cloud ADC | `login` |
+| Docker volumes `dockingbird-tools` and `dockingbird-toolchains` | Downloaded versions of Claude Code, Codex and Antigravity, and the language versions agents get | Dockingbird |
 
 The sign-ins live in the volumes, so a copy of the folder carries none. Sign in again on the new computer, as [sign-in and API keys](sign-in-and-api-keys.md) says. Dockingbird refuses to run in a folder that holds files but no marker, apart from the files it lists as yours: `logs/`, `instructions/`, `vaults/`, `versions.toml`, `config.toml`, `hosts.toml` and `fleet.toml`.
 

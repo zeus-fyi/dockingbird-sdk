@@ -42,7 +42,7 @@ The default mode `full` lets a hijacked agent send out the repo it works on and 
 
 ## What clean removes
 
-`dockingbird clean --all` removes this installation's containers, its five volumes, every agent's dependency cache and its images. The volumes hold every agent's copy and history, the sign-ins and the saved key, the tools' store and the toolchains. It also removes the links Dockingbird added to your checkouts' `.git/config` and the refs `dockingbird/<branch>`, and the files in the home. It gives the seat back first. A `config.toml` you wrote stays, and so does the empty `logs/` folder. Before it removes anything, it lists each agent still working and each copy that holds work. `dockingbird disconnect NAME` removes one connection's copy of a key.
+`dockingbird clean --all` removes this installation's containers, its six fixed volumes, every agent's dependency cache and its images. The volumes hold every agent's copy and history, the Claude, Codex and Antigravity sign-ins and saved keys, the tools' store and the toolchains. It also removes the links Dockingbird added to your checkouts' `.git/config` and the refs `dockingbird/<branch>`, and the files in the home. It gives the seat back first. A `config.toml` you wrote stays, and so does the empty `logs/` folder. Before it removes anything, it lists each agent still working and each copy that holds work. `dockingbird disconnect NAME` removes one connection's copy of a key.
 
 ## What it never does
 
