@@ -15,15 +15,15 @@ All three tools run in a container with their own copy of your branch. All three
 
 | Topic | Claude Code | Codex | Antigravity (`agy` / Gemini) |
 |---|---|---|---|
-| Start at a terminal | `dockingbird claude` | `dockingbird codex` | `dockingbird antigravity` |
-| One-shot form | `dockingbird claude -p "..."`, which a pick-up runs after `--resume <id>` | `dockingbird codex exec "..."`, which a pick-up runs as `exec resume <id>` | `dockingbird start --harness antigravity "task"` on the bus (or `--no-screen` for headless stream form, resuming via `--conversation <id>`) |
-| First sign-in | Its own `claude auth login` runs in the container: open the link, sign in, paste the code | `codex login --device-auth` runs: open the link and enter the one-time code | `dockingbird login antigravity` runs `agy`'s paste-code OAuth flow inside the login container |
+| Start at a terminal | `dockingbird claude` | `dockingbird codex` | `dockingbird agy` |
+| One-shot form | `dockingbird claude -p "..."`, which a pick-up runs after `--resume <id>` | `dockingbird codex exec "..."`, which a pick-up runs as `exec resume <id>` | `dockingbird start --harness agy "task"` on the bus (or `--no-screen` for headless stream form, resuming via `--conversation <id>`) |
+| First sign-in | Its own `claude auth login` runs in the container: open the link, sign in, paste the code | `codex login --device-auth` runs: open the link and enter the one-time code | `dockingbird login agy` runs `agy`'s paste-code OAuth flow inside the login container |
 | Login reused from your computer (`--here`) | Claude's default profile: a token in `~/.claude/settings.json`, then the Keychain item, then `~/.claude/.credentials.json` | The `auth.json` Codex uses | `agy`'s OAuth token from the macOS Keychain (`go-keyring`) or `~/.gemini/antigravity-cli/antigravity-oauth-token` |
-| Credential imported from stdin | `pbpaste \| dockingbird login claude --oauth-token -` after `claude setup-token` | `cat ~/.codex/auth.json \| dockingbird login codex --auth-json -` | `cat adc.json \| dockingbird login antigravity --adc -` for Google Cloud ADC (`authorized_user`, `service_account`, `external_account`, `impersonated_service_account`) |
-| API key | `dockingbird login claude --api-key`, an Anthropic key, read through its `apiKeyHelper` | `dockingbird login codex --api-key`, an OpenAI key, taken with `codex login --with-api-key` | `dockingbird login antigravity --api-key`, a Gemini API key (`GEMINI_API_KEY`, probed against `generativelanguage.googleapis.com`) |
+| Credential imported from stdin | `pbpaste \| dockingbird login claude --oauth-token -` after `claude setup-token` | `cat ~/.codex/auth.json \| dockingbird login codex --auth-json -` | `cat adc.json \| dockingbird login agy --adc -` for Google Cloud ADC (`authorized_user`, `service_account`, `external_account`, `impersonated_service_account`) |
+| API key | `dockingbird login claude --api-key`, an Anthropic key, read through its `apiKeyHelper` | `dockingbird login codex --api-key`, an OpenAI key, taken with `codex login --with-api-key` | `dockingbird login agy --api-key`, a Gemini API key (`GEMINI_API_KEY`, probed against `generativelanguage.googleapis.com`) |
 | Gateway for `--base-url` | The origin, to which Claude adds `/v1/...` (admitted in `models` and `allowlist` proxy egress modes) | A URL that ends in `/v1`, to which Codex adds `/responses` and `/models` (admitted in `models` and `allowlist` proxy egress modes) | Not supported (`--base-url` is refused) |
 | Refreshing a sign-in | One live session holds the refresh lease, and the others get a copy without the refresh token | Each session gets the whole `auth.json`, and the last writer wins | Each session keeps `agy`'s sign-in whole with its refresh token (last writer wins) so containers refresh short-lived access tokens themselves |
-| Your rules file | `--agent-md` and `--claude-md` | `--agent-md` only, because `dockingbird codex --claude-md PATH` is refused | `--agent-md` only, because `dockingbird antigravity --claude-md PATH` is refused |
+| Your rules file | `--agent-md` and `--claude-md` | `--agent-md` only, because `dockingbird codex --claude-md PATH` is refused | `--agent-md` only, because `dockingbird agy --claude-md PATH` is refused |
 | `harness_args` in a config | `--model`, `--fallback-model`, `--max-turns` and `--effort` | `--model`, `-m` and `-c model_reasoning_effort=LEVEL` | `--model` and `--effort` |
 | `harness_config` file | `settings.json` | `config.toml` | `settings.json` (JSON object; strips six reserved keys: `modelProvider`, `customModelsConfig`, `gcp`, `sandboxProxy`, `trustedWorkspaces`, `statusLine`) |
 | Effort levels | `low`, `medium`, `high`, `xhigh`, `max` | The levels its model takes | `low`, `medium`, `high`, `xhigh`, `max` (avoid pairing a suffixed model slug like `gemini-3.8-flash-low` with a conflicting `--effort`) |
@@ -34,14 +34,14 @@ All three tools run in a container with their own copy of your branch. All three
 | How it lists skills | In its Skill tool and its `/` menu, within 1% of its context window, each description cut at 1,536 characters | For its `$` mention, within 2% of its context window (8,000 characters when it doesn't know the window), each description cut at 1,024 characters; Dockingbird sets its `skills.max_context_tokens` to 10,000 tokens for an agent with skills | From `~/.agents/skills` on turn start |
 | A `SKILL.md` with no frontmatter `description` | One with no frontmatter is listed among its slash commands | Not listed | Not listed |
 | A skill `set --skills` adds | On the bus it is told `/reload-skills` before its next turn; with its screen running it is typed `/reload-skills` at its next idle prompt; at a terminal its own watcher lists the skill within seconds | On the bus it reads the skill when its next turn starts; with its screen running it reads it again itself at its next idle prompt; at a terminal its own re-read lists it within seconds | Read on the next turn |
-| `pin` | `pin claude 2.1.285`, and `"stable"` is its slower channel | `pin codex 0.162.1` | `pin antigravity VERSION` (holds the installed copy; no `"stable"` channel) |
+| `pin` | `pin claude 2.1.285`, and `"stable"` is its slower channel | `pin codex 0.162.1` | `pin agy VERSION` (holds the installed copy; no `"stable"` channel) |
 | Cost in `status --json` | `result_cost_usd`, Claude Code's own estimate, in US dollars | None, because Codex names no cost | None, because `agy` reports `cost_usd` unknown |
 
 ## Signing in
 
-Dockingbird reuses the Claude, Codex and Antigravity logins already on your computer. The first start that needs one reads it and keeps a copy in the coordinator's store, and `dockingbird login claude --here`, `dockingbird login codex --here` or `dockingbird login antigravity --here` does the same on demand. When you quit a first sign-in, the agent ends with `Claude isn't signed in yet. Run dockingbird claude again to sign in.` Codex ends with the same first sentence, then `(If device code login is off, turn it on in ChatGPT's security settings.)`. Both lines add the API key route.
+Dockingbird reuses the Claude, Codex and Antigravity logins already on your computer. The first start that needs one reads it and keeps a copy in the coordinator's store, and `dockingbird login claude --here`, `dockingbird login codex --here` or `dockingbird login agy --here` does the same on demand. When you quit a first sign-in, the agent ends with `Claude isn't signed in yet. Run dockingbird claude again to sign in.` Codex ends with the same first sentence, then `(If device code login is off, turn it on in ChatGPT's security settings.)`. Both lines add the API key route.
 
-`dockingbird login claude`, `dockingbird login codex` or `dockingbird login antigravity` signs in inside Dockingbird's login container, for an expired sign-in or another account, and refuses while that tool's agents run. For Antigravity you can also store a Gemini API key (`dockingbird login antigravity --api-key`) or import Google Cloud Application Default Credentials (`cat adc.json | dockingbird login antigravity --adc -`). The last login wins, so a new sign-in replaces a saved API key and vice versa. `dockingbird logout claude`, `dockingbird logout codex` and `dockingbird logout antigravity` remove a sign-in and a saved key.
+`dockingbird login claude`, `dockingbird login codex` or `dockingbird login agy` signs in inside Dockingbird's login container, for an expired sign-in or another account, and refuses while that tool's agents run. For Antigravity you can also store a Gemini API key (`dockingbird login agy --api-key`) or import Google Cloud Application Default Credentials (`cat adc.json | dockingbird login agy --adc -`). The last login wins, so a new sign-in replaces a saved API key and vice versa. `dockingbird logout claude`, `dockingbird logout codex` and `dockingbird logout agy` remove a sign-in and a saved key.
 
 ## Names and one-shots
 
@@ -49,7 +49,7 @@ A name belongs to the tool that first used it. `dockingbird codex --as keep7` fo
 
 ## Choosing the tool
 
-`dockingbird start` runs Claude unless `--harness codex` or `--harness antigravity` says otherwise. A config's `harness` key takes `claude`, `codex` or `antigravity`, defaults to `claude`, and is fixed once set, so `--harness` cannot change it. A swarm role names its `harness` too. Dockingbird downloads each tool into its program store at the first start and keeps the version you pin in `versions.toml`. `dockingbird pin --clear claude` follows the latest release again.
+`dockingbird start` runs Claude unless `--harness codex` or `--harness agy` says otherwise (the legacy alias `antigravity` is also accepted on the CLI). A config's `harness` key takes `claude`, `codex` or `antigravity` (`agy` is the CLI command while `antigravity` is the harness name in TOML), defaults to `claude`, and is fixed once set, so `--harness` cannot change it. A swarm role names its `harness` too. Dockingbird downloads each tool into its program store at the first start and keeps the version you pin in `versions.toml`. `dockingbird pin --clear claude` follows the latest release again.
 
 An agent on the bus can move to another tool after a failed turn, with its conversation, when its `[fallback]` table says so — all six directed pairs across `claude`, `codex` and `antigravity` are supported. By default only a turn a safety system refused moves it, and it moves once at most. [Your own commands](../guides/your-own-commands.md#a-fallback-tool) sets the table up.
 
@@ -94,13 +94,13 @@ flowchart LR
   cmd["Your command"] --> pick{"Which tool?"}
   pick -->|"claude, start, config harness claude"| claude["Claude Code in a container"]
   pick -->|"codex, start --harness codex, config harness codex"| codex["Codex in a container"]
-  pick -->|"antigravity, start --harness antigravity, config harness antigravity"| agy["Antigravity (Gemini) in a container"]
+  pick -->|"agy, start --harness agy, config harness antigravity"| agy["Antigravity (Gemini) in a container"]
   store["Coordinator store: sign-in, API key, or ADC"] -->|"link and pasted code, or key"| claude
   store -->|"device code, or key"| codex
   store -->|"OAuth, Gemini API key, or Google Cloud ADC"| agy
 ```
 
-Text alternative. Your command picks the tool: `claude`, a plain `start` and a config with `harness = "claude"` run Claude Code; `codex`, `start --harness codex` and a config with `harness = "codex"` run Codex; and `antigravity`, `start --harness antigravity` and a config with `harness = "antigravity"` run Antigravity (`agy` / Gemini). Each tool runs in its own container. The coordinator's store holds the sign-in, API key or Google Cloud ADC, and each agent asks it for its own tool's credential at start.
+Text alternative. Your command picks the tool: `claude`, a plain `start` and a config with `harness = "claude"` run Claude Code; `codex`, `start --harness codex` and a config with `harness = "codex"` run Codex; and `agy`, `start --harness agy` and a config with `harness = "antigravity"` run Antigravity (`agy` / Gemini). Each tool runs in its own container. The coordinator's store holds the sign-in, API key or Google Cloud ADC, and each agent asks it for its own tool's credential at start.
 
 ## Guides that use it
 

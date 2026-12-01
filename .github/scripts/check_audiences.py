@@ -15,7 +15,7 @@ preview or plumbing names per spec 036 FR-2.2) and verifies:
    `--use dockingbird/<role>`) across customer Markdown pages (including CHANGELOG.md)
    is in [skills].ga, [agents].ga, or [roles].ga.
 5. Every concrete `--harness <tool>` value inside inline code spans or fenced code blocks
-   is a GA harness (present in [commands].ga, i.e., `claude`, `codex` or `antigravity`).
+   is a GA harness (present in [commands].ga, i.e., `claude`, `codex` or `agy`).
 
 Standard library only. Exits 0 when clean, 1 on any violation, 2 when required files cannot be read.
 """
@@ -40,7 +40,7 @@ HISTORICAL_STABLE_RETIRED_AGENTS = frozenset(("dockingbird-hands",))
 GLOBAL_FLAGS = frozenset(("--home", "--json", "--verbose", "-h", "-v", "--help", "--version"))
 GLOBAL_ALIASES = {"help": "--help", "version": "--version"}
 # Harness CLI names supported at GA (intersected with [commands].ga at runtime).
-KNOWN_GA_HARNESS_CANDIDATES = frozenset(("claude", "codex", "antigravity"))
+KNOWN_GA_HARNESS_CANDIDATES = frozenset(("claude", "codex", "agy"))
 # Placeholders used in command/flag templates rather than concrete names.
 PLACEHOLDER_WORDS = frozenset(("tool", "harness", "name", "role", "skill", "cmd", "command", "can", "is", "must", "takes", "sets"))
 # Example user-defined custom commands added via `dockingbird config add` in guides/examples.

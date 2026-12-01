@@ -5,7 +5,7 @@ audience: daily
 commands:
   - dockingbird claude
   - dockingbird codex
-  - dockingbird antigravity
+  - dockingbird agy
   - dockingbird status
   - dockingbird sync
   - dockingbird stop
@@ -71,7 +71,7 @@ Statuses 0, 1 and 2 are on every command, and [exit-codes.md](integration/exit-c
 | `-h`, `--help` | alone, or after any command | prints the help; under `--json` it is an envelope whose `id` is `HELP` |
 | `-v`, `--version` | alone | prints the versions of Dockingbird, Claude Code and Codex, and marks a pinned one (`--json` also includes `antigravity`) |
 
-For `claude`, `codex` and `antigravity` the global options go before the tool's name, as in `dockingbird --verbose claude`, because everything after it belongs to the tool.
+For `claude`, `codex` and `agy` the global options go before the tool's name, as in `dockingbird --verbose claude`, because everything after it belongs to the tool.
 After a command, `--home NAME` belongs to `--host` on `status`, `swarm` and `inspect`, and names a home of that host.
 
 ## Everyday
@@ -80,12 +80,12 @@ After a command, `--home NAME` belongs to `--host` on `status`, `swarm` and `ins
 |---|---|---|---|---|
 | `claude` | `[--as NAME] [--new] [--egress MODE] [--cpus N] [--memory SIZE] [--no-toolchain] [--no-deps] [--agent-md PATH] [--claude-md PATH] [--skills PATHS] [--harness-config PATH] [-- TOOL ARGS]` | starts Claude Code on this repo in its own container, picks up kept work, or reconnects to a running agent | the tool's own, 1, 2 | [daily-loop.md](../guides/daily-loop.md) |
 | `codex` | the same as `claude`; `--claude-md` is refused | starts Codex on this repo in its own container, picks up kept work, or reconnects to a running agent | the tool's own, 1, 2 | [daily-loop.md](../guides/daily-loop.md) |
-| `antigravity` | the same as `claude`; `--claude-md` is refused | starts Antigravity (`agy`) on this repo in its own container, picks up kept work, or reconnects to a running agent | the tool's own, 1, 2 | [daily-loop.md](../guides/daily-loop.md) |
+| `agy` | the same as `claude`; `--claude-md` is refused | starts Antigravity (`agy` / Gemini) on this repo in its own container, picks up kept work, or reconnects to a running agent (`antigravity` is also accepted as a legacy alias) | the tool's own, 1, 2 | [daily-loop.md](../guides/daily-loop.md) |
 | `status` | `[NAME] [--host NAME] [--home NAME]` | shows who works on what, what was shared today and what needs you; with a name, one agent; reads only | 0, 1, 2 | [daily-loop.md](../guides/daily-loop.md) |
 | `sync` | `[--accept COMMIT] [--let-go]` | takes the agents' commits on your branch and sends yours; `--accept` resumes after a pause, `--let-go` makes your branch the one after you refused a deleted branch's commits | 0, 1, 2 | [daily-loop.md](../guides/daily-loop.md) |
 | `stop` | `[NAME ...] [--for-pickup] [--yes]` | stops the named agents, or every agent and Dockingbird itself; nothing is lost; `--for-pickup` keeps an agent's `/tmp` and `/var/tmp` for its next pick-up by name | 0, 1, 2 | [daily-loop.md](../guides/daily-loop.md), [updates.md](../guides/updates.md) |
 | `init` | `[--project SLUG] [--check] [--force] [--no-register]` | makes this repo ready: the project file, rules, an example swarm, skills and agent definitions; `--check` writes nothing and exits 1 when files are not this release's | 0, 1, 2 | [first-run.md](../getting-started/first-run.md) |
-| `login` | `TOOL [--here] [--api-key [--base-url URL]]`, `claude --oauth-token - [--base-url URL]`, `codex --auth-json -`, `antigravity --adc -` | signs in again or as someone else; TOOL is `claude`, `codex` or `antigravity` (`--base-url` is Claude and Codex only); the last login wins | 0, 1, 2 | [sign-in-and-api-keys.md](../guides/sign-in-and-api-keys.md) |
+| `login` | `TOOL [--here] [--api-key [--base-url URL]]`, `claude --oauth-token - [--base-url URL]`, `codex --auth-json -`, `agy --adc -` | signs in again or as someone else; TOOL is `claude`, `codex` or `agy` (`antigravity` is also accepted; `--base-url` is Claude and Codex only); the last login wins | 0, 1, 2 | [sign-in-and-api-keys.md](../guides/sign-in-and-api-keys.md) |
 | `logout` | `TOOL` | signs the tool out and removes its saved API key; your own sign-ins are untouched | 0, 1, 2 | [sign-in-and-api-keys.md](../guides/sign-in-and-api-keys.md) |
 | `trust` | `[PATH] [--off] [--forget]` | marks a repo trusted, or with `--off` keeps its own settings, hooks and MCP servers off on this computer; `--forget` is `--off` | 0, 1, 2 | [trust-and-repo-settings.md](../guides/trust-and-repo-settings.md) |
 | `egress` | `[MODE] [--allow ENTRY]...`, `--reset` | shows or sets what new agents may reach: `allowlist`, `models`, `none` or `full` | 0, 1, 2 | [egress-and-network.md](../guides/egress-and-network.md) |
