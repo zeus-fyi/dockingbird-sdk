@@ -23,7 +23,7 @@ Every agent container serves its figures at `GET /metrics` on port 9464, inside 
 
 The agent families are gauges. Cost and tokens count from the start of an agent's process for Claude, or of its thread or conversation for Codex and Antigravity. They fall back to zero when it restarts. A window query on them therefore uses `delta()` or `deriv()`, and a restart shows as a negative step. `rate()` and `increase()` fit only the counters that end in `_total`, which the admitter serves.
 
-Codex and Antigravity report no `cost_usd`. Codex also shows no API retries, and its per-model tokens and compactions stay empty until its rollout has been read. [The metrics reference](../reference/metrics.md) lists every family with its type and labels.
+Claude alone reports API retries. Codex and Antigravity report no `cost_usd`, and Codex's per-model tokens and compactions stay empty until its rollout has been read. [The metrics reference](../reference/metrics.md) lists every family with its type and labels.
 
 ## What stays out
 
