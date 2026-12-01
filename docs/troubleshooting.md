@@ -283,7 +283,7 @@ Exit status: 2 (usage).
 
 ### OPTIONS_NOT_BOTH
 
-When: You gave two options that don't go together, such as a start's `--bus` with `--terminal`, or `dockingbird inbox --clear` with another inbox option. Nothing ran; keep the one you mean.
+When: You gave two options that don't go together, such as a start's `--bus` or `--no-screen` with `--terminal`, or `dockingbird inbox --clear` with another inbox option. Nothing ran; keep the one you mean.
 
 ```text
 dockingbird {command}: use either {option} or {other}, not both.
@@ -4154,7 +4154,7 @@ Exit status: 2 (usage).
 
 ### START_CONFIG_FIXED
 
-When: You started a config's command with `--harness`, `--terminal`, `--bus` or `--egress`, and the config file fixes that setting to another value (a start on the bus passes `--bus`, so a command whose `mode` is `terminal` is refused there instead of taking the terminal the start runs on). Nothing was started; drop the flag, or change the file.
+When: You started a config's command with `--harness`, `--terminal`, `--bus`, `--no-screen` or `--egress`, and the config file fixes that setting to another value (a start on the bus passes `--bus` or `--no-screen`, so a command whose `mode` is `terminal` is refused there instead of taking the terminal the start runs on). Nothing was started; drop the flag, or change the file.
 
 ```text
 {command} runs with {key} = {value}: {file} says so.
@@ -4222,7 +4222,7 @@ Exit status: 2 (usage).
 
 ### START_COMPACT_AT_INVALID
 
-When: You gave `start --compact-at` (or a config's command) a value in no form Claude Code's own `/autocompact` takes (`auto`, a token count, `500k`, `1M`, or `500` for 500 thousand), or outside the agent's range: for a Claude Code agent 100K to 1M, the range its docs give (another value it would clamp or ignore without a word); for a Codex agent any count of tokens, since Codex documents no range. Nothing was started.
+When: You gave `start --compact-at` (or a config's command) a value in no form Claude Code's own `/autocompact` takes (`auto`, a token count, `500k`, `1M`, or `500` for 500 thousand), or outside the agent's range: for a Claude Code agent 100K to 1M, the range its docs give (another value it would clamp or ignore without a word); for a Codex agent any count of tokens, since Codex documents no range; for an Antigravity agent 100K to 1M, the points `agy` takes. Nothing was started.
 
 ```text
 dockingbird {command}: {field} (--compact-at), the compact point, must be
@@ -4243,8 +4243,9 @@ See: dockingbird {command} -h
 Or:
 
 ```text
-dockingbird {command}: {field} (--compact-at): Antigravity takes no compact point
-in this release; drop it.
+dockingbird {command}: {field} (--compact-at), the compact point, must be
+auto, or 100K to 1M tokens in these forms:
+500000, 500k, 1M, or 500 for 500 thousand.
 See: dockingbird {command} -h
 ```
 
@@ -12077,7 +12078,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### SET_ANTIGRAVITY_TERMINAL
 
-When: You ran `dockingbird set` for an Antigravity agent you work with at a terminal, where Antigravity takes no typed command for a change and reads its harness config file only as it starts. The line names the pick-up that applies it: stop the agent, then pick it up with Antigravity's own flags (`--model`, `--effort`) after `--`, and with `--harness-config` and that file when you gave one.
+When: You ran `dockingbird set` for an Antigravity agent you work with at a terminal, where Antigravity takes no typed command for a change and reads its harness config file only as it starts. The line names the pick-up that applies it: stop the agent, then pick it up with Antigravity's own flags (`--model`, `--effort`) after `--`, and with `--harness-config` and that file when you gave one. A compact point you gave is kept for that pick-up, which carries it.
 
 ```text
 {name} runs at a terminal, where Antigravity takes no command for a change:
@@ -12169,7 +12170,7 @@ Exit status: 2 (usage).
 
 ### SET_COMPACT_AT_INVALID
 
-When: You ran `dockingbird set NAME --compact-at` with a value in no form Claude Code's own `/autocompact` takes (`auto` for the tool's own window, a token count, `600k`, `1M`, or `600` for 600 thousand), or outside the agent's range: for a Claude Code agent 100K to 1M, the range its docs give (another value it would clamp or ignore without a word); for a Codex agent any count of tokens, since Codex documents no range. Nothing was changed.
+When: You ran `dockingbird set NAME --compact-at` with a value in no form Claude Code's own `/autocompact` takes (`auto` for the tool's own window, a token count, `600k`, `1M`, or `600` for 600 thousand), or outside the agent's range: for a Claude Code agent 100K to 1M, the range its docs give (another value it would clamp or ignore without a word); for a Codex agent any count of tokens, since Codex documents no range; for an Antigravity agent 100K to 1M, since agy fails a turn below one message's size and ignores a point above its window. Nothing was changed.
 
 ```text
 The compact point must be auto, or 100K to 1M tokens in Claude Code's own forms:
@@ -12188,7 +12189,8 @@ See: dockingbird set -h
 Or:
 
 ```text
-Antigravity takes no compact point in this release; drop --compact-at.
+The compact point must be auto, or 100K to 1M tokens in these forms:
+600000, 600k, 1M, or 600 for 600 thousand.
 See: dockingbird set -h
 ```
 
@@ -14892,12 +14894,6 @@ One row of a table; its cells line up with the rows around it.
 Or:
 
 ```text
-  {file}: more than {count} configs, so none applies
-```
-
-Or:
-
-```text
   {file}: {key} is ignored here
 ```
 
@@ -15130,18 +15126,29 @@ Next step: Move it aside, then run this again.
 
 Exit status: 1 (a problem Dockingbird printed).
 
-### CONFIG_INDEX_FULL
+### CONFIG_EVICTED
 
-When: You ran `dockingbird config add` with a config whose name isn't added yet, and Dockingbird already has as many added configs as it keeps; the line says how many. Remove one you don't use with `dockingbird config remove NAME`, then add this one again. A config whose name is already added is replaced, never refused for this.
+When: Adding a config brought the registry past its retention target. Dockingbird removed the named inactive copy. You can add its original file again when you need it.
 
 ```text
-Dockingbird already has {count:added config|added configs}, the most it can keep.
-Remove one first: dockingbird config remove NAME
+Evicted {name} to make room.
 ```
 
-Next step: dockingbird config remove NAME
+Next step: none; it only informs.
 
-Exit status: 1 (a problem Dockingbird printed).
+Exit status: 0 (done).
+
+### CONFIG_USE_UNRECORDED
+
+When: Dockingbird selected a config you added and could not save its last use. The launch can continue. Automatic eviction is deferred when the usage file cannot be read or written.
+
+```text
+Could not record the last use of {name}.
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done) or 1 (a problem Dockingbird printed), as "When:" says.
 
 ### TRUSTED
 
@@ -15318,13 +15325,6 @@ When: You ran `dockingbird start` without a command, in a repo whose `.dockingbi
 ```text
 Skipped {file}: invalid ({key}: {cause}), so the default environment runs.
 Fix that. See: dockingbird config list
-```
-
-Or:
-
-```text
-Skipped {file}: more than {count} configs, so the default environment runs.
-Remove some. See: dockingbird config list
 ```
 
 Next step: dockingbird config list
@@ -15939,18 +15939,6 @@ Thread {thread}. Watch: dockingbird wait {name}
 ```
 
 Next step: dockingbird wait {name}
-
-Exit status: 0 (done).
-
-### START_STREAM_FORM
-
-When: You started an agent without a terminal, for a tool whose agents run with a screen of their own, but the start gave the tool words of its own (after `--`, or its config's own tool arguments) that only a run without a screen takes. So this agent runs without a screen: `dockingbird send` reaches it as before, and `dockingbird claude --as NAME` has no screen to show.
-
-```text
-{name} runs without a screen: its arguments are for a run without one.
-```
-
-Next step: none; it only informs.
 
 Exit status: 0 (done).
 
@@ -19169,7 +19157,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### GUI_INDEX_UNAVAILABLE
 
-When: You ran `dockingbird ui --install` or `dockingbird update` on an install from the Dockingbird package index, which does not distribute the desktop GUI yet. Nothing was fetched or written, and the command-line commands work without it.
+When: You ran `dockingbird ui --install` or `dockingbird update` on an install from the Dockingbird package index, which does not distribute the desktop GUI yet. Nothing was downloaded or written, and the command-line commands work without it.
 
 ```text
 Dockingbird GUI is not on the package index yet; CLI commands work without it.
@@ -24542,7 +24530,7 @@ Exit status: 0 (done).
 
 ### FLEET_FOLLOW_ENDED
 
-When: The log of the agent you opened with `dockingbird fleet attach` ended. When it says the agent no longer runs, its container stopped. When it says the log stopped, the agent may still run: the connection to its host closed, or Docker failed, and the line ends with the error that ssh, gcloud or Docker printed. Open the agent again to follow its log; a line you type is sent only if the agent still runs.
+When: The log of the agent you opened with `dockingbird fleet attach` ended. When it says the agent no longer runs, its container stopped and the view closes on its own. When it says the log stopped, the agent may still run: the connection to its host closed, or Docker failed, and the line ends with the error that ssh, gcloud or Docker printed. Open the agent again to follow its log; until you close the view, a line you type is sent only if the agent still runs.
 
 ```text
 {name}'s log ended: it no longer runs.
