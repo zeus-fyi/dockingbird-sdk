@@ -31,11 +31,11 @@ Every key is optional, and a key you leave out takes the default in the tables b
 |---|---|---|---|
 | `command` | text | the file's name, `app` | the command's name, as in `dockingbird review`; a name Dockingbird keeps (`status`, `start`, `claude`) refuses the whole config |
 | `summary` | text | none | one line shown by `dockingbird -h`, `config list` and, for your own harness, `dockingbird mcp` |
-| `default` | `true` or `false` | `false` | `dockingbird start` with no `--command` runs this command in this checkout; `claude`, `codex` and `antigravity` never use it |
+| `default` | `true` or `false` | `false` | `dockingbird start` with no `--command` runs this command in this checkout; `claude`, `codex` and `agy` never use it |
 | `skill` | path to a Markdown file | none | on the bus, the file's text with `$TASK` replaced by the task is the first turn |
 | `[skills]` | table of `path` and `into` | none | skills the agent's tool lists as its own (Claude Code's Skill tool and `/` menu, Codex's `$` mention, Antigravity's skills); [its keys](#keys-of-skills) are below, and [skills.md](../../guides/skills.md) gives them step by step |
 | `instructions` | path | none | role text given to the agent after Dockingbird's own rules |
-| `harness` | `claude`, `codex` or `antigravity` | `claude` | the tool; once set it is fixed, and `--harness` on a start cannot change it |
+| `harness` | `claude`, `codex` or `antigravity` | `claude` | the tool (in TOML use `antigravity` for Antigravity; on the CLI the command is `agy`); once set it is fixed, and `--harness` on a start cannot change it |
 | `workspace` | `repo` or `scratch` | `repo` | a copy of this repo, or an empty folder of its own that needs no git repo |
 | `mode` | `bus` or `terminal` | `bus` | in the background through messages, or at your terminal; once set it is fixed, and `--terminal`, `--bus` or `--no-screen` that disagrees is refused |
 | `context` | `kept` or `fresh` | `kept` | bus only: `kept` is one conversation for every delivery; `fresh` starts a new conversation for each task delivery under the same rules, while a delivery of another kind, such as a status, an answer or a decision, continues the conversation that holds the task; `fresh` with `mode = "terminal"` is refused as a conflict |
@@ -51,7 +51,7 @@ Every key is optional, and a key you leave out takes the default in the tables b
 | `[env]` | table of text | none | variables the agent's tool sees; settings, never secrets, because the agent can read and send them |
 | `[fallback]` | table | none, so every failed turn is reported | what a failed turn on the bus does: a retry, a report or a move to the other tool; [its keys](#keys-of-fallback) are below |
 
-A config has no file option on `start`, `claude`, `codex` or `antigravity`. An agent takes a config by `dockingbird start --command NAME`, by the command's own name as in `dockingbird NAME`, or, with `start` alone, as the config marked `default = true`.
+A config has no file option on `start`, `claude`, `codex` or `agy`. An agent takes a config by `dockingbird start --command NAME`, by the command's own name as in `dockingbird NAME`, or, with `start` alone, as the config marked `default = true`.
 
 ## Keys of `[skills]`
 

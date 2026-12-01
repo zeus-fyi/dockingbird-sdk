@@ -6,14 +6,14 @@ commands:
   - login claude
   - login claude --here
   - login codex
-  - login antigravity
-  - login antigravity --adc
+  - login agy
+  - login agy --adc
   - login claude --api-key
   - login codex --api-key
-  - login antigravity --api-key
+  - login agy --api-key
   - logout claude
   - logout codex
-  - logout antigravity
+  - logout agy
 ---
 
 > Part of the Dockingbird customer docs. The index for agents is [llms.txt](../../llms.txt).
@@ -43,7 +43,7 @@ Message id `LOGIN_HERE_ADOPTED`. Claude's login is looked for in three places, i
 ```bash
 dockingbird login claude --here
 dockingbird login codex --here
-dockingbird login antigravity --here
+dockingbird login agy --here
 ```
 
 Run it again whenever you like; when nothing changed it says so. Done when the line prints.
@@ -59,7 +59,7 @@ Message id `LOGIN_HERE_DONE`. For Claude and Codex, the copy leaves out the refr
 ```bash
 dockingbird login claude
 dockingbird login codex
-dockingbird login antigravity
+dockingbird login agy
 ```
 
 This runs the tool's sign-in in a login container, for an expired or revoked sign-in or another account. The first line says what it will ask.
@@ -83,7 +83,7 @@ For Claude, run `claude setup-token` in a terminal and copy the token it shows. 
 ```bash
 pbpaste | dockingbird login claude --oauth-token -
 cat auth.json | dockingbird login codex --auth-json -
-cat adc.json | dockingbird login antigravity --adc -
+cat adc.json | dockingbird login agy --adc -
 ```
 
 All three forms read the value from the pipe only. It never appears in a command line, a log or a file on your computer. Clear the clipboard afterwards with `pbcopy < /dev/null`. Done when the line prints.
@@ -100,7 +100,7 @@ Message id `LOGIN_IMPORTED`. A Claude token is the subscription's credential, no
 dockingbird login claude --api-key
 ```
 
-The command asks for an Anthropic API key and hides what you type. `dockingbird login codex --api-key` does the same for an OpenAI key, and `dockingbird login antigravity --api-key` does the same for a Gemini API key (Antigravity does not accept `--base-url`). Without a terminal it reads the key from standard input.
+The command asks for an Anthropic API key and hides what you type. `dockingbird login codex --api-key` does the same for an OpenAI key, and `dockingbird login agy --api-key` does the same for a Gemini API key (Antigravity does not accept `--base-url`). Without a terminal it reads the key from standard input.
 
 ```text
 Paste your Anthropic API key (hidden):
@@ -131,7 +131,7 @@ Message id `SIGNIN_DONE_KEY_REMOVED`. `--api-key` in turn replaces the sign-in, 
 ```bash
 dockingbird logout claude
 dockingbird logout codex
-dockingbird logout antigravity
+dockingbird logout agy
 ```
 
 This removes that tool's sign-in and saved API key from Dockingbird's store. When Dockingbird followed your computer's login, it stops following it and leaves your own login unchanged. Done when the line prints.
@@ -140,7 +140,7 @@ This removes that tool's sign-in and saved API key from Dockingbird's store. Whe
 Signed out of Claude. Dockingbird has no Claude sign-in or key now.
 ```
 
-Message id `SIGNED_OUT`. With neither there, the line is `Claude wasn't signed in. Nothing to do.` (`LOGOUT_NOT_SIGNED_IN`, exit 0). A sign-out revokes nothing at Anthropic, OpenAI or Google. If an agent may have copied the sign-in, also sign out in your account. To follow your computer's login again, run `dockingbird login claude --here` (or `codex` / `antigravity`).
+Message id `SIGNED_OUT`. With neither there, the line is `Claude wasn't signed in. Nothing to do.` (`LOGOUT_NOT_SIGNED_IN`, exit 0). A sign-out revokes nothing at Anthropic, OpenAI or Google. If an agent may have copied the sign-in, also sign out in your account. To follow your computer's login again, run `dockingbird login claude --here` (or `codex` / `agy`).
 
 ## 8. Give a pool host your Codex login
 
