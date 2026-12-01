@@ -59,7 +59,7 @@ Explained in [Give agents skills](../guides/skills.md).
 
 ## fallback tool
 
-A fallback tool is the other tool, Claude Code or Codex, that a bus agent moves to with its conversation when a rule of its `[fallback]` table says so. The same table sets which failed turns are tried again and which are reported.
+A fallback tool is another tool — Claude Code, Codex or Antigravity — that a bus agent moves to with its conversation when a rule of its `[fallback]` table says so. The same table sets which failed turns are tried again and which are reported.
 
 Explained in [Your own commands](../guides/your-own-commands.md#a-fallback-tool).
 
@@ -95,7 +95,7 @@ Explained in [Swarms and roles](swarms-and-roles.md).
 
 ## role library
 
-A role library is a folder of role files, `.dockingbird/roles/`, that a swarm's role names with `use` and overrides key by key. Dockingbird ships six roles, which `dockingbird init` copies there.
+A role library is a folder of role files, `.dockingbird/roles/`, that a swarm's role names with `use` and overrides key by key. Dockingbird ships five roles, which `dockingbird init` copies there.
 
 Explained in [Swarms and roles](swarms-and-roles.md).
 
