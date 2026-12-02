@@ -274,7 +274,7 @@ Every command here only reads.
 | `dockingbird pin claude 2.1.285` | Runs one version of Claude Code, Codex or Antigravity; `pin --clear claude` follows the latest again | [Updates](docs/guides/updates.md) |
 | `dockingbird clean` | Frees disk space | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
 | `dockingbird clean claude-1` | Deletes that stopped agent, its kept copy, results and history | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
-| `dockingbird clean --all` | Removes everything Dockingbird made | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
+| `dockingbird clean --all` | Removes everything Dockingbird made (entire home; see [reference safety hook](examples/block-clean-all-hook/README.md) to block agents from calling it) | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
 | `dockingbird repo release --repository R` | Drops one repository's registration; `repo forget PATH` or `--missing` drops a home record | [Home layout](docs/reference/files/home-layout.md) |
 | `uv tool uninstall dockingbird` | Removes the command; run it after `clean --all` | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
 | `dockingbird completion zsh` | Prints the completion script for `zsh`, `bash` or `fish` | [Install](docs/getting-started/install.md) |
