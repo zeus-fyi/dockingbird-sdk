@@ -107,7 +107,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Install fails](docs/troubleshooting/install-fails.md): Each way the install can stop, in the order you meet it, with what the screen shows and the fix.
 - [License refused](docs/troubleshooting/licence-refused.md): Each way a license command or a license check can stop you, in the order you meet it, with what the screen shows and the fix.
 - [First start stops](docs/troubleshooting/first-start-stops.md): Each place the first dockingbird claude can stop, in the order you meet it, with what the screen shows and the fix.
-- [Troubleshooting index: install, Docker, licensing and the command line](docs/troubleshooting/install.md): The 65 message ids about installing, Docker, the license and typing a command, each with when it appears.
+- [Troubleshooting index: install, Docker, licensing and the command line](docs/troubleshooting/install.md): The 72 message ids about installing, Docker, the license and typing a command, each with when it appears.
 - [Troubleshooting index: homes, checkouts and toolchains](docs/troubleshooting/homes.md): The 120 message ids about Dockingbird homes, your checkout and its branches, init, toolchains, project rules and trust, each with when it appears.
 - [Troubleshooting index: agents, status, sync and clean](docs/troubleshooting/agents.md): The 342 message ids about starting agents, their status, sync, stop and clean, each with when it appears.
 - [Troubleshooting index: the bus](docs/troubleshooting/bus.md): The 80 message ids about tasks on the bus: send, wait, the inbox, read, questions and results, each with when it appears.

@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting index: install, Docker, licensing and the command line"
-summary: "The 65 message ids about installing, Docker, the license and typing a command, each with when it appears."
+summary: "The 72 message ids about installing, Docker, the license and typing a command, each with when it appears."
 audience: first-day
 commands: []
 ---
@@ -9,7 +9,7 @@ commands: []
 
 # Troubleshooting index: install, Docker, licensing and the command line
 
-Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 65 ids about installing, Docker, the license and typing a command.
+Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 72 ids about installing, Docker, the license and typing a command.
 
 | Id | When it appears |
 |---|---|
@@ -78,3 +78,10 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`LICENSE_TERMS`](../troubleshooting.md#license_terms) | You activated this computer or started a trial: the line says where the terms you use Dockingbird under are. |
 | [`LICENSE_OPTION_INVALID`](../troubleshooting.md#license_option_invalid) | You gave `dockingbird license` a `--label`, `--accept-terms` or `--release` value the license program doesn't take: a label is letters, digits, `-` and `.`, a terms version the same and `_`, an activation's id letters, digits, `-` and `_`. |
 | [`LICENSE_KEY_PROMPT`](../troubleshooting.md#license_key_prompt) | You ran `dockingbird license activate` or `activations` in a terminal: paste your license key; it isn't shown as you paste it. |
+| [`DOCS_NO_RESULTS`](../troubleshooting.md#docs_no_results) | You ran `dockingbird docs` or `dockingbird ask` and no section in the bundled documentation matched the words you gave. |
+| [`DOCS_SECTION_NOT_FOUND`](../troubleshooting.md#docs_section_not_found) | You ran `dockingbird docs --section` with a path or anchor that isn't in the bundled documentation index. |
+| [`DOCS_INDEX_UNAVAILABLE`](../troubleshooting.md#docs_index_unavailable) | You ran `dockingbird docs` or `dockingbird ask`, and Dockingbird couldn't read the compressed documentation index from its own installation. |
+| [`ASK_BASE_URL_REFUSED`](../troubleshooting.md#ask_base_url_refused) | You ran `dockingbird ask` with a `--base-url` or gateway variable that isn't an `https://` address or a local loopback address (`127.0.0.1`, `localhost`, or `[::1]`). |
+| [`ASK_PROVIDER_FAILED`](../troubleshooting.md#ask_provider_failed) | You ran `dockingbird ask` with a specific `--provider` and that API or local CLI couldn't answer. |
+| [`ASK_PROVIDER_REQUIRED`](../troubleshooting.md#ask_provider_required) | You ran `dockingbird ask` with `--base-url` or `--model` while `--provider` was `auto`. |
+| [`ASK_MODEL_REQUIRED`](../troubleshooting.md#ask_model_required) | You ran `dockingbird ask --provider anthropic\|openai\|gemini` without `--model` and without that provider's model environment variable. |

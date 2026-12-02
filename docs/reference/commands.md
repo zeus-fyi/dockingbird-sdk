@@ -27,6 +27,8 @@ commands:
   - dockingbird wait
   - dockingbird results
   - dockingbird search
+  - dockingbird docs
+  - dockingbird ask
   - dockingbird set
   - dockingbird swarm
   - dockingbird license
@@ -94,6 +96,8 @@ After a command, `--home NAME` belongs to `--host` on `status`, `swarm` and `ins
 | `env lock` | none | writes each version into the repo's `mise.toml` and locks it in `mise.lock` | 0, 1, 2 | [toolchains.md](../guides/toolchains.md) |
 | `env use` | `TOOL VERSION` | writes one version into `mise.toml`; agents started from now get it | 0, 1, 2 | [toolchains.md](../guides/toolchains.md) |
 | `homes` | none | lists every Dockingbird home on this computer, one line each; reads only | 0, 1, 2 | [updates.md](../guides/updates.md) |
+| `docs` | `[--list] [--top N] [--audience NAME] QUERY...`, `--section PATH#ANCHOR` | searches Dockingbird's bundled documentation offline and prints the full top section or a named section | 0, 1, 2 | [search.md](../search.md) |
+| `ask` | `[--top N] [--audience NAME] [--provider NAME] [--model NAME] [--base-url URL] [--offline] QUESTION...` | retrieves the top grounded documentation sections and synthesizes a cited answer, falling back offline | 0, 1, 2 | [search.md](../search.md) |
 
 ## Agents
 
