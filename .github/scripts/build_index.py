@@ -57,7 +57,7 @@ BLOCKQUOTE = "> Part of the Dockingbird customer docs. The index for agents is [
 DOMAINS = (
     ("install", "install, Docker, licensing and the command line", "first-day",
      "installing, Docker, the license and typing a command", ("LICENSE DOCKER BUILD IMAGE CODE SETUP SETTING SETTINGS "
-     "DOCKINGBIRD LOGS UNKNOWN UNEXPECTED OPTION OPTIONS MISSING HELP NOT INTERNAL NATIVE COORDINATOR")),
+     "DOCKINGBIRD LOGS UNKNOWN UNEXPECTED OPTION OPTIONS MISSING HELP NOT INTERNAL NATIVE COORDINATOR DOCS ASK")),
     ("homes", "homes, checkouts and toolchains", "daily", ("Dockingbird homes, your checkout and its branches, "
      "init, toolchains, project rules and trust"), ("HOME HOMES REPO REPOS BRANCH DETACHED EMPTY LINK TREE SUBMODULE "
      "WORKTREE INIT TOOL TOOLCHAIN DEPS ENV RULES TRUST TRUSTED NOTHING PROJECT")),
@@ -98,7 +98,8 @@ PAGE_GROUPS = (
      "sync-model.md claude-code-and-codex.md swarms-and-roles.md fleet-and-hosts.md fleet-scheduler.md "
      "control-plane.md licensing-model.md hosting-paradigms.md security-model.md observability.md")),
     ("Guides", ("docs/guides/",), paths("docs/guides/", "daily-loop.md delegating-tasks.md reliable-messages.md connections.md "
-     "your-own-commands.md skills.md toolchains.md trust-and-repo-settings.md sign-in-and-api-keys.md egress-and-network.md "
+     "container-vs-host.md debugging-agents.md your-own-commands.md skills.md toolchains.md trust-and-repo-settings.md "
+     "sign-in-and-api-keys.md egress-and-network.md "
      "hosts.md licensing.md updates.md mcp-server.md clean-and-uninstall.md backup-and-restore.md "
      "data-and-privacy.md networking.md tailscale.md other-networks.md cloud-vms.md github.md mcp-and-services.md agent-browser.md "
      "databases.md secrets-vault.md swarms.md work-queue.md team-fleet.md control-plane-setup.md fleet-scheduler.md host-load-protection.md metrics.md "
@@ -131,7 +132,12 @@ REF_DEF = re.compile(r"^ {0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)")
 BOLD_RUNIN = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?\*{2}[^*]+\*{2}")
 SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z`(\[\"'])")
 UPPER = re.compile(r"(?<![A-Za-z0-9_])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?![A-Za-z0-9_])")
-TOOL = re.compile(r"(?<![A-Za-z0-9_])(?:agent|fleet)_[a-z0-9_]*[a-z0-9](?![A-Za-z0-9_])")
+TOOL = re.compile(r"(?<![A-Za-z0-9_])(?:agent|fleet|bus|browser)_[a-z0-9_]*[a-z0-9](?![A-Za-z0-9_])")
+# Common English words that are also subcommand names: index their full "dockingbird <cmd>" gram at 5x,
+# not the bare word alone, so prose questions like "how does bus_ack work" or "without a git repo" are not hijacked.
+GENERIC_SUBCOMMANDS = frozenset({
+    "ask", "docs", "repo", "run", "work",
+})
 COMMAND_WORD = re.compile(r"[a-z][a-z-]*[a-z]")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 BOILERPLATE = re.compile(r"^> Part of the Dockingbird customer docs\.")
@@ -309,11 +315,20 @@ def make_chunk(page, section, text, part, ids, entry):
              for piece in SHELL_SPLIT.split(line)]  # flags and commands count where a bash block shows them
     commands = [found for found in map(command, shell) if found]
     named = ([entry["id"]] if entry else []) + [name for name in UPPER.findall(text) if name in ids]
-    tools, flags = TOOL.findall(text), [t for t in S.tokenize(" ".join(shell)) if t.startswith("--")]
-    terms = {"body": S.tokenize(text), "heading": S.tokenize(heading), "flags": flags,
-             "ids": [t for name in named for t in S.split_name(name)],
-             "commands": [t for found in commands for t in [found] + found.split()[1:2]],
-             "tools": [t for name in tools for t in S.split_name(name)]}
+    visible_text = S._strip_markdown_links(text)
+    tools, flags = TOOL.findall(visible_text), [t for t in S.tokenize(" ".join(shell)) if t.startswith("--")]
+    id_tokens = (S.split_name(entry["id"]) if entry else []) + [
+        name.lower() for name in (named[1:] if entry else named)
+    ]
+    cmd_tokens = [
+        t
+        for found in commands
+        for t in ([found] + ([found.split()[1]] if len(found.split()) > 1 and found.split()[1] not in GENERIC_SUBCOMMANDS else []))
+    ]
+    terms = {"body": S.tokenize(visible_text), "heading": S.tokenize(heading), "flags": flags,
+             "ids": id_tokens,
+             "commands": cmd_tokens,
+             "tools": [name.lower() for name in tools]}
     lead = entry["when"] if entry else next((line.strip() for line, code in zip(lines, mask)
                                              if not code and line.strip()[:1] not in ("", "|", "#")), "")
     chunk = {"chunk_id": hashlib.sha1(f"{page['path']}\n{heading}\n{part}".encode()).hexdigest()[:16],
@@ -499,6 +514,88 @@ def llms_txt(pages, group_of):
     return "\n".join(out) + "\n"
 
 
+PARITY_EXCLUDED_EXACT = frozenset({"docs/agent-setup-prompt.md"})
+PARITY_EXCLUDED_PREFIXES = ("docs/stable-notes/",)
+PARITY_TOP = 5
+PARITY_ADVERSARIAL = (
+    "?? ?? sync",
+    "** ** sync",
+    "如何 使用 sync",
+    "??? !!! ...",
+    "--reply-required",
+    "bus_docs",
+    "docker not runing",
+    "send a message requiring a reply",
+)
+
+
+def _build_parity_json(chunks, counters, ids):
+    """Build pure-JSON ranking golden from search.py over the bundled-subset index."""
+    kept_chunks = []
+    kept_counters = []
+    for chunk, counter in zip(chunks, counters):
+        path = chunk["path"]
+        if path in PARITY_EXCLUDED_EXACT or path.startswith(PARITY_EXCLUDED_PREFIXES):
+            continue
+        kept_chunks.append(chunk)
+        kept_counters.append(counter)
+    vocab = sorted({term for counter in kept_counters for field in counter.values() for term in field})
+    number = {term: n for n, term in enumerate(vocab)}
+    df = Counter(term for counter in kept_counters for term in set().union(*counter.values()))
+    index_chunks = [
+        {
+            "chunk_id": c["chunk_id"],
+            "audience": c["audience"],
+            "catalogue": c["path"] == CATALOGUE,
+            "order": c["order"],
+            "tf": {
+                field: [x for t, n in sorted(terms.items()) for x in (number[t], n)]
+                for field, terms in sorted(counter.items())
+            },
+        }
+        for c, counter in zip(kept_chunks, kept_counters)
+    ]
+    filtered_index = {
+        "schema": SCHEMA,
+        "k1": S.K1,
+        "b": S.B,
+        "boosts": S.BOOSTS,
+        "vocab": vocab,
+        "chunks": index_chunks,
+        "df": [df[term] for term in vocab],
+        "ids": sorted(name.lower() for name in ids),
+    }
+    engine = S.Index(filtered_index, kept_chunks)
+    queries = []
+    queries_file = ROOT / "search" / "queries.txt"
+    if queries_file.is_file():
+        for raw in queries_file.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "\t" not in line:
+                continue
+            q, _, _ = line.partition("\t")
+            if q.strip():
+                queries.append(q.strip())
+    queries.extend(PARITY_ADVERSARIAL)
+    cases = []
+    for query in queries:
+        hits, notes = engine.search(query, top=PARITY_TOP)
+        cases.append({
+            "query": query,
+            "notes": notes,
+            "hits": [
+                {
+                    "location": h["path"] + ("#" + h["anchor"] if h["anchor"] else ""),
+                    "score": h["score"],
+                    "phrase": h["phrase"],
+                    "first": h["first"],
+                }
+                for h in hits
+            ],
+        })
+    return json.dumps({"schema": SCHEMA, "top": PARITY_TOP, "cases": cases}, indent=2, sort_keys=True) + "\n"
+
+
 def main():
     entries, errors = catalogue_entries((ROOT / CATALOGUE).read_text(encoding="utf-8"))
     ids, counts = {entry["id"] for entry in entries}, {}
@@ -540,6 +637,7 @@ def main():
     with gzip.GzipFile(filename="", mode="wb", fileobj=buffer, mtime=0, compresslevel=9) as handle:
         handle.write(dumps(index).encode("utf-8"))
     size = write("search/index.json.gz", buffer.getvalue())
+    write("search/parity.json", _build_parity_json(chunks, counters, ids))
     print(f"pages={len(pages)} chunks={len(chunks)} ids={len(ids)} index={size} bytes vocabulary={len(vocab)}")
     print("domain pages: " + " ".join(f"{name}={n}" for name, n in counts.items()))
     if unlisted:

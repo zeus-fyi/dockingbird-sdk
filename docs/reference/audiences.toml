@@ -6,6 +6,7 @@
 ga = [
     "agy",
     "answer",
+    "ask",
     "claude",
     "clean",
     "codex",
@@ -15,6 +16,7 @@ ga = [
     "connections",
     "cp",
     "disconnect",
+    "docs",
     "egress",
     "env",
     "expect",

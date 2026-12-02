@@ -1,17 +1,30 @@
 ---
 title: Search the docs
-summary: Search these docs from a clone with one Python command, offline, and see how it ranks what it finds.
+summary: Search these docs offline with dockingbird docs, dockingbird ask, or search/search.py, and see how results are ranked.
 audience: daily
-commands: []
+commands: [docs, ask]
 ---
 
 > Part of the Dockingbird customer docs. The index for agents is [llms.txt](../llms.txt).
 
 # Search the docs
 
-`search/search.py` searches every page of these docs on your own computer. It reads two files from the `search/` folder and needs no network or package.
+Dockingbird bundles this documentation index inside the installed package so you and your agents can search offline with `dockingbird docs`, ask grounded natural-language questions with `dockingbird ask`, or run `search/search.py` directly from a clone.
 
-## Before you start
+## From the command line
+
+When Dockingbird is installed, run `dockingbird docs` or `dockingbird ask` from any directory with no clone or network required:
+
+```bash
+dockingbird docs "trust"
+dockingbird ask "how do I mark a checkout untrusted?"
+```
+
+- **`dockingbird docs`** prints the full top matching section plus related matches (`--list` prints ranked summaries instead; global `dockingbird --json docs ...` prints structured JSON). `--top N` takes `1` to `20` (default `5`), `--audience` boosts sections for one reader, and `--section PATH#ANCHOR` prints one section directly. Pass `--` before a flag query (for example, `dockingbird docs -- --json`) so Dockingbird does not parse it as a CLI flag.
+- **`dockingbird ask`** retrieves matching sections from the bundled index (`--top N` takes `1` to `12`, default `6`) and synthesizes a grounded answer citing `path#anchor`. `--provider` accepts `auto` (default), `anthropic`, `openai`, `gemini`, `claude`, `codex`, or `agy`; `--offline` skips synthesis and prints the retrieved sections directly. Under `--provider auto`, missing or unavailable providers fall back to the offline documentation output cleanly; explicit `--provider <name>` fails cleanly with exit 1 instead of silently switching providers.
+- Container agents on the bus get the same bundled index through the `bus_docs` MCP tool (`query` or `section`, `audience`, `top`).
+
+## Before you start (search/search.py from a clone)
 
 - `python3 --version` must print 3.9 or a later version.
 - Run the command from the root of a clone of this repository, where the `search/` folder is.
@@ -34,13 +47,15 @@ python3 search/search.py "trust" --top 1
 | 2 | the heading path, from the page title down to the section |
 | 3 | the section's first line, cut at 160 characters |
 
-Open the page at the anchor to read the whole section. Flags work as queries too, so `python3 search/search.py --json` lists every section that uses `--json`.
+Open the page at the anchor to read the whole section, or pass `--format full` to print the top section right in your terminal. Flags work as queries too, so `python3 search/search.py --json` lists every section that uses `--json`.
 
 | Option | What it does |
 |---|---|
 | `--top N` | prints N sections instead of 10 |
 | `--audience NAME` | doubles the score of sections for one reader: `first-day`, `daily`, `integrator` or `team-admin` |
-| `--index PATH` | reads another `index.json.gz`, with its `chunks.jsonl` in the same folder |
+| `--format list\|full\|json` | `list` (default) prints ranked titles and first lines; `full` prints the complete top section plus related matches; `json` prints structured records with full section text |
+| `--section PATH#ANCHOR` | prints one whole section directly (for example `docs/guides/reliable-messages.md#1-mark-a-message`), with no search |
+| `--index PATH` | reads another `index.json.gz`, with its `chunks.jsonl` or `chunks.jsonl.gz` in the same folder |
 
 | Exit status | Meaning |
 |---|---|
@@ -64,18 +79,19 @@ A rebuild overwrites these files, so change the pages and leave the files to the
 
 The build exits 1 and the workflow commits nothing when a page breaks a rule.
 It checks for missing front matter, links to missing files, unclosed code fences and ids the catalogue lacks.
-The file `search/queries.txt` pairs 30 queries with the page each one must find.
+The file `search/queries.txt` pairs 94 queries with the page each one must find.
 The workflow fails when one of those pages drops out of its query's top 3.
 
 ## How the search ranks
 
-1. A word the docs never use becomes the closest word they do use, at most two letters off. The output prints each correction on its own line, above the results.
+1. A word the docs never use becomes the closest word they do use, at most two letters off (without overwriting valid inflections whose stem is already indexed). The output prints each correction on its own line, above the results.
 2. A section that holds a query of three or more words, word for word, comes first. A line copied from the screen therefore lands on its message's entry.
 3. A message id, an MCP tool name, and a command or flag shown in a `bash` block score five times a plain word. A word in a heading scores twice a word in the text.
 4. A flag keeps its dashes and a tool name keeps its underscores, so each stays one word. Ids also split at `_`, so `completion already` finds `COMPLETION_ALREADY`.
 5. A command counts by its subcommand, so `trust` finds every section whose `bash` block runs `dockingbird trust`.
-6. When the query names a message id, that id's entry in the [catalogue](troubleshooting.md) ranks above every guide. Words that spell an id with spaces count as naming it. Otherwise the guides and the other pages rank above the catalogue.
-7. With `--audience`, sections written for that reader score twice as high as the rest.
-8. Equal scores follow the reading order of `manifest.json`, from getting started to reference.
+6. Natural-language questions down-weight common question stop words when content words are present, match morphological siblings (such as `requires` / `required` / `requiring` and `reply` / `replies`) in prose, and automatically match compound flags or tool names whose stemmed parts all appear in the question (so asking about a message that requires a reply finds `--reply-required` and `reply_required`).
+7. When the query names a message id, that id's entry in the [catalogue](troubleshooting.md) ranks above every guide. Words that spell an id with spaces count as naming it. Otherwise the guides and the other pages rank above the catalogue.
+8. With `--audience`, sections written for that reader score twice as high as the rest.
+9. Equal scores follow the reading order of `manifest.json`, from getting started to reference.
 
-A long section cut into several parts appears once in the results, at its best part.
+A long section cut into several parts appears once in the results, at its best part; `--format full`, `--format json` and `--section` rejoin all parts of the section in order.

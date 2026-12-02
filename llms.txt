@@ -39,6 +39,8 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Delegating tasks](docs/guides/delegating-tasks.md): Hand an agent a task on the bus, wait for it, read its messages, answer its questions, send more work and save its files.
 - [Reliable messages](docs/guides/reliable-messages.md): Mark a message so it stays open until its target replies, demand a reply to a task, expect a message and be alerted when it never arrives, and send one message to a group of agents.
 - [Connections](docs/guides/connections.md): A connection lets agents use a GitHub repo, a folder, a database, a program, an MCP server or a browser while the secret stays with Dockingbird; this page lists every connect option, how a request is brokered, and how access ends.
+- [Container vs host capabilities and local services](docs/guides/container-vs-host.md): What a Linux Dockingbird container can and cannot do compared to your host OS, how to reach localhost servers via host.docker.internal, how to use Apple Silicon GPUs and local models, and how containers call host programs with bus_request.
+- [Debugging agents and recovering work](docs/guides/debugging-agents.md): View live logs and transcripts, diagnose silent rate-limit failures and stalled turns, inspect spec.json and container files, extract uncommitted changes before stopping, and troubleshoot coordinator startup.
 - [Your own commands](docs/guides/your-own-commands.md): Add a command of your own, such as dockingbird review, from a TOML config in your repo or one shared by every repo, with a fallback tool for its failed turns.
 - [Give agents skills](docs/guides/skills.md): Give an agent skills its tool lists as its own, at one start, from a config, on a running agent or for a swarm role.
 - [Toolchains and dependencies](docs/guides/toolchains.md): See, install, lock and change the language versions agents get from your repo's mise.toml or .tool-versions.
@@ -107,7 +109,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Install fails](docs/troubleshooting/install-fails.md): Each way the install can stop, in the order you meet it, with what the screen shows and the fix.
 - [License refused](docs/troubleshooting/licence-refused.md): Each way a license command or a license check can stop you, in the order you meet it, with what the screen shows and the fix.
 - [First start stops](docs/troubleshooting/first-start-stops.md): Each place the first dockingbird claude can stop, in the order you meet it, with what the screen shows and the fix.
-- [Troubleshooting index: install, Docker, licensing and the command line](docs/troubleshooting/install.md): The 65 message ids about installing, Docker, the license and typing a command, each with when it appears.
+- [Troubleshooting index: install, Docker, licensing and the command line](docs/troubleshooting/install.md): The 72 message ids about installing, Docker, the license and typing a command, each with when it appears.
 - [Troubleshooting index: homes, checkouts and toolchains](docs/troubleshooting/homes.md): The 120 message ids about Dockingbird homes, your checkout and its branches, init, toolchains, project rules and trust, each with when it appears.
 - [Troubleshooting index: agents, status, sync and clean](docs/troubleshooting/agents.md): The 342 message ids about starting agents, their status, sync, stop and clean, each with when it appears.
 - [Troubleshooting index: the bus](docs/troubleshooting/bus.md): The 80 message ids about tasks on the bus: send, wait, the inbox, read, questions and results, each with when it appears.
@@ -141,7 +143,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Agent tools](docs/reference/agent-tools.md): Every tool an agent gets from Dockingbird, the bus tools and the browser tools, with each tool's arguments, what it returns and the sets that hold it.
 - [Fleet tools](docs/reference/fleet-tools.md): The ten fleet tools an agent on a joined home gets beside its bus tools, with who each can reach.
 - [Third-party notices](docs/reference/third-party-notices.md): The third-party software Dockingbird is built on or carries, with its licences and required notices.
-- [Search the docs](docs/search.md): Search these docs from a clone with one Python command, offline, and see how it ranks what it finds.
+- [Search the docs](docs/search.md): Search these docs offline with dockingbird docs, dockingbird ask, or search/search.py, and see how results are ranked.
 
 ## Optional
 

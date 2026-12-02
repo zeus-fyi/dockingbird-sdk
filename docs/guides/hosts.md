@@ -150,6 +150,46 @@ It starts, stops and changes nothing, gives each read at most 20 seconds and the
 
 The GUI lists the hosts in its sidebar and adds, renames and forgets one with the same commands. See [the GUI](gui.md#3-what-the-window-shows).
 
+## Control agents on another machine (`--host` vs SSH vs `fleet`)
+
+To start or stop an agent on another machine from your laptop, check whether the operation supports `--host` or runs over SSH / `fleet`:
+
+| Operation | Works with `--host NAME`? | How to run it against another machine |
+|---|---|---|
+| List all running agents across machines, check status, inspect swarms/configs | Yes | `dockingbird fleet agents --host lab`, `dockingbird status --host lab --home NAME`, `dockingbird inspect swarm --host lab --home NAME`, `dockingbird inspect config --agent A --host lab --home NAME` |
+| Attach to a running container's screen or log stream | Yes | `dockingbird fleet attach --host lab --container ID` |
+| Submit, queue, drain, or update fleet swarms | Yes | `dockingbird fleet submit SWARM --host lab [--home NAME]`, `dockingbird fleet queue --host lab`, `dockingbird fleet update` |
+| Start, stop, send, sync, or clean a single local-mode agent | Local-only | Run `dockingbird start` / `dockingbird stop` over SSH on the target machine, or manage the work as a fleet swarm |
+
+```bash
+# Inspect a specific remote host and named home
+dockingbird status --host lab --home team-a
+dockingbird inspect swarm --host lab --home team-a
+dockingbird inspect config --agent claude-1 --host lab --home team-a
+
+# Start or stop a single agent on another machine from your laptop over SSH
+ssh lab.example 'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/Applications/Docker.app/Contents/Resources/bin:$PATH"; env -u DOCKINGBIRD_HOME dockingbird --home team-a start "Run the test suite"'
+ssh lab.example 'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/Applications/Docker.app/Contents/Resources/bin:$PATH"; env -u DOCKINGBIRD_HOME dockingbird --home team-a stop claude-1 --yes'
+```
+
+### Fixing "Dockingbird needs Docker Desktop" over SSH
+
+Non-interactive `ssh host "..."` shells on macOS omit `~/.local/bin`, Homebrew, and Docker Desktop's bin directory (`/Applications/Docker.app/Contents/Resources/bin`) from `PATH`. Running `dockingbird` over SSH without setting `PATH` prints `command not found: dockingbird` or `Dockingbird needs Docker Desktop` even when Docker Desktop is running. Prepend those directories in every SSH command and pass `--path /Applications/Docker.app/Contents/Resources/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin` when registering hosts with `dockingbird fleet hosts set`.
+
+- **Per-host sign-in and repo prerequisites:** Tool sign-ins (`dockingbird login claude --here`, `codex`, `agy`) and repo registrations (`dockingbird init`) live per host and per home. If fleet placement holds a worker with `START_LOGIN_HERE_EXPIRED` or `START_LOGIN_HERE_GONE`, refresh the login on that host (`dockingbird login <tool> --here`); if it says `no home of the placement links a checkout of the repository`, run `dockingbird init` in a checkout on that host's home.
+
+## Move or migrate an agent between homes or hosts
+
+Container sessions and kept copies are bound to the Dockingbird home that created them — you cannot live-migrate a running container or pass `continue_from` across different homes (`CONTINUE_OTHER_ENVIRONMENT`), and copying raw `connections/*.json` files between homes will not enable connections or decrypt vault credentials.
+
+To move an active or rate-limited agent to another `--home` or machine without losing work:
+
+1. Pull any committed and shared commits to your checkout: `dockingbird sync`.
+2. Inspect and rescue uncommitted edits or untracked files before stopping the old container (`docker exec <container> git -C /work/<repo> diff` and `docker cp`; see [debugging agents](debugging-agents.md#extracting-uncommitted-work-before-stopping-or-cleaning)).
+3. Export bus attachments with `dockingbird results NAME --to <dir>`.
+4. Stop the old agent: `dockingbird stop NAME` (and clean it once you have verified all changes are safe).
+5. On the target home or host, register needed configs (`dockingbird config add PATH --name NAME`) and connections (`dockingbird connect ...`) through the CLI, push/sync your branch if moving hosts, and start a fresh replacement agent with a short continuation brief.
+
 ## When it fails
 
 Each message id below links to its entry in the catalogue.

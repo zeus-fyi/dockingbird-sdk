@@ -98,6 +98,27 @@ The folder itself has mode 0700.
 `--home NAME` before a command runs it in the home `homes/NAME` of the default home's folder.
 The first command that claims it, such as `dockingbird --home lab egress full`, makes the folder, `homes/` above it at 0700, and its marker.
 
+### Using `--home` vs `DOCKINGBIRD_HOME`
+
+```bash
+# List every home on this computer
+dockingbird homes
+
+# Target a named home safely even if a parent shell exported DOCKINGBIRD_HOME
+env -u DOCKINGBIRD_HOME dockingbird --home lab status
+env -u DOCKINGBIRD_HOME dockingbird --home lab start "Run the tests"
+
+# Or target a custom absolute folder path via DOCKINGBIRD_HOME (without --home)
+DOCKINGBIRD_HOME="$HOME/.local/share/dockingbird/homes/lab" dockingbird status
+```
+
+| Selector | Value expected | When to use |
+|---|---|---|
+| `--home NAME` (before the command) | Short lowercase slug (`lab`, `default`), never a path | Best for switching between named homes in scripts and interactive shells |
+| `DOCKINGBIRD_HOME` environment variable | Absolute path to a safe directory owned by you (relative paths or bare slugs fail with `DOCKINGBIRD_HOME isn't safe to use`) | Pinning an entire shell or service process to one home directory |
+
+**Never set both at once:** `--home` does **not** silently override `DOCKINGBIRD_HOME`. Passing `--home` while `DOCKINGBIRD_HOME` is exported in the environment fails immediately with `--home and DOCKINGBIRD_HOME both name a home; use one of them` (`HOME_TWICE`, exit 2). In scripts or multi-home shells, always prefix named-home calls with `env -u DOCKINGBIRD_HOME dockingbird --home NAME ...`.
+
 | Rule | Detail |
 |---|---|
 | NAME | lowercase letters, digits and `-`, a letter or a digit first |

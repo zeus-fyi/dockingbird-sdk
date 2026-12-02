@@ -190,6 +190,19 @@ Past its budget, Codex shortens the descriptions, then leaves out whole skills, 
 
 A refusal past a bound names the key that went over.
 
+## Verify mounted skills inside a running container
+
+If an agent reports `Unknown skill: <name>` even though the skill exists on your host, verify that the container was launched with the intended config or role (never a bare `dockingbird start my-role` positional prompt) and inspect the running container directly:
+
+```bash
+dockingbird inspect config --agent claude-1
+cat ~/.local/share/dockingbird/agents/claude-1/spec.json
+docker exec <container> ls -la /tmp/home/.claude/skills /tmp/home/.agents/skills
+```
+
+- Skills from `[skills]` or `--skills` mount under `/tmp/home/.claude/skills` (Claude Code) and `/tmp/home/.agents/skills` (Codex), depending on `into`.
+- `dockingbird config add` snapshots `[skills]` at add time: after editing a skill folder used by an added config, re-run `dockingbird config add PATH --name NAME`, or add the updated skill to a running agent with `dockingbird set NAME --skills PATH`.
+
 ## When it fails
 
 - [`START_SKILLS_REFUSED`](../troubleshooting.md#start_skills_refused) stops a start whose `--skills` names what Dockingbird cannot use: an empty path between commas, a path with no skill, a link, a skill named twice, a skill folder named `synced` (Claude Code's folder of synced skills), or a file it can't read safely. The line `--skills: {key}: {cause}` names the key and why, and nothing was started. Fix that skill folder, or leave it out of `--skills`.

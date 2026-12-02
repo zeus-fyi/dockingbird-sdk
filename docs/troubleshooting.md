@@ -29698,3 +29698,94 @@ When: You ran `dockingbird org members remove`: the person may no longer run the
 Next step: none; it only informs.
 
 Exit status: 0 (done).
+
+### DOCS_NO_RESULTS
+
+When: You ran `dockingbird docs` or `dockingbird ask` and no section in the bundled documentation matched the words you gave. Try shorter keywords or a command or flag name.
+
+```text
+No documentation section matched that query.
+Try shorter keywords, or run: dockingbird docs -h
+```
+
+Next step: dockingbird docs -h
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### DOCS_SECTION_NOT_FOUND
+
+When: You ran `dockingbird docs --section` with a path or anchor that isn't in the bundled documentation index. Run `dockingbird docs` with keywords to see matching section paths and anchors.
+
+```text
+No bundled documentation section matches {value}.
+Search by keywords first, or run: dockingbird docs -h
+```
+
+Next step: dockingbird docs -h
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### DOCS_INDEX_UNAVAILABLE
+
+When: You ran `dockingbird docs` or `dockingbird ask`, and Dockingbird couldn't read the compressed documentation index from its own installation. Reinstalling or running `dockingbird update` restores the files.
+
+```text
+Dockingbird couldn't read its bundled documentation index.
+Reinstall or update Dockingbird: dockingbird update
+```
+
+Next step: dockingbird update
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### ASK_BASE_URL_REFUSED
+
+When: You ran `dockingbird ask` with a `--base-url` or gateway variable that isn't an `https://` address or any loopback address (such as `localhost`, `127.0.0.0/8`, or `[::1]`). Dockingbird refuses to send credentials over plain HTTP to another host.
+
+```text
+That base URL isn't an https:// address or a local loopback address.
+Pass an https:// or loopback URL, or run: dockingbird ask -h
+```
+
+Next step: dockingbird ask -h
+
+Exit status: 2 (usage).
+
+### ASK_PROVIDER_FAILED
+
+When: You ran `dockingbird ask` with a specific `--provider` and that API or local CLI couldn't answer. Run `dockingbird ask --offline` or `dockingbird docs` to read the grounded documentation sections directly.
+
+```text
+Couldn't synthesize an answer with {tool}: {why}.
+Run dockingbird ask --offline or dockingbird docs for the sections directly.
+```
+
+Next step: dockingbird ask --offline
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### ASK_PROVIDER_REQUIRED
+
+When: You ran `dockingbird ask` with `--base-url` or `--model` while `--provider` was `auto`. Pass an explicit `--provider NAME` so a custom endpoint or model is never sent to another provider.
+
+```text
+{option} requires an explicit --provider NAME.
+Pass --provider with {option}, or run: dockingbird ask -h
+```
+
+Next step: dockingbird ask -h
+
+Exit status: 2 (usage).
+
+### ASK_MODEL_REQUIRED
+
+When: You ran `dockingbird ask --provider anthropic|openai|gemini` without `--model` and without that provider's model environment variable.
+
+```text
+dockingbird ask --provider {tool} needs a model name.
+Pass --model NAME or set {name}, or run: dockingbird ask -h
+```
+
+Next step: dockingbird ask -h
+
+Exit status: 2 (usage).
