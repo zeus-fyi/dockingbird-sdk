@@ -79,7 +79,7 @@ A rebuild overwrites these files, so change the pages and leave the files to the
 
 The build exits 1 and the workflow commits nothing when a page breaks a rule.
 It checks for missing front matter, links to missing files, unclosed code fences and ids the catalogue lacks.
-The file `search/queries.txt` pairs 49 queries with the page each one must find.
+The file `search/queries.txt` pairs 94 queries with the page each one must find.
 The workflow fails when one of those pages drops out of its query's top 3.
 
 ## How the search ranks

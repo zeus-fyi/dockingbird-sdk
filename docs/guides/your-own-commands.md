@@ -79,7 +79,7 @@ or add one: dockingbird config add PATH
 
 | Key | Values | Effect |
 |---|---|---|
-| `tools` | `bus` (default), `default`, `full` | `bus` moves messages and files only, and no commits reach `sync`. `default` and `full` let the agent's commits reach you through `dockingbird sync`. |
+| `tools` | `bus` (default), `default`, `full` | `bus` moves messages and files only: the container's git push remote is `/dev/null` and `bus_submit` is omitted so no commits reach `sync`. Set `tools = "default"` or `tools = "full"` to let the agent publish commits through `bus_submit` and `dockingbird sync` (and to call `bus_request` for connections). |
 | `workspace` | `repo` (default), `scratch` | `repo` is a copy of the repo. `scratch` is an empty folder of its own, needs no git repo, and an added config's command then runs from any folder. |
 | `mode` | `bus` (default), `terminal` | `bus` runs the agent in the background through messages (pass `--no-screen` for headless stream form). `terminal` runs it at your terminal. A `mode` you write is fixed, and `--terminal`, `--bus` or `--no-screen` that disagrees is refused. |
 | `context` | `kept` (default), `fresh` | `kept` is one conversation for every task delivery. `fresh` starts a new conversation for each, under the same rules. Bus only. |
@@ -112,10 +112,10 @@ Two configs that each mark one command cancel each other out. A config that mark
 
 ## Share a config across repos
 
-Adding a config copies it, with the files it names, into Dockingbird, and its commands then work in every repo. The copy is what runs, so add the file again after each change. The config takes its file's name unless you pass `--name NAME`. Dockingbird retains up to 1,028 registered configs (`CONFIGS_MAX`) and evicts inactive copies in least-recently-used order after an add, while keeping live and selected configs protected.
+Adding a config copies it, with the files it names, into Dockingbird, and its commands then work in every repo. The copy is what runs, so add the file again after each change. **Always pass `--name NAME`** when adding files with generic names like `config.toml`: without `--name`, Dockingbird takes the filename stem (`config`) and silently replaces any previously added `configs/config`. Only configs explicitly added via `dockingbird config add` (never repo `.dockingbird/` files) may declare `connections`, `browser = "chrome"`, or `local_model`. Dockingbird retains up to 1,028 registered configs (`CONFIGS_MAX`) and evicts inactive copies in least-recently-used order after an add, while keeping live and selected configs protected.
 
 ```bash
-dockingbird config add agents/triage.toml
+dockingbird config add agents/triage.toml --name triage
 dockingbird config remove triage
 ```
 
@@ -136,6 +136,26 @@ Agents already running keep the config they started with. Cleaning everything re
 | A name Dockingbird keeps, such as `status`, `start` or `claude` | the config is refused whole, and `config add` refuses it |
 
 One file can hold several commands, each in a `[commands.NAME]` table, in place of the top-level `command`, `default` and `skill`. A table sets its own summary, default, skill and instructions, and may override any other key. The top instructions come before each command's own, and a top summary reaches no command.
+
+## Run an agent without a git repo (`workspace = "scratch"`)
+
+Not every task needs a git repository. For readers, analyzers, web fetchers, or file-processing agents, register a scratch config with `workspace = "scratch"`:
+
+```toml
+# scratch.toml
+command = "scratch"
+summary = "Run an agent in an empty scratch folder with no git repo"
+workspace = "scratch"
+tools = "bus"
+```
+
+```bash
+dockingbird config add scratch.toml --name scratch
+dockingbird start --command scratch --as reader-1 --file input.md "Summarize the attached file."
+dockingbird results reader-1 --to ./out
+```
+
+A scratch agent starts from any working folder on your computer, needs no git checkout, receives inputs via `--file`, connected folders (`connect --folder`), or host services (`connect --service`), and returns output files via `dockingbird results NAME --to DIR`. If you are working in a git repository and need parallel branches, use a separate plain clone (`git clone`) rather than a linked `git worktree` — Dockingbird refuses linked git worktrees and submodules (`WORKTREE_NOT_YET`).
 
 ## Skills
 

@@ -44,6 +44,23 @@ Thread <id>. Watch: dockingbird wait claude-1
 
 Message id `AGENT_STARTED_BUS`. Without a task the agent starts idle and says `Send it a task: dockingbird send claude-1 TEXT` (`AGENT_STARTED_IDLE`). `--cpus 2` and `--memory 4g` limit the agent's container. `--as NAME` names the agent. A name whose agent ended picks up where it left off.
 
+### Positional `TASK` vs `--command` vs `--use`
+
+The bare first positional argument to `dockingbird start [TASK]` is **always the task prompt text**, never a config or role name. Passing `dockingbird start my-role` boots a bare default container (with none of `my-role`'s skills, instructions, or connections) and hands it the prompt `"my-role"`.
+
+| What you want to run | Correct command |
+|---|---|
+| Default environment with a task prompt | `dockingbird start "Fix the failing test"` |
+| A custom config command (`.dockingbird/` or `config add`) | `dockingbird my-command "Fix the failing test"` or `dockingbird start --command my-command "Fix the failing test"` |
+| A built-in library role (requires `--bus`) | `dockingbird start --use dockingbird/reader --bus --as reader-1 --task - < brief.md` |
+
+```bash
+dockingbird start --command review --file spec.md "Review the diff"
+dockingbird start --use dockingbird/reader --bus --as reader-1 --file notes.md "Summarize the file"
+```
+
+`--file PATH` attaches UTF-8 text files up to **1 MiB** each, at most **16 attachments per message** (`ARTIFACTS_PER_MESSAGE_MAX`; more than 16 fails with `VALIDATION_FAILED (ABOVE_MAXIMUM) at artifact_ids`), with filename stems made of lowercase letters, digits, and hyphens. For binary files, larger inputs, or more than 16 files, mount a directory with `dockingbird connect NAME --folder PATH` instead ([connections](connections.md)).
+
 ## 2. Wait for it
 
 ```bash
@@ -120,7 +137,7 @@ Done when the header line prints, followed by the whole body and the files it na
 status from claude-1, P3: turn 1
 ```
 
-Message id `READ_HEADER`. Reading marks the message read. A notice that needs no answer then leaves your inbox, unless you add `--keep`, which shows it and leaves it unread.
+Message id `READ_HEADER`. Reading marks the message read and settles unmarked notices, so the row leaves your inbox unless you pass `--keep`. Re-reading a consumed row number prints `Row N names no message in your inbox now` (`INBOX_ROW_UNKNOWN`). If you pass a UUID to `dockingbird read <UUID>`, pass the **`delivery_id`** shown by `dockingbird --json inbox` — passing a `message_id` (from `dockingbird send`) or `thread_id` (from `dockingbird search`) returns `Dockingbird refused it: NOT_FOUND`. Reading a message without `--keep` also saves its attached files to the agent's results folder.
 
 Looking for an old message? `dockingbird search "closed issues"` lists the newest messages, in every thread of your agents, whose subject or body holds all the words. It prints no body. A body is kept 90 days, and a read of an older one is refused with `CONTENT_EXPIRED` ([message persistence](../concepts/message-persistence.md)). Take the row's sender and subject, then use `read` for what came to you.
 
@@ -171,6 +188,16 @@ The copy in {where} is yours, outside dockingbird clean.
 ```
 
 Message ids `RESULTS_WRITTEN` and `RESULTS_COPY_OWN`. `{where}` is the folder you gave. The thread is the one the start opened, so a follow-up's files are saved too. An agent's "done" is its own report, never Dockingbird's check: read its results before you rely on them.
+
+### Sharing files and artifacts between agents
+
+Agents on the bus exchange text files (Markdown reports, JSON, patches) as immutable artifacts rather than pasting huge text into message bodies:
+
+1. **Sender** uploads UTF-8 text up to **262,144 bytes (256 KiB)** via `bus_artifact_put(name="report", content=..., media_type="text/markdown")` and receives an `artifact_id`.
+2. **Sender** attaches up to 16 `artifact_id` values in `bus_send(to="peer", text="...", artifacts=[artifact_id])`.
+3. **Recipient** reads the delivery with `bus_read(delivery_id=...)` — Dockingbird writes attached artifacts to the agent's inbox folder and returns their container paths in `files`, or the agent can fetch one directly with `bus_artifact_get(artifact_id=..., to_file=True)` (cannot combine `to_file=True` with `cursor`).
+
+For diffs or files larger than 256 KiB (or 1 MiB via CLI `--file`), commit them on the agent's branch and publish via `bus_submit` + `dockingbird sync` (requires `tools = "default"` or `"full"`), or share them through a connected folder (`connect --folder`). If `bus_read` refuses a very long response line with [`DELIVERY_EXCEEDS_LINE`](../troubleshooting.md#delivery_exceeds_line), raise `DOCKINGBIRD_MCP_MAX_CHARS` (1350 to 8000, default 8000) and restart the home, or move long text into an artifact via `bus_artifact_put` instead of the message subject/header.
 
 ## 8. Change its model or effort
 

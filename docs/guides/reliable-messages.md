@@ -46,7 +46,33 @@ Done when the line names the kind, the agent and the message.
 Sent task_request to claude-1 (message <id>).
 ```
 
-Message id `SENT`. To mark a `status`, `decision` or another kind, give the kind and its payload: `dockingbird send claude-1 --kind decision --payload '{"decision_key": "db", "revision": 1}' --requires-ack "Use Postgres."`. `dockingbird send -h` lists each kind's payload keys.
+Message id `SENT`. To mark a `status`, `decision` or another kind, give the kind and its payload: `dockingbird send claude-1 --kind decision --payload '{"decision_key": "db", "revision": 1}' --requires-ack "Use Postgres."`.
+
+**Open-question caveat (`VALIDATION_FAILED (INCONSISTENT) at reply_required`):** When the target agent has **one open question**, a plain `dockingbird send NAME TEXT` defaults to `--kind answer` — so adding `--reply-required` without `--kind task_request` is refused because `answer` does not take `--reply-required`. Pass `--kind task_request` explicitly to send a new reply-required task while a question is open.
+
+### Required `--payload` JSON schema by message kind
+
+Passing `--kind` without the required `--payload` keys fails with `VALIDATION_FAILED (KIND_PAYLOAD_INVALID)` naming the missing field (for example, `payload_json.phase`). Keys marked `?` are optional; `[<item>, ...]` requires at least one entry; `<text>` is non-empty text.
+
+| Kind | Required & optional `--payload` JSON keys |
+|---|---|
+| `task_request` | `{"ask": <text>, "work_id"?: <UUID>, "deadline"?: <ISO 8601 with offset>, "definition_of_done"?: [<text>]}` *(CLI auto-fills `ask` from the first line if `--payload` is omitted)* |
+| `status` | `{"phase": <text>, "progress"?: <text>, "work_id"?: <UUID>, "run_id"?: <UUID>, "work_generation"?: <int >= 1>, "source"?: "turn_summary"}` |
+| `handoff` | `{"definition_of_done": [<text>], "work_id"?: <UUID>, "work_generation"?: <int >= 1>, "state"?: {"repository_id": <UUID>, "base_sha": <full SHA>, "head_sha": <full SHA>}, "constraints"?: [<text>], "open_questions"?: [<text>]}` |
+| `question` | `{"question": <text>, "blocking": <true\|false>, "choices"?: [<text>]}` |
+| `answer` | `{"answer"?: <text>}` |
+| `decision` | `{"decision_key": <text>, "revision": <int >= 1>}` |
+| `review_request` | `{"base_sha": <full SHA>, "candidate_sha": <full SHA>, "scope": [<repo path>, ...], "policy": <text>, "source_sha"?: <full SHA>, "work_id"?: <UUID>}` |
+| `review_result` | `{"candidate_sha": <full SHA>, "verdict": <text>, "findings": [{"severity": <text>, "path": <repo path>, "line"?: <int >= 1>, "evidence"?: <text>, "fix"?: {"kind": "rule"\|"file"\|"schema"\|"config"\|"test"\|"product", "path": <text>}}]}` |
+| `alert` | `{"severity": <text>, "dedupe_key": <text>, "action": <text>, "reference"?: {"kind": <text>, "id": <UUID>}}` |
+| `digest` | Server-generated bounded index only; callers cannot send one |
+
+```bash
+dockingbird send reviewer-1 --kind review_request --reply-required \
+  --payload '{"base_sha": "0123456789abcdef0123456789abcdef01234567", "candidate_sha": "fedcba9876543210fedcba9876543210fedcba98", "scope": ["src/"], "policy": "strict"}' \
+  "Review the PR diff."
+dockingbird send claude-1 --kind status --payload '{"phase": "progress", "progress": "tests running"}' "Tests in progress."
+```
 
 ### What settles a marked message
 
@@ -142,6 +168,8 @@ One `send` can reach a group of live agents instead of one name.
 | `dockingbird send --swarm SWARM --role ROLE TEXT` | every live agent of that role in that swarm |
 
 ```bash
+dockingbird send --all "Pause new commits until the migration check finishes."
+dockingbird send --swarm release-1 "Rebase onto the latest main."
 dockingbird send --role reviewer "Freeze merges until I say so."
 ```
 
@@ -151,7 +179,7 @@ Every word after the options is the message. A group message is a `status` unles
 Sent status to 2 agents, role reviewer (message <id>).
 ```
 
-Message id `SENT`. The group is one message with one delivery per agent. Each recipient must pass the same `send_to` check as a send by name. An agent's own `bus_send` takes `all`, `swarm` and `role` the same way. `RECIPIENTS_MAX` bounds a send's fan-out only when you set it, and 0 bounds nothing.
+Message id `SENT`. The group is one message with one delivery per agent. Each recipient must pass the same `send_to` check as a send by name: if an agent's `bus_send` targets a peer outside its swarm role's `send_to` allow-list, the coordinator refuses it with `FORBIDDEN (NOT_IN_SEND_RULES)` — widen the role's rule with `dockingbird swarm role ROLE --send-to ...` (or in the swarm definition's `send_to` key). An agent's own `bus_send` takes `all`, `swarm` and `role` the same way. `RECIPIENTS_MAX` bounds a send's fan-out only when you set it, and 0 bounds nothing.
 
 A group with no live agent is refused with `GROUP_EMPTY`, so a message never goes to nobody. A group send reaches the agents live at the send and not the ones that start later.
 

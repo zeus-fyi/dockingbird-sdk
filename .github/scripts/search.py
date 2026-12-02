@@ -45,11 +45,12 @@ AUDIENCES = ("first-day", "daily", "integrator", "team-admin")
 FORMATS = ("list", "full", "json")
 BOOSTS = {"body": 1.0, "heading": 2.0, "ids": 5.0, "commands": 5.0, "flags": 5.0, "tools": 5.0}
 AUDIENCE_BOOST = 2.0
+GUIDE_BOOST = 1.12
 STABLE_NOTES_DECAY = 0.5
 EXACT_WEIGHT = 1.0
 STOP_WEIGHT = 0.35
 STEM_WEIGHT = 0.5
-COMPOUND_WEIGHT = 0.85
+COMPOUND_WEIGHT = 0.6
 ALIAS_WEIGHT = 0.5
 K1, B = 1.2, 0.75
 BM25_IDF_SMOOTHING = 0.5
@@ -66,8 +67,9 @@ COMPOUND_MIN_PART_LEN = 2
 COMPOUND_MIN_PARTS = 2
 SPELL_ONE_EDIT = 1
 SPELL_TWO_EDITS = 2
-SPELL_SKIP_MAX_LEN = 2
+SPELL_SKIP_MAX_LEN = 3
 SPELL_SHORT_MAX_LEN = 5
+SPELL_TWO_EDIT_MAX_LEN_DIFF = 1
 DEFAULT_TOP = 10
 MIN_TOP = 1
 MAX_TOP = 100
@@ -84,12 +86,15 @@ USAGE = (
 )
 
 STOP_WORDS = frozenset({
-    "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does",
-    "for", "from", "have", "how", "i", "if", "in", "is", "it", "its", "me",
-    "my", "of", "on", "or", "should", "so", "that", "the", "their", "them",
-    "then", "there", "these", "they", "this", "to", "want", "was", "we",
-    "what", "when", "where", "which", "who", "why", "will", "with", "would",
-    "you", "your",
+    "a", "about", "across", "after", "also", "an", "and", "another", "are", "as",
+    "at", "be", "before", "between", "by", "can", "check", "difference", "do",
+    "does", "find", "fix", "for", "from", "get", "give", "giving", "have", "how",
+    "i", "if", "in", "inside", "instead", "is", "it", "its", "let", "make", "me",
+    "my", "myself", "of", "on", "or", "other", "see", "should", "show", "so",
+    "that", "the", "their", "them", "then", "there", "these", "they", "this",
+    "to", "use", "using", "view", "vs", "want", "was", "we", "what", "when",
+    "where", "which", "who", "why", "will", "with", "without", "would", "you",
+    "your",
 })
 
 # Small cross-stem synonym table for terms that do not share a morphological stem.
@@ -100,6 +105,17 @@ QUERY_ALIASES = types.MappingProxyType({
     "quota": ("limit",),
     "proxi": ("gateway",),
     "auth": ("login",),
+    "localhost": ("internal", "host"),
+    "loopback": ("localhost", "internal"),
+    "machin": ("host", "computer"),
+    "laptop": ("computer", "host"),
+    "script": ("program", "service"),
+    "migrat": ("move", "sync"),
+    "transcript": ("log", "logs"),
+    "gpu": ("metal", "local_model"),
+    "mlx": ("metal", "gpu"),
+    "oom": ("memory", "crashed"),
+    "ndjson": ("json",),
 })
 
 _VOWELS = frozenset("aeiou")
@@ -354,7 +370,7 @@ class Index:
             self.lengths.append({field: sum(flat[1::2]) for field, flat in chunk["tf"].items()})
             for field, flat in chunk["tf"].items():
                 totals.setdefault(field, []).append(self.lengths[c][field])
-                is_structured = field in ("flags", "tools", "ids")
+                is_structured = field == "flags"
                 for k in range(0, len(flat), 2):
                     tid = flat[k]
                     self.postings.setdefault(tid, []).append((c, field, flat[k + 1]))
@@ -425,6 +441,10 @@ class Index:
             best = None
             for n, term in enumerate(self.vocab):
                 if " " not in term:
+                    if limit == SPELL_TWO_EDITS and (
+                        term[:1] != word[:1] or abs(len(term) - len(word)) > SPELL_TWO_EDIT_MAX_LEN_DIFF
+                    ):
+                        continue
                     d = distance(word, term, limit)
                     if d <= limit and (best is None or (d, -self.df[n], term) < best):
                         best = (d, -self.df[n], term)
@@ -436,10 +456,17 @@ class Index:
                 notes.append(f'spelling: no index word within {limit} edit{"s" if limit > 1 else ""} of "{word}"')
         return out, notes
 
-    def names_id(self, words: list[str]) -> bool:
-        """True when a word is an id, or two or more words joined by '_' spell an id whole or without its prefix."""
-        if any(word in self.ids for word in words):
-            return True
+    def names_id(self, words: list[str], raw_query: str = "") -> bool:
+        """True when a word is an id, or two or more words joined by '_' spell an id whole or without its prefix.
+
+        Single-word ids without '_' (e.g. STOPPED, EXPECTED, SENT) only trigger catalogue-first when typed in
+        uppercase in the raw query or passed as a single-word query, so plain English prose does not bury guides.
+        """
+        raw_upper = {piece.strip(".,:;?!`'\"()[]{}") for piece in raw_query.split()} if raw_query else set()
+        for word in words:
+            if word in self.ids:
+                if "_" in word or len(words) == 1 or word.upper() in raw_upper:
+                    return True
         return len(words) >= ID_MIN_WORDS and "_".join(words) in self.id_forms
 
     def _score_term(self, term: str, *, prose_only: bool = False) -> dict[int, float]:
@@ -456,7 +483,7 @@ class Index:
             out[c] = out.get(c, 0.0) + idf * self.boosts[field] * tf * (self.k1 + 1) / (tf + norm)
         return out
 
-    def bm25(self, words: list[str]) -> dict[int, float]:
+    def bm25(self, words: list[str], *, suppress_compounds: bool = False) -> dict[int, float]:
         """BM25 over content terms, down-weighted stop words, command grams, stems, compounds, and aliases."""
         content = [w for w in words if w not in STOP_WORDS]
         active = content if content else words
@@ -496,15 +523,16 @@ class Index:
                 for c, val in self._score_term(stop_word, prose_only=True).items():
                     scores[c] = scores.get(c, 0.0) + val * STOP_WEIGHT
 
-        # Automatic vocabulary-driven expansion for flags / tools / ids whose parts all appear in the query.
-        query_stems = {stem(w) for w in active if len(w) >= COMPOUND_MIN_PART_LEN}
-        for s in list(query_stems):
-            query_stems.update(stem(a) for a in QUERY_ALIASES.get(s, ()))
-        if len(query_stems) >= COMPOUND_MIN_PARTS:
-            for cparts, cterm in self.compounds:
-                if cterm not in seen_exact and cparts <= query_stems:
-                    for c, val in self._score_term(cterm).items():
-                        scores[c] = scores.get(c, 0.0) + val * COMPOUND_WEIGHT
+        # Automatic vocabulary-driven expansion for flags / tools whose parts all appear in the query.
+        if not suppress_compounds:
+            query_stems = {stem(w) for w in active if len(w) >= COMPOUND_MIN_PART_LEN}
+            for s in list(query_stems):
+                query_stems.update(stem(a) for a in QUERY_ALIASES.get(s, ()))
+            if len(query_stems) >= COMPOUND_MIN_PARTS:
+                for cparts, cterm in self.compounds:
+                    if cterm not in seen_exact and cparts <= query_stems:
+                        for c, val in self._score_term(cterm).items():
+                            scores[c] = scores.get(c, 0.0) + val * COMPOUND_WEIGHT
         return scores
 
     def holds(self, c: int, phrase: str) -> bool:
@@ -560,8 +588,8 @@ class Index:
         if not tokens:
             return [], []
         words, notes = self.correct(tokens)
-        catalogue_first = self.names_id(words)
-        scores = self.bm25(words)
+        catalogue_first = self.names_id(words, query)
+        scores = self.bm25(words, suppress_compounds=catalogue_first)
         phrases = []
         if len(query.split()) >= PHRASE_MIN_WORDS:
             phrases = [
@@ -576,6 +604,11 @@ class Index:
             score = scores.get(c, 0.0) * (AUDIENCE_BOOST if audience and chunk["audience"] == audience else 1.0)
             if chunk["path"].startswith(("docs/stable-notes/", "docs/release-notes/")):
                 score *= STABLE_NOTES_DECAY
+            elif (
+                chunk["path"].startswith(("docs/guides/", "docs/concepts/", "docs/reference/", "docs/getting-started/"))
+                or chunk["path"] == "docs/faq.md"
+            ):
+                score *= GUIDE_BOOST
             phrase = c in phrase_hits
             catalogue_rank = 0 if chunk["catalogue"] == (phrase or catalogue_first) else 1
             ranked.append(((0 if phrase else 1, catalogue_rank, -score, chunk["order"][0], chunk["order"][1]),

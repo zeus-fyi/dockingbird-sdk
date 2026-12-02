@@ -17,6 +17,12 @@ commands:
 
 This page shows how to get disk back from Dockingbird, from a light clean up to removing the tool. `clean` never touches your code, `~/.claude`, `~/.codex` or any object that does not carry this installation's labels. The order matters at the end: run `dockingbird clean --all` before `uv tool uninstall dockingbird`.
 
+| Command | Scope | What it deletes |
+|---|---|---|
+| `dockingbird clean` | Old images, unused toolchains, empty kept copies | Prompts before removing any copy with unshared commits or uncommitted edits; keeps all configs, connections, and sign-ins |
+| `dockingbird clean NAME` | One specific stopped agent | That agent's kept copy, results folder, and history (stop it first; refuses running agents) |
+| `dockingbird clean --all` | **The entire Dockingbird home** (every repo in that home) | Every container, fixed volume, unsynced copy, added config, connection, trust mark, login, API key, and log in that home — never use it to clean a single repo |
+
 ## Before you start
 
 - Docker Desktop is running. `docker version` answers.

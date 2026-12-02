@@ -16,6 +16,13 @@ Egress is how far an agent's network reaches, and Dockingbird's own default is `
 
 ## The four modes
 
+The four egress modes are `full`, `allowlist`, `models`, and `none`. Check or set them with `dockingbird egress`:
+
+```bash
+dockingbird egress
+dockingbird egress allowlist
+```
+
 | Mode | What the agent reaches | How |
 |---|---|---|
 | `allowlist` | its tool's own hosts (the model API and the sign-in — including Gemini, Vertex AI, Cloud Code, Business AI Code, Discovery Engine, `oauth2.googleapis.com`, `iamcredentials.googleapis.com` and `sts.googleapis.com` for Antigravity), the hosts of its presets, and the hosts of the config's `allow`; and Claude's or Codex's login gateway, when the login has one | through a proxy container of its own, and nothing else |
@@ -121,6 +128,10 @@ In `allowlist` and `models`, a tool that ignores the proxy fails and does not ge
 - An internationalized name, with an `xn--` label, is not admitted yet. An `allow` entry holding one is refused when the config is read.
 - The proxy refuses every address that is not public, whether or not the name is allowed. A connection to your Mac, your LAN, `host.docker.internal`, Docker's own ranges or another agent's address gets the same `407`. A name in the list that resolves to one of them is refused too. `--egress full` is the way to reach them. The one exception is the Claude login gateway of the next section, admitted on its own port alone.
 - Under `full` there is no proxy, so an agent's own browser reaches this Mac's loopback services through `host.docker.internal`. A browser agent that must not reach them uses `allowlist` or `models`.
+
+### Why `host.docker.internal` and localhost addresses return `407`
+
+In `allowlist` and `models` egress, the container sits on an internal Docker network with no direct route out, and Dockingbird's proxy rejects every non-public IP address (including `host.docker.internal`, `127.0.0.1`, RFC 1918 LAN addresses, and Docker bridge IPs) with HTTP `407` even if the hostname appears in `allow`. To call a localhost HTTP server on your host, either start that agent with `--egress full` and call `http://host.docker.internal:PORT`, or keep strict egress and expose the call through `dockingbird connect NAME --service FILE` + `dockingbird serve NAME`. See [container vs host capabilities and local services](container-vs-host.md#reaching-a-localhost-http-api-or-server-on-your-host).
 - Behind a proxy that every connection must use, only `--egress full` works.
 - A project config in a checkout you marked untrusted can only narrow egress, with `none`, `models` or a list the default already covers. Anything wider is refused, and the step is `dockingbird trust`.
 

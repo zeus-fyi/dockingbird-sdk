@@ -147,6 +147,14 @@ Let go of 2 commits the agents made on feature/x and make yours the branch? [y/N
 
 Answer y and yours is the branch (`SYNC_LET_GO_DONE`). The agents' copies keep their work, but a copy built on the commits let go cannot share until it syncs onto yours.
 
+### After squashing, rebasing, or amending commits
+
+Because `dockingbird sync` never rewrites the agents' shared branch on its own, running `git rebase`, `git commit --amend`, `git reset --hard`, or a squash-merge locally makes your branch diverge from `dockingbird/<branch>`. The next `dockingbird sync` reports that both sides have new commits (`SYNC_BOTH_MOVED`) rather than fast-forwarding.
+
+- `--accept COMMIT` is only for when the agents' own copy changed externally (`SYNC_PAUSED`); it does **not** discard old commits after a local rebase or squash.
+- To discard the agents' pre-rebase commits and reset the shared branch to your rewritten history, recreate the branch (or run `dockingbird sync --let-go` when prompted after re-creating it) or switch to a new branch for the next agent run.
+- To undo a single bad agent commit without diverging history, prefer `git revert COMMIT` followed by `dockingbird sync`.
+
 ## 4. Stop
 
 ```bash
@@ -166,7 +174,14 @@ Done when the command prints this line. Nothing is lost.
 Stopped claude-1. Dockingbird is off until you next use it.
 ```
 
-`dockingbird stop claude-1` stops one agent. Its work is kept, and `dockingbird claude --as claude-1` picks it up. Dockingbird also turns itself off after 30 minutes with no agent, and the next command turns it back on.
+`dockingbird stop claude-1` stops one agent. Its kept copy stays if it has unshared work, and `dockingbird claude --as claude-1` picks it up (an idle agent with no kept work is removed cleanly, after which `status claude-1` reports `No agent named claude-1 is running or has work kept`). To stop an agent while guaranteeing its `/tmp`, `/var/tmp`, and kept copy survive for resumption, pass `--for-pickup`:
+
+```bash
+dockingbird stop claude-1 --for-pickup
+dockingbird claude --as claude-1
+```
+
+Dockingbird also turns itself off after 30 minutes with no agent, and the next command turns it back on.
 
 ## Reconnect, or start a new agent
 
@@ -229,13 +244,20 @@ Message id `CLEAN_ASK_UNSHARED`. Answer y only when you have taken the work or d
 
 ## Drop a repository registration
 
-Dockingbird registers a repository the first time a start copies a folder's branch, and a project registers any number of them. To drop one registration, run this with the repository's ID, which `repos.toml` in `DOCKINGBIRD_HOME` records for each branch Dockingbird copied. [The home layout](../reference/files/home-layout.md) lists that file.
+Dockingbird registers a repository the first time a start copies a folder's branch, and a project registers any number of them. To drop one registration from the coordinator, pass its 36-character UUID (`repository_id`), recorded in `DOCKINGBIRD_HOME/repos.toml`:
 
-```bash
-dockingbird repo release --repository R
+```toml
+# Example entry in ~/.local/share/dockingbird/repos.toml
+[repositories."550e8400-e29b-41d4-a716-446655440000"]
+path = "/Users/you/code/myapp"
 ```
 
-Done when the command prints this text (`REPO_RELEASED`).
+```bash
+dockingbird repo release --repository 550e8400-e29b-41d4-a716-446655440000
+dockingbird repo forget /Users/you/code/myapp
+```
+
+`dockingbird repo release --repository UUID` releases the repository registration in the coordinator so a later start copies the branch fresh; `dockingbird repo forget PATH` removes the local checkout entry from `repos.toml` without touching your git files or other checkouts. Done when `repo release` prints this text (`REPO_RELEASED`).
 
 ```text
 Dockingbird released {repository}: it no longer lists that repository,

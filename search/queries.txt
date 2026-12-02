@@ -68,3 +68,50 @@ how do I block agents from wiping a home	examples/block-clean-all-hook/README.md
 how do I configure a proxy gateway for claude	docs/guides/egress-and-network.md#a-claude-or-codex-login-that-goes-through-a-gateway
 how do I acknowledge a message on the bus	docs/reference/fleet-tools.md#bus-tools-for-reliable-messages|docs/guides/reliable-messages.md
 how do I wait for a message on the bus	docs/guides/delegating-tasks.md#structured-waits-for-scripts-and-orchestrators|docs/reference/agent-tools.md
+
+# Real-world operator and agent questions (container vs host, services, multi-host, messaging, debugging)
+what can an agent inside a container access on my mac vs host	docs/guides/container-vs-host.md|docs/concepts/security-model.md
+how do I give a container agent read write access to a local folder	docs/guides/connections.md|docs/guides/container-vs-host.md
+how do I reach a localhost server on my mac from inside a container	docs/guides/container-vs-host.md|docs/guides/egress-and-network.md
+can a container agent use my mac GPU or run local MLX models	docs/guides/container-vs-host.md
+how do I let an agent use my chrome browser on my mac	docs/guides/mcp-and-services.md|docs/guides/container-vs-host.md
+what is the difference between egress none models allowlist and full	docs/guides/egress-and-network.md
+why is my container blocked with 407 when calling host.docker.internal	docs/guides/egress-and-network.md|docs/guides/container-vs-host.md
+why are my repo hooks MCP servers and CLAUDE.md not loading in a container	docs/guides/trust-and-repo-settings.md
+how do I let a container agent run a script or program on my mac	docs/guides/mcp-and-services.md|docs/guides/container-vs-host.md
+how does an agent invoke a host service with bus_request and service.run	docs/guides/container-vs-host.md|docs/guides/mcp-and-services.md|docs/guides/connections.md
+how can a container agent call an HTTP API running on localhost on my host	docs/guides/container-vs-host.md|docs/guides/egress-and-network.md
+how do I list all running agents across all my machines	docs/guides/hosts.md
+how do I attach to an agent running on another machine	docs/guides/hosts.md
+how do I start or stop an agent on another machine from my laptop	docs/guides/hosts.md
+why did dockingbird over SSH say Dockingbird needs Docker Desktop	docs/guides/hosts.md
+how do I migrate a running agent and its work to another host or home	docs/guides/hosts.md|docs/guides/debugging-agents.md
+what payload fields are required for each message kind in dockingbird send	docs/guides/reliable-messages.md
+why did dockingbird send fail with VALIDATION_FAILED INCONSISTENT at reply_required	docs/guides/reliable-messages.md
+how do I wait for an agent to finish without waking on progress updates	docs/guides/delegating-tasks.md
+why did dockingbird wait exit with code 124	docs/guides/delegating-tasks.md
+how does bus_ack work and what is expected_version	docs/guides/reliable-messages.md|docs/reference/agent-tools.md|docs/reference/fleet-tools.md
+why is bus_send refused with NOT_IN_SEND_RULES	docs/guides/reliable-messages.md|docs/concepts/agents-and-the-bus.md
+how do I attach files to a bus message or share artifacts between agents	docs/guides/delegating-tasks.md
+how do I alert myself if an expected message from an agent never arrives	docs/guides/reliable-messages.md
+how do I send a message to all agents in a swarm or role	docs/guides/reliable-messages.md
+why does dockingbird read UUID return NOT_FOUND	docs/guides/delegating-tasks.md
+how do I view logs or transcripts of a running agent	docs/guides/debugging-agents.md
+why did an agent turn fail with no error text from its tool	docs/guides/debugging-agents.md
+why is dockingbird start refused with HOST_OVERLOADED	docs/troubleshooting.md#host_overloaded|docs/guides/host-load-protection.md
+how do I fix macOS swap or Docker Desktop memory blocking agent starts	docs/guides/host-load-protection.md
+why did my screen agent turn end with fault STALLED	docs/guides/debugging-agents.md|docs/concepts/claude-code-and-codex.md
+what does asked not confirmed by its tool yet mean in dockingbird status	docs/guides/debugging-agents.md
+where is spec.json and how do I inspect a container config or filesystem	docs/guides/debugging-agents.md|docs/reference/files/home-layout.md
+why wont the dockingbird coordinator start	docs/guides/debugging-agents.md
+why are agent hooks failing with LAUNCH_BASE_MISMATCH after an update	docs/guides/updates.md
+why does dockingbird status --json fail with JSONDecodeError Extra data	docs/reference/integration/json.md
+what is the difference between dockingbird start positional argument --command and --use	docs/guides/delegating-tasks.md
+when should I use --home vs DOCKINGBIRD_HOME	docs/reference/files/home-layout.md
+how do I register a shared config with config add and avoid overwriting an existing name	docs/guides/your-own-commands.md
+how do I give skills to an agent and verify they are mounted	docs/guides/skills.md
+how do I run an agent without a git repo using workspace scratch	docs/guides/your-own-commands.md
+how do I sync after squashing or rebasing commits or deleting a branch	docs/guides/daily-loop.md
+how do I extract uncommitted work from a container before stopping it	docs/guides/debugging-agents.md
+how do I release a repository registration with dockingbird repo release	docs/guides/daily-loop.md
+how do I pick up a stopped agent and keep its /tmp files	docs/guides/debugging-agents.md|docs/guides/daily-loop.md|docs/guides/updates.md

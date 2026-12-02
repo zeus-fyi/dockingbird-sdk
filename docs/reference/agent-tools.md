@@ -15,9 +15,9 @@ An agent reaches Dockingbird through MCP tools that all start with `bus_` or `br
 
 | Set | Tools | Where it comes from |
 |---|---|---|
-| `bus` | 15: `bus_whoami`, `bus_session`, `bus_send`, `bus_inbox`, `bus_read`, `bus_ack`, `bus_thread`, `bus_search`, `bus_wait`, `bus_context`, `bus_artifact_put`, `bus_artifact_get`, `bus_expect`, `bus_expectations`, `bus_expect_withdraw` | the default of a config's `tools` key; messages and files, no commits |
+| `bus` | 16: `bus_whoami`, `bus_session`, `bus_send`, `bus_inbox`, `bus_read`, `bus_ack`, `bus_thread`, `bus_search`, `bus_wait`, `bus_context`, `bus_artifact_put`, `bus_artifact_get`, `bus_expect`, `bus_expectations`, `bus_expect_withdraw`, `bus_docs` | the default of a config's `tools` key; messages, files and offline docs search, no commits |
 | `default` | 11: `bus_whoami`, `bus_status`, `bus_claim`, `bus_renew`, `bus_release`, `bus_submit`, `bus_session`, `bus_connections`, `bus_request`, `bus_request_status`, `bus_request_cancel` | `tools = "default"` in a config; claims, commits and connections, no messages |
-| `full` | 38: the 24 tools of `default` and `bus` together and the 14 browser tools, plus the 10 fleet tools on a joined home | `tools = "full"` |
+| `full` | 39: the 25 tools of `default` and `bus` together and the 14 browser tools, plus the 10 fleet tools on a joined home | `tools = "full"` |
 | browser | 14, added: `browser_open`, `browser_read`, `browser_click`, `browser_type`, `browser_press`, `browser_hover`, `browser_scroll`, `browser_drag`, `browser_screenshot`, `browser_login`, `browser_cdp`, `browser_bidi`, `browser_webdriver`, `browser_release` | added to whatever set the config names, when the config says `browser = "chrome"`; also in `full` |
 
 The `bus` set never holds `bus_status`: its project overview answers only a session that holds claims, and refuses the others with `FORBIDDEN`. The `full` set counts 24 tools for `default` and `bus` together because `bus_whoami` and `bus_session` sit in both. It holds the browser tools too, so a `full` agent has them with no `browser` key. With no browser connection and no sidecar, its `browser_open` is refused with `no-grant`.
@@ -69,6 +69,7 @@ These 15 tools are the `bus` set. `bus_whoami` and `bus_session` are in `default
 | `bus_expect` | `kind`, `sender` and `within_s` (required); `subject_prefix`; `since`; `idempotency_key` | the expectation, `state` `open`. Keyed |
 | `bus_expectations` | `closed` | `rows` (the agent's open expectations, or every state with `closed`) and `total` |
 | `bus_expect_withdraw` | `expectation_id` (required); `idempotency_key` | the expectation as it is now. Keyed |
+| `bus_docs` | `query` or `section` (one required); `audience`; `top`; `include_text` | offline search hits or a full rejoined section from the bundled Dockingbird customer docs (see [searching the docs](../search.md)) |
 
 ### Arguments of the bus tools
 
@@ -82,7 +83,7 @@ These 15 tools are the `bus` set. `bus_whoami` and `bus_session` are in `default
 | `supersedes` | `bus_send` | the id of the sender's own earlier message, which this one withdraws |
 | `requires_ack`, `reply_required` | `bus_send` | booleans. `requires_ack` marks a `status`, `decision`, `review_result`, `alert`, `answer` or `question`; `reply_required` marks a `task_request`, `handoff` or `review_request` |
 | `artifacts` | `bus_send` | up to 16 artifact ids from `bus_artifact_put` |
-| `payload` | `bus_send` | an object of at most 32,768 bytes as canonical JSON, nested at most 13 levels. Each kind has its own shape, which the agent's bus rules and a `KIND_PAYLOAD_INVALID` refusal show |
+| `payload` | `bus_send` | an object of at most 32,768 bytes as canonical JSON, nested at most 13 levels. Each kind has its own required keys — see the complete 10-kind table in [reliable messages](../guides/reliable-messages.md#required---payload-json-schema-by-message-kind) |
 | `cursor` | the paged reads | the last page's `next_cursor`; leave it out for the first page |
 | `delivery_id` | `bus_read`, `bus_ack`, `bus_wait` | the delivery's id from `bus_inbox` or `bus_read` |
 | `expected_version` | `bus_ack` | the delivery's version as `bus_inbox`, `bus_read` or the last `bus_ack` reports it |
