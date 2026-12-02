@@ -320,7 +320,7 @@
           "first": "| Case | Result |",
           "location": "docs/reference/files/org-file.md#what-the-files-decide",
           "phrase": false,
-          "score": 10.375281115639561
+          "score": 10.380246643754568
         }
       ],
       "notes": [],
@@ -692,31 +692,31 @@
           "first": "flowchart LR",
           "location": "docs/concepts/claude-code-and-codex.md#the-picture",
           "phrase": false,
-          "score": 27.334440550076476
+          "score": 27.3484503489157
         },
         {
           "first": "Dockingbird runs three coding tools \u2014 Claude Code, Codex and Antigravity (`agy`, for Gemini and Google Cloud models) \u2014 and treats them alike wherever it can. This page lists the places where they differ, as the operator guide states them: how each signs in, which flags each takes, and which figures each reports.",
           "location": "docs/concepts/claude-code-and-codex.md",
           "phrase": false,
-          "score": 26.111080640442704
+          "score": 26.124955307552167
         },
         {
           "first": "All three tools run in a container with their own copy of your branch. All three use the bus, `sync`, egress modes, harness config files, and cross-harness fallback in the same way. A config's command runs Claude Code, Codex or Antigravity and never any other program. Everything below is a difference, so a row that is missing is the same for all three.",
           "location": "docs/concepts/claude-code-and-codex.md#what-the-three-share",
           "phrase": false,
-          "score": 25.435034240873637
+          "score": 25.447156577937694
         },
         {
           "first": "Run `dockingbird claude` for Claude Code, `dockingbird codex` for Codex, or `dockingbird agy` for Antigravity (Gemini). Each signs in once inside its container (or uses an API key, or Google Cloud ADC for Antigravity).",
           "location": "docs/faq.md#claude-code-codex-or-antigravity-gemini-and-how-do-i-pick-the-model",
           "phrase": false,
-          "score": 24.223866183233305
+          "score": 24.23522159689903
         },
         {
           "first": "Dockingbird reuses the Claude, Codex and Antigravity logins already on your computer. The first start that needs one reads it and keeps a copy in the coordinator's store, and `dockingbird login claude --here`, `dockingbird login codex --here` or `dockingbird login agy --here` does the same on demand. When you quit a first sign-in, the agent ends with `Claude isn't signed in yet. Run dockingbird claude again to sign in.` Codex ends with the same first sentence, then `(If device code login is off, turn it on in ChatGPT's security settings.)`. Both lines add the API key route.",
           "location": "docs/concepts/claude-code-and-codex.md#signing-in",
           "phrase": false,
-          "score": 23.817544145189192
+          "score": 23.8285086491005
         }
       ],
       "notes": [],
@@ -1774,7 +1774,7 @@
           "first": "| Host OS capability | Works directly in container? | How to grant or bridge it in Dockingbird |",
           "location": "docs/guides/container-vs-host.md#container-vs-host-os-capability-matrix",
           "phrase": false,
-          "score": 24.987805846359326
+          "score": 24.958176774888873
         },
         {
           "first": "Linux containers inside Docker Desktop cannot access Apple Silicon Metal GPUs directly. Dockingbird provides two supported paths depending on what the agent needs:",
@@ -1816,7 +1816,7 @@
           "first": "| Host OS capability | Works directly in container? | How to grant or bridge it in Dockingbird |",
           "location": "docs/guides/container-vs-host.md#container-vs-host-os-capability-matrix",
           "phrase": false,
-          "score": 25.29888355870716
+          "score": 26.478826903135406
         },
         {
           "first": "Linux containers inside Docker Desktop cannot access Apple Silicon Metal GPUs directly. Dockingbird provides two supported paths depending on what the agent needs:",
@@ -1852,7 +1852,7 @@
           "first": "| Host OS capability | Works directly in container? | How to grant or bridge it in Dockingbird |",
           "location": "docs/guides/container-vs-host.md#container-vs-host-os-capability-matrix",
           "phrase": false,
-          "score": 18.09390258854467
+          "score": 18.054083276320654
         },
         {
           "first": "Every Dockingbird agent runs inside an isolated Linux (`arm64`) Docker container with a read-only root filesystem, its own copy of your branch at `/work/<repo-name>`, and no direct access to your Mac or Linux host environment. When something works on your local OS but fails inside a container, use the capability table below to pick the exact Dockingbird bridge.",
@@ -1882,7 +1882,7 @@
           "first": "| Host OS capability | Works directly in container? | How to grant or bridge it in Dockingbird |",
           "location": "docs/guides/container-vs-host.md#container-vs-host-os-capability-matrix",
           "phrase": false,
-          "score": 37.866756175645605
+          "score": 38.319565437561465
         },
         {
           "first": "Every Dockingbird agent runs inside an isolated Linux (`arm64`) Docker container with a read-only root filesystem, its own copy of your branch at `/work/<repo-name>`, and no direct access to your Mac or Linux host environment. When something works on your local OS but fails inside a container, use the capability table below to pick the exact Dockingbird bridge.",
@@ -2080,7 +2080,7 @@
           "first": "| Host OS capability | Works directly in container? | How to grant or bridge it in Dockingbird |",
           "location": "docs/guides/container-vs-host.md#container-vs-host-os-capability-matrix",
           "phrase": false,
-          "score": 17.403387843178088
+          "score": 17.378340912214146
         }
       ],
       "notes": [],
@@ -2140,7 +2140,7 @@
           "first": "| Host OS capability | Works directly in container? | How to grant or bridge it in Dockingbird |",
           "location": "docs/guides/container-vs-host.md#container-vs-host-os-capability-matrix",
           "phrase": false,
-          "score": 30.79025166462087
+          "score": 30.7303793692356
         },
         {
           "first": "To let a container agent run a host program or script safely:",
@@ -2452,7 +2452,7 @@
           "first": "When a long-running agent sends mid-turn progress updates (`status` with `phase` `progress` or `working`) or Dockingbird sends a transient `held` notice, pass `--until done` or `--until actionable` so `wait` skips noise without marking those messages read or assigning them row numbers:",
           "location": "docs/guides/delegating-tasks.md#structured-waits-for-scripts-and-orchestrators",
           "phrase": false,
-          "score": 93.63013406477128
+          "score": 93.63273597910843
         },
         {
           "first": "dockingbird wait claude-1",
@@ -3320,7 +3320,7 @@
           "first": "Dockingbird registers a repository the first time a start copies a folder's branch, and a project registers any number of them. To drop one registration from the coordinator, pass its 36-character UUID (`repository_id`), recorded in `DOCKINGBIRD_HOME/repos.toml`:",
           "location": "docs/guides/daily-loop.md#drop-a-repository-registration",
           "phrase": false,
-          "score": 94.65737611391386
+          "score": 94.71565255819765
         },
         {
           "first": "| Bound | Figure | What it limits | Explained in |",
