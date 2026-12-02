@@ -25,7 +25,7 @@ Every Dockingbird agent runs inside an isolated Linux (`arm64`) Docker container
 
 | Host OS capability | Works directly in container? | How to grant or bridge it in Dockingbird |
 |---|---|---|
-| Files in your home directory (`~/...`, datasets, PDFs) | No (only `/work/<repo>` is mounted; your home directory is never mounted) | `dockingbird connect NAME --folder PATH`, then list `connections = ["NAME"]` in an added config; add `[folders] NAME = "write"` for write access ([connections](connections.md)) |
+| Files in your home directory (datasets, PDFs, local folders) | No (only `/work/<repo>` is mounted; your home directory is never mounted) | `dockingbird connect NAME --folder PATH`, then list `connections = ["NAME"]` in an added config; add `[folders] NAME = "write"` for write access ([connections](connections.md)) |
 | Small UTF-8 text inputs (<= 1 MiB, max 16 files) | Via CLI/bus attachments | Pass `--file PATH` on `start`/`send`, or use `bus_artifact_put` (up to 262 KiB) |
 | Localhost HTTP API or dev server on the host | Not via `127.0.0.1` | Call `http://host.docker.internal:PORT` with `--egress full`, or wrap it in `connect --service` + `serve` to keep `allowlist`/`models` egress |
 | Local PostgreSQL database | Not via `127.0.0.1` without `full` egress | `dockingbird connect NAME --database postgres://ROLE@HOST:PORT/DB --password` (read-only by default; add `--writes` for `db.execute`, or attach `uses = ["db"]` to a `--service`) ([databases](databases.md)) |

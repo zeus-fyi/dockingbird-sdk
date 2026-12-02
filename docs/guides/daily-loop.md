@@ -249,12 +249,12 @@ Dockingbird registers a repository the first time a start copies a folder's bran
 ```toml
 # Example entry in ~/.local/share/dockingbird/repos.toml
 [repositories."550e8400-e29b-41d4-a716-446655440000"]
-path = "/Users/you/code/myapp"
+path = "/path/to/myapp"
 ```
 
 ```bash
 dockingbird repo release --repository 550e8400-e29b-41d4-a716-446655440000
-dockingbird repo forget /Users/you/code/myapp
+dockingbird repo forget /path/to/myapp
 ```
 
 `dockingbird repo release --repository UUID` releases the repository registration in the coordinator so a later start copies the branch fresh; `dockingbird repo forget PATH` removes the local checkout entry from `repos.toml` without touching your git files or other checkouts. Done when `repo release` prints this text (`REPO_RELEASED`).
