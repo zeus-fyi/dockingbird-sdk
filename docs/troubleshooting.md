@@ -4,24 +4,24 @@ Find your message: search this page for a few of its words, leaving out
 names, numbers and paths, which show here as values in braces. Each entry
 says when the message appears, what it says, the next step it gives and its
 exit status. A value in braces, such as `{repo}`, is filled in when the
-message prints: `{name}` is an agent's name, `{tool}` is claude or codex
-and `{harness}` Claude or Codex, `{subcommand}` is the command that picks
-an agent up as it ran (its config's command, such as notes, with
---terminal for one that ran at a terminal; else claude or codex, or start
-for one that worked without a terminal) and `{config_command}` that
-config's command alone, `{repo}` and `{branch}` are your repo and branch,
-and `{checkout}` is its folder; `{count:commit|commits}` is a number with
-its noun, a list such as `{names:and}` is filled in with its entries, and
-`{names:first}` with the first one. The messages are grouped by what you
-were doing.
+message prints: `{name}` is an agent's name, `{tool}` is claude, codex or
+antigravity (`{tool:cli}` is its command: claude, codex or agy) and `{harness}`
+Claude, Codex or Antigravity, `{subcommand}` is the command that picks an agent
+up as it ran (its config's command, such as notes, with --terminal for one that
+ran at a terminal; else claude, codex or agy, or start for one that worked
+without a terminal) and `{config_command}` that config's command alone,
+`{repo}` and `{branch}` are your repo and branch, and `{checkout}` is its
+folder; `{count:commit|commits}` is a number with its noun, a list such as
+`{names:and}` is filled in with its entries, and `{names:first}` with the first
+one. The messages are grouped by what you were doing.
 
 With `--verbose`, every message also shows its ID, which is its heading here.
 With `--json`, each message is one line of JSON with the same exit status.
 
 Exit statuses: 0 done, 1 a problem Dockingbird printed (with its next step),
-2 usage. `dockingbird claude` and `dockingbird codex` exit with the tool's own
-status once it has started. The native commands (`dockingbird native ...`)
-have their own messages and exit codes, in the
+2 usage. `dockingbird claude`, `dockingbird codex` and `dockingbird agy` exit
+with the tool's own status once it has started. The native commands
+(`dockingbird native ...`) have their own messages and exit codes, in the
 [operator guide](operator-guide.md).
 
 
@@ -3804,7 +3804,7 @@ Or:
 
 ```text
 {name} is a {other} that is running. Pick another name for this {harness},
-or reconnect to it: dockingbird {other_tool} --as {name}
+or reconnect to it: dockingbird {other_tool:cli} --as {name}
 ```
 
 Or:
@@ -3892,7 +3892,7 @@ Or delete its copy, results and history: dockingbird clean {name} --yes
 Next step, as the message gives it:
 
 - Pick another name for this {harness}.
-- dockingbird {other_tool} --as {name}
+- dockingbird {other_tool:cli} --as {name}
 - dockingbird send {name} TEXT
 - dockingbird {subcommand} --as {name}
 - git switch {branch}, then dockingbird {subcommand} --as {name}
@@ -4065,7 +4065,7 @@ If you deleted that branch, the message says `({branch}, no longer in your check
 ```text
 {name} has work kept, so --new can't take its name.
 Pick it up: dockingbird {subcommand} --as {name}
-Or start a new {harness}: dockingbird {tool} --new
+Or start a new {harness}: dockingbird {tool:cli} --new
 Or delete its copy, results and history: dockingbird clean {name} --yes
 ```
 
@@ -4074,7 +4074,7 @@ Or:
 ```text
 {name} has work kept in {repo} ({branch}), so --new can't take its name.
 To pick it up: git switch {branch}, then dockingbird {subcommand} --as {name}
-Or start a new {harness}: dockingbird {tool} --new
+Or start a new {harness}: dockingbird {tool:cli} --new
 Or delete its copy, results and history: dockingbird clean {name} --yes
 ```
 
@@ -4083,7 +4083,7 @@ Or:
 ```text
 {name} has work kept in {repo} ({branch}), so --new can't take its name.
 To pick it up: cd {checkout}, then dockingbird {subcommand} --as {name}
-Or start a new {harness}: dockingbird {tool} --new
+Or start a new {harness}: dockingbird {tool:cli} --new
 Or delete its copy, results and history: dockingbird clean {name} --yes
 ```
 
@@ -4092,7 +4092,7 @@ Or:
 ```text
 {name} has work kept in {repo} ({branch}), so --new can't take its name.
 To pick it up: cd {checkout}, then git switch {branch}, then dockingbird {subcommand} --as {name}
-Or start a new {harness}: dockingbird {tool} --new
+Or start a new {harness}: dockingbird {tool:cli} --new
 Or delete its copy, results and history: dockingbird clean {name} --yes
 ```
 
@@ -4101,7 +4101,7 @@ Or:
 ```text
 {name} has work kept on another branch, so --new can't take its name.
 See where: dockingbird status {name}
-Or start a new {harness}: dockingbird {tool} --new
+Or start a new {harness}: dockingbird {tool:cli} --new
 Or delete its copy, results and history: dockingbird clean {name} --yes
 ```
 
@@ -4110,7 +4110,7 @@ Or, if you deleted that branch:
 ```text
 {name} has work kept in {repo} ({branch}, no longer in your checkout), so --new can't take its name.
 To pick it up: git switch -c {branch} dockingbird/{branch}, then dockingbird {subcommand} --as {name}
-Or start a new {harness}: dockingbird {tool} --new
+Or start a new {harness}: dockingbird {tool:cli} --new
 Or delete its copy, results and history: dockingbird clean {name} --yes
 ```
 
@@ -4693,7 +4693,7 @@ When: You gave `--as` with arguments for the tool, with `--egress`, or with `--n
 
 ```text
 {name} is already running, so it can't take these arguments.
-Reconnect to it without them: dockingbird {tool} --as {name}
+Reconnect to it without them: dockingbird {tool:cli} --as {name}
 ```
 
 Or:
@@ -4707,8 +4707,8 @@ Or:
 
 ```text
 {name} is already running, so --new can't take its name.
-Reconnect to it: dockingbird {tool} --as {name}
-Or start a new {harness}: dockingbird {tool} --new
+Reconnect to it: dockingbird {tool:cli} --as {name}
+Or start a new {harness}: dockingbird {tool:cli} --new
 ```
 
 Or:
@@ -4716,7 +4716,7 @@ Or:
 ```text
 {name} is already running, so --new can't take its name.
 Use its terminal, or stop it: dockingbird stop {name}
-Or start a new {harness}: dockingbird {tool} --new
+Or start a new {harness}: dockingbird {tool:cli} --new
 ```
 
 Or:
@@ -4749,7 +4749,7 @@ Run this again once it has.
 
 Next step, as the message gives it:
 
-- dockingbird {tool} --as {name}
+- dockingbird {tool:cli} --as {name}
 - dockingbird stop {name}
 - dockingbird send {name} TEXT
 - Use it in the terminal where it is starting.
@@ -4852,7 +4852,7 @@ Or:
 
 ```text
 Reconnecting to {name} (still running from an earlier terminal).
-  Another Antigravity instead:  dockingbird {tool} --new
+  Another Antigravity instead:  dockingbird {tool:cli} --new
   Stop this one:                dockingbird stop {name}
 ```
 
@@ -4867,10 +4867,10 @@ When: You started the tool with no arguments while two or more of its agents wor
 ```text
 {names:and} are running without a terminal. Reconnect to one:
 {entries}
-Or start another: dockingbird {tool} --new
+Or start another: dockingbird {tool:cli} --new
 ```
 
-Next step: dockingbird {tool} --new
+Next step: dockingbird {tool:cli} --new
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -4881,7 +4881,7 @@ When: One agent's reconnect command, in a list of them.
 One row of a table; its cells line up with the rows around it.
 
 ```text
-  dockingbird {tool} --as {name}
+  dockingbird {tool:cli} --as {name}
 ```
 
 Next step: none; it only informs.
@@ -4895,7 +4895,7 @@ When: An agent picks up its own kept copy: the line says what the copy has (besi
 ```text
 Resuming {name}: {count:commit|commits} not shared yet.
 {others}
-(Start fresh instead: dockingbird {tool} --new)
+(Start fresh instead: dockingbird {tool:cli} --new)
 ```
 
 Or:
@@ -4903,7 +4903,7 @@ Or:
 ```text
 Resuming {name}: {count:file|files} not committed.
 {others}
-(Start fresh instead: dockingbird {tool} --new)
+(Start fresh instead: dockingbird {tool:cli} --new)
 ```
 
 Or:
@@ -4911,7 +4911,7 @@ Or:
 ```text
 Resuming {name}: {count:file|files} not committed; it may also hold commits not shared yet.
 {others}
-(Start fresh instead: dockingbird {tool} --new)
+(Start fresh instead: dockingbird {tool:cli} --new)
 ```
 
 Or:
@@ -4919,10 +4919,10 @@ Or:
 ```text
 Resuming {name} where it stopped.
 {others}
-(Start fresh instead: dockingbird {tool} --new)
+(Start fresh instead: dockingbird {tool:cli} --new)
 ```
 
-Next step: dockingbird {tool} --new
+Next step: dockingbird {tool:cli} --new
 
 Exit status: 0 (done).
 
@@ -4979,17 +4979,17 @@ Exit status: 1 (a problem Dockingbird printed).
 When: The terminal let go of the agent (you closed the window, or the connection dropped), and it keeps working. The line gives the command that reconnects.
 
 ```text
-{name} keeps working without a terminal: dockingbird {tool} --as {name}
+{name} keeps working without a terminal: dockingbird {tool:cli} --as {name}
 ```
 
 Or:
 
 ```text
 {name} keeps working on the bus, with or without its screen shown.
-To show its screen again: dockingbird {tool} --as {name}
+To show its screen again: dockingbird {tool:cli} --as {name}
 ```
 
-Next step: dockingbird {tool} --as {name}
+Next step: dockingbird {tool:cli} --as {name}
 
 Exit status: 0 (done).
 
@@ -5060,7 +5060,7 @@ Or:
 ```text
 This message has waited {elapsed} for {name}.
 It waits on its own open question.
-Answer it in its screen: dockingbird {tool} --as {name}
+Answer it in its screen: dockingbird {tool:cli} --as {name}
 ```
 
 Or:
@@ -5207,10 +5207,10 @@ When: You opened this agent in another terminal (or with Enter in `dockingbird u
 
 ```text
 {name} is now shown in another terminal. It keeps working.
-To show it here again: dockingbird {tool} --as {name}
+To show it here again: dockingbird {tool:cli} --as {name}
 ```
 
-Next step: dockingbird {tool} --as {name}
+Next step: dockingbird {tool:cli} --as {name}
 
 Exit status: 0 (done).
 
@@ -7343,14 +7343,14 @@ Exit status: 0 (done).
 When: The tool isn't signed in. Either there was no terminal to sign in on, or its sign-in screen showed and didn't finish (you quit, or never used the link). The message gives both routes: a sign-in or an API key. For Antigravity, sign in with `dockingbird login agy`, `--api-key`, `--adc -`, or `--here`.
 
 ```text
-{harness} isn't signed in yet. Sign in first: dockingbird login {tool}
+{harness} isn't signed in yet. Sign in first: dockingbird login {tool:cli}
 ```
 
 Or:
 
 ```text
-{harness} isn't signed in yet. Run dockingbird {tool} again to sign in.
-Or use an API key: dockingbird login {tool} --api-key
+{harness} isn't signed in yet. Run dockingbird {tool:cli} again to sign in.
+Or use an API key: dockingbird login {tool:cli} --api-key
 ```
 
 Or:
@@ -7362,8 +7362,8 @@ Or use --api-key, --adc -, or --here (this computer's agy sign-in).
 
 Next step, as the message gives it:
 
-- dockingbird login {tool}
-- dockingbird {tool}
+- dockingbird login {tool:cli}
+- dockingbird {tool:cli}
 - dockingbird login agy
 
 Exit status: 1 (a problem Dockingbird printed).
@@ -7460,13 +7460,13 @@ Or:
 Dockingbird stopped following this computer's {harness} login
 and has no {harness} sign-in or key now.
 Your own {harness} login here is unchanged. To use it again:
-dockingbird login {tool} --here
+dockingbird login {tool:cli} --here
 ```
 
 Next step, as the message gives it:
 
 - none, where the message only informs
-- dockingbird login {tool} --here
+- dockingbird login {tool:cli} --here
 
 Exit status: 0 (done).
 
@@ -7516,17 +7516,17 @@ When: Signing out didn't finish, or the saved API key couldn't be removed. Runni
 
 ```text
 Signing out of {harness} didn't finish.
-Run dockingbird logout {tool} again.
+Run dockingbird logout {tool:cli} again.
 ```
 
 Or:
 
 ```text
 Signed out of {harness}, but your saved {harness} API key couldn't be
-removed, so it is still used. Run dockingbird logout {tool} again.
+removed, so it is still used. Run dockingbird logout {tool:cli} again.
 ```
 
-Next step: Run dockingbird logout {tool} again.
+Next step: Run dockingbird logout {tool:cli} again.
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -7595,10 +7595,10 @@ When: You ran `dockingbird login` without a terminal, as in a script. The tool's
 
 ```text
 Signing in to {harness} needs a terminal. Run it in one, or save an
-API key instead: dockingbird login {tool} --api-key
+API key instead: dockingbird login {tool:cli} --api-key
 ```
 
-Next step: dockingbird login {tool} --api-key
+Next step: dockingbird login {tool:cli} --api-key
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -7607,11 +7607,11 @@ Exit status: 1 (a problem Dockingbird printed).
 When: The tool's sign-in failed or didn't finish. Nothing changed; the message gives the API key route too.
 
 ```text
-{harness} sign-in didn't finish. Nothing changed. Run dockingbird login {tool} again.
-Or use an API key: dockingbird login {tool} --api-key
+{harness} sign-in didn't finish. Nothing changed. Run dockingbird login {tool:cli} again.
+Or use an API key: dockingbird login {tool:cli} --api-key
 ```
 
-Next step: Run dockingbird login {tool} again.
+Next step: Run dockingbird login {tool:cli} again.
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -7621,10 +7621,10 @@ When: The sign-in finished, but Dockingbird couldn't keep it. Running `login` ag
 
 ```text
 {harness} signed in, but Dockingbird couldn't keep the sign-in.
-Run dockingbird login {tool} again.
+Run dockingbird login {tool:cli} again.
 ```
 
-Next step: Run dockingbird login {tool} again.
+Next step: Run dockingbird login {tool:cli} again.
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -7634,10 +7634,10 @@ When: The sign-in finished, but your saved API key couldn't be removed, so the k
 
 ```text
 {harness} is signed in, but your saved {harness} API key couldn't be
-removed, so it is still used. Run dockingbird login {tool} again.
+removed, so it is still used. Run dockingbird login {tool:cli} again.
 ```
 
-Next step: Run dockingbird login {tool} again.
+Next step: Run dockingbird login {tool:cli} again.
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -7647,7 +7647,7 @@ When: You ran `dockingbird login ... --api-key`, and Dockingbird couldn't save t
 
 ```text
 Dockingbird couldn't save the key. Nothing changed.
-Run dockingbird login {tool} --api-key again.
+Run dockingbird login {tool:cli} --api-key again.
 ```
 
 Or:
@@ -7655,13 +7655,13 @@ Or:
 ```text
 Dockingbird didn't save the key: removing a container an earlier
 save left took longer than {bound}.
-Run dockingbird login {tool} --api-key again when this computer is less busy.
+Run dockingbird login {tool:cli} --api-key again when this computer is less busy.
 ```
 
 Next step, as the message gives it:
 
-- Run dockingbird login {tool} --api-key again.
-- Run dockingbird login {tool} --api-key again when this computer is less busy.
+- Run dockingbird login {tool:cli} --api-key again.
+- Run dockingbird login {tool:cli} --api-key again when this computer is less busy.
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -7672,7 +7672,7 @@ When: You ran `dockingbird login ... --api-key`, and saving the key took longer 
 ```text
 Saving your {harness} API key took longer than {bound}, so Dockingbird stopped it.
 The key may or may not have been saved.
-Run dockingbird login {tool} --api-key again when this computer is less busy.
+Run dockingbird login {tool:cli} --api-key again when this computer is less busy.
 ```
 
 Or:
@@ -7680,13 +7680,13 @@ Or:
 ```text
 Saving your {harness} API key took longer than {bound}.
 Dockingbird couldn't stop its container {container}.
-Once it has ended, run dockingbird login {tool} --api-key again.
+Once it has ended, run dockingbird login {tool:cli} --api-key again.
 ```
 
 Next step, as the message gives it:
 
-- Run dockingbird login {tool} --api-key again when this computer is less busy.
-- Once it has ended, run dockingbird login {tool} --api-key again.
+- Run dockingbird login {tool:cli} --api-key again when this computer is less busy.
+- Once it has ended, run dockingbird login {tool:cli} --api-key again.
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -7957,10 +7957,10 @@ Exit status: 0 (done).
 When: The first start of a tool Dockingbird had no sign-in or key for found the tool's login on this computer and uses it from now on, as `dockingbird login claude --here` would. `dockingbird logout` stops that.
 
 ```text
-{harness} uses this computer's login from now on (dockingbird logout {tool} stops that).
+{harness} uses this computer's login from now on (dockingbird logout {tool:cli} stops that).
 ```
 
-Next step: dockingbird logout {tool}
+Next step: dockingbird logout {tool:cli}
 
 Exit status: 0 (done).
 
@@ -7970,7 +7970,7 @@ When: You ran `dockingbird login claude --here` (or `codex` or `agy`), and this 
 
 ```text
 There's no {harness} login on this computer to use. Nothing changed.
-Sign in with {harness} here first, or sign in for Dockingbird only: dockingbird login {tool}
+Sign in with {harness} here first, or sign in for Dockingbird only: dockingbird login {tool:cli}
 ```
 
 Or:
@@ -7980,7 +7980,7 @@ There's no {harness} login on this computer Dockingbird can use:
 ~/.claude/settings.json was skipped ({why}) and no other login was found.
 Nothing changed.
 Make it a plain file of yours (not a link) that only you can write, readable
-and under 64 KiB, then: dockingbird login {tool} --here
+and under 64 KiB, then: dockingbird login {tool:cli} --here
 ```
 
 Or:
@@ -7988,14 +7988,14 @@ Or:
 ```text
 There's no {harness} login on this computer to use. Nothing changed.
 Sign in with agy here first, or sign in for Dockingbird only:
-dockingbird login {tool}
+dockingbird login {tool:cli}
 Or use --api-key or --adc -.
 ```
 
 Next step, as the message gives it:
 
-- dockingbird login {tool}
-- dockingbird login {tool} --here
+- dockingbird login {tool:cli}
+- dockingbird login {tool:cli} --here
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -8005,20 +8005,20 @@ When: You ran `dockingbird login claude --here`, and the login on this computer 
 
 ```text
 This computer's {harness} login has expired. Nothing changed.
-Use {harness} here once so it renews its login, then: dockingbird login {tool} --here
+Use {harness} here once so it renews its login, then: dockingbird login {tool:cli} --here
 ```
 
-Next step: dockingbird login {tool} --here
+Next step: dockingbird login {tool:cli} --here
 
 Exit status: 1 (a problem Dockingbird printed).
 
 ### LOGIN_HERE_UNAVAILABLE
 
-When: You ran `dockingbird login claude --here` (or `codex` or `agy`), and the login on this computer couldn't be read: the Keychain refused or didn't answer in time (macOS may be asking you to allow it), the login file is a link or readable by others, the login has nothing Dockingbird can use, or the shell's `HOME` isn't your home folder (Dockingbird reads your login only from a shell whose `HOME` is your own). For `agy` (Antigravity), the file is `agy`'s sign-in in your home folder, which must hold its refresh token. Nothing changed.
+When: You ran `dockingbird login claude --here` (or `codex`), and the login on this computer couldn't be read: the Keychain refused or didn't answer in time (macOS may be asking you to allow it), the login file is a link or readable by others, the login has nothing Dockingbird can use, or the shell's `HOME` isn't your home folder (Dockingbird reads your login only from a shell whose `HOME` is your own). For `antigravity`, the file is `agy`'s sign-in in your home folder, which must hold its refresh token. Nothing changed.
 
 ```text
 This computer's Keychain didn't give Dockingbird the {harness} login. Nothing changed.
-Run it again, or sign in for Dockingbird only: dockingbird login {tool}
+Run it again, or sign in for Dockingbird only: dockingbird login {tool:cli}
 ```
 
 Or:
@@ -8026,7 +8026,7 @@ Or:
 ```text
 This computer's Keychain didn't answer in time; macOS may be asking
 whether security may read the {harness} login. Nothing changed.
-Answer it, then: dockingbird login {tool} --here
+Answer it, then: dockingbird login {tool:cli} --here
 ```
 
 Or:
@@ -8034,14 +8034,14 @@ Or:
 ```text
 This computer's {harness} login file isn't one Dockingbird reads: it must be
 a file of yours that only you can read, not a link. Nothing changed.
-Or sign in for Dockingbird only: dockingbird login {tool}
+Or sign in for Dockingbird only: dockingbird login {tool:cli}
 ```
 
 Or:
 
 ```text
 This computer's {harness} login isn't one Dockingbird can use. Nothing changed.
-Sign in with {harness} here again, or sign in for Dockingbird only: dockingbird login {tool}
+Sign in with {harness} here again, or sign in for Dockingbird only: dockingbird login {tool:cli}
 ```
 
 Or:
@@ -8049,8 +8049,8 @@ Or:
 ```text
 HOME isn't your home folder, so Dockingbird can't read this computer's
 {harness} login from here. Nothing changed.
-From a normal shell: dockingbird login {tool} --here.
-Or sign in for Dockingbird only: dockingbird login {tool}
+From a normal shell: dockingbird login {tool:cli} --here.
+Or sign in for Dockingbird only: dockingbird login {tool:cli}
 ```
 
 Or:
@@ -8058,14 +8058,14 @@ Or:
 ```text
 This computer's {harness} login file isn't one Dockingbird reads: it must be
 a file of yours that only you can read, not a link. Nothing changed.
-Fix it, or sign in for Dockingbird only: dockingbird login {tool}
+Fix it, or sign in for Dockingbird only: dockingbird login {tool:cli}
 ```
 
 Or:
 
 ```text
 This computer's {harness} login isn't one Dockingbird can use. Nothing changed.
-Sign in with agy here again, or sign in for Dockingbird only: dockingbird login {tool}
+Sign in with agy here again, or sign in for Dockingbird only: dockingbird login {tool:cli}
 ```
 
 Or:
@@ -8073,14 +8073,14 @@ Or:
 ```text
 HOME isn't your home folder, so Dockingbird can't read this computer's
 {harness} (agy) login from here. Nothing changed.
-From a normal shell: dockingbird login {tool} --here.
-Or sign in for Dockingbird only: dockingbird login {tool}
+From a normal shell: dockingbird login {tool:cli} --here.
+Or sign in for Dockingbird only: dockingbird login {tool:cli}
 ```
 
 Next step, as the message gives it:
 
-- dockingbird login {tool}
-- dockingbird login {tool} --here
+- dockingbird login {tool:cli}
+- dockingbird login {tool:cli} --here
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -8091,10 +8091,10 @@ When: You ran `dockingbird login claude --here` while an agent still keeps Docki
 ```text
 An agent still keeps Dockingbird's own {harness} sign-in fresh,
 so it can't be replaced. Nothing changed.
-Stop the agent, or sign that sign-in out: dockingbird logout {tool}
+Stop the agent, or sign that sign-in out: dockingbird logout {tool:cli}
 ```
 
-Next step: dockingbird logout {tool}
+Next step: dockingbird logout {tool:cli}
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -9873,13 +9873,13 @@ When: An agent working without a terminal, with the command that reconnects to i
 One row of a table; its cells line up with the rows around it.
 
 ```text
-  {label}   working on {claims}   {options}   no terminal: dockingbird {tool} --as {name}
+  {label}   working on {claims}   {options}   no terminal: dockingbird {tool:cli} --as {name}
 ```
 
 Or:
 
 ```text
-  {label}   working   {options}   no terminal: dockingbird {tool} --as {name}
+  {label}   working   {options}   no terminal: dockingbird {tool:cli} --as {name}
 ```
 
 Or:
@@ -9896,7 +9896,7 @@ Or:
 
 Next step, as the message gives it:
 
-- dockingbird {tool} --as {name}
+- dockingbird {tool:cli} --as {name}
 - dockingbird send {name} TEXT
 
 Exit status: 0 (done).
@@ -10843,10 +10843,10 @@ When: In `status NAME`: a question the agent's tool asked (a choice or a plan to
 One row of a table; its cells line up with the rows around it.
 
 ```text
-  question   open in its screen for {elapsed}, answer it there: dockingbird {tool} --as {name}
+  question   open in its screen for {elapsed}, answer it there: dockingbird {tool:cli} --as {name}
 ```
 
-Next step: dockingbird {tool} --as {name}
+Next step: dockingbird {tool:cli} --as {name}
 
 Exit status: 0 (done).
 
@@ -11015,7 +11015,7 @@ If you deleted that branch, its step makes the branch again first: `git switch -
 One row of a table; its cells line up with the rows around it.
 
 ```text
-  no terminal   dockingbird {tool} --as {name}
+  no terminal   dockingbird {tool:cli} --as {name}
 ```
 
 Or:
@@ -11057,7 +11057,7 @@ Or:
 Or:
 
 ```text
-  its screen   send it a task: dockingbird send {name} TEXT, or see it: dockingbird {tool} --as {name}
+  its screen   send it a task: dockingbird send {name} TEXT, or see it: dockingbird {tool:cli} --as {name}
 ```
 
 Or:
@@ -11116,7 +11116,7 @@ Or, if you deleted that branch:
 
 Next step, as the message gives it:
 
-- dockingbird {tool} --as {name}
+- dockingbird {tool:cli} --as {name}
 - dockingbird {subcommand} --as {name}
 - dockingbird fleet why {id}
 - git switch {branch}, then dockingbird {subcommand} --as {name}
@@ -15373,7 +15373,7 @@ When: You started an agent without a terminal for a tool that isn't signed in an
 
 ```text
 {harness} isn't signed in, so nothing was started.
-An agent without a terminal can't sign in. Sign in first: dockingbird login {tool}
+An agent without a terminal can't sign in. Sign in first: dockingbird login {tool:cli}
 ```
 
 Or:
@@ -15383,7 +15383,7 @@ Or:
 skipped ({why}) and no other login was found.
 An agent without a terminal can't sign in. Make it a plain file of yours
 (not a link) that only you can write, readable and under 64 KiB, or sign in
-first: dockingbird login {tool}
+first: dockingbird login {tool:cli}
 ```
 
 Or:
@@ -15397,7 +15397,7 @@ Or use --api-key, --adc -, or --here (this computer's agy sign-in).
 
 Next step, as the message gives it:
 
-- dockingbird login {tool}
+- dockingbird login {tool:cli}
 - dockingbird login agy
 
 Exit status: 1 (a problem Dockingbird printed).
@@ -15410,11 +15410,11 @@ When: You started an agent of a tool whose login on this computer Dockingbird fo
 {harness}'s login on this computer expired and Dockingbird could not
 renew it, so nothing was started.
 Run {harness} here once (or your account tool), then try again.
-To read its login again now: dockingbird login {tool} --here
-To sign in separately: dockingbird logout {tool}, then dockingbird login {tool}
+To read its login again now: dockingbird login {tool:cli} --here
+To sign in separately: dockingbird logout {tool:cli}, then dockingbird login {tool:cli}
 ```
 
-Next step: dockingbird login {tool} --here
+Next step: dockingbird login {tool:cli} --here
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -15425,11 +15425,11 @@ When: You started an agent of a tool whose login on this computer Dockingbird fo
 ```text
 {harness} is no longer signed in on this computer, so nothing was started.
 Run {harness} here once (or your account tool), then try again.
-To read its login again now: dockingbird login {tool} --here
-To sign in separately: dockingbird logout {tool}, then dockingbird login {tool}
+To read its login again now: dockingbird login {tool:cli} --here
+To sign in separately: dockingbird logout {tool:cli}, then dockingbird login {tool:cli}
 ```
 
-Next step: dockingbird login {tool}
+Next step: dockingbird login {tool:cli}
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -16060,10 +16060,10 @@ When: `dockingbird start --as NAME --fallback` of an agent that has no fallback 
 ```text
 {name} has no fallback tool to move to: none was named when it started,
 so nothing was started.
-To name one: dockingbird {subcommand} --as {name} --fallback {other_tool}
+To name one: dockingbird {subcommand} --as {name} --fallback {other_tool:cli}
 ```
 
-Next step: dockingbird {subcommand} --as {name} --fallback {other_tool}
+Next step: dockingbird {subcommand} --as {name} --fallback {other_tool:cli}
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -16087,7 +16087,7 @@ When: A start that needs an agent's fallback tool signed in here found no sign-i
 
 ```text
 {harness} isn't signed in here, so {name} can't move to it and nothing was started.
-Sign in first: dockingbird login {tool}
+Sign in first: dockingbird login {tool:cli}
 ```
 
 Or:
@@ -16095,14 +16095,14 @@ Or:
 ```text
 The fallback, {harness}, isn't signed in here, and its placement needs the login,
 so nothing was started.
-Sign in first: dockingbird login {tool}
+Sign in first: dockingbird login {tool:cli}
 ```
 
 Or:
 
 ```text
 {harness} isn't signed in here, so {name} can't move to it and nothing was started.
-Sign in first: dockingbird login {tool}
+Sign in first: dockingbird login {tool:cli}
 Or use --api-key, --adc -, or --here (this computer's agy sign-in).
 ```
 
@@ -16111,11 +16111,11 @@ Or:
 ```text
 The fallback, {harness}, isn't signed in here, and its placement needs the login,
 so nothing was started.
-Sign in first: dockingbird login {tool}
+Sign in first: dockingbird login {tool:cli}
 Or use --api-key, --adc -, or --here (this computer's agy sign-in).
 ```
 
-Next step: dockingbird login {tool}
+Next step: dockingbird login {tool:cli}
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -17676,7 +17676,7 @@ Exit status: 0 (done).
 
 ### WAIT_TIMED_OUT
 
-When: You ran `dockingbird wait` and no message you hadn't seen arrived before its time ran out. Run it again to keep waiting. The unread form: messages still wait in your inbox.
+When: You ran `dockingbird wait` and no matching message you hadn't seen arrived before its time ran out (exit 0 for a plain wait, 124 for a filtered or `--until` wait). Run it again to keep waiting. The unread form: messages still wait in your inbox.
 
 ```text
 Nothing arrived in {elapsed}.
@@ -17692,6 +17692,39 @@ Next step, as the message gives it:
 
 - none, where the message only informs
 - dockingbird inbox
+
+Exit status: 0 (done) or 124 (timed out), as "When:" says.
+
+### WAIT_TURN_IDLE
+
+When: You ran `dockingbird wait NAME --until done` and the agent finished its turn without sending a matching bus message. Run `dockingbird status NAME` or `dockingbird inbox` to inspect its state and any skipped progress notices.
+
+```text
+{name} finished its turn.
+Check it: dockingbird status {name}
+```
+
+Next step: dockingbird status {name}
+
+Exit status: 0 (done).
+
+### WAIT_TURN_FAILED
+
+When: You ran `dockingbird wait NAME --until done` and the agent's turn ended failed or exited without sending a matching bus message. Run `dockingbird status NAME` to see why the turn failed.
+
+```text
+{name}'s last turn failed ({reason}).
+Check it: dockingbird status {name}
+```
+
+Or:
+
+```text
+{name}'s last turn failed.
+Check it: dockingbird status {name}
+```
+
+Next step: dockingbird status {name}
 
 Exit status: 0 (done).
 
@@ -26778,7 +26811,7 @@ When: mise couldn't install a version the repo names (a version that doesn't exi
 Couldn't install {tools:and}. Its last lines:
 {tail}
 Fix the file that names the version, or start with the image's
-versions: dockingbird {tool} --no-toolchain
+versions: dockingbird {tool:cli} --no-toolchain
 ```
 
 Or:
@@ -26795,7 +26828,7 @@ Or:
 ```text
 The install of {tools:and} ended before it finished. Its last lines:
 {tail}
-Run this again, or: dockingbird {tool} --no-toolchain
+Run this again, or: dockingbird {tool:cli} --no-toolchain
 ```
 
 Or:
@@ -26823,7 +26856,7 @@ The install of {tools:and} ended before it finished. Run this again.
 
 Next step, as the message gives it:
 
-- dockingbird {tool} --no-toolchain
+- dockingbird {tool:cli} --no-toolchain
 - dockingbird env lock
 - Run this again.
 
@@ -26837,7 +26870,7 @@ When: mise couldn't read the repo's tool versions, such as from a `mise.toml` th
 Couldn't read {repo}'s toolchain. Its last lines:
 {tail}
 Fix what it says, or start with the image's
-versions: dockingbird {tool} --no-toolchain
+versions: dockingbird {tool:cli} --no-toolchain
 ```
 
 Or:
@@ -26855,7 +26888,7 @@ Couldn't read {repo}'s toolchain: its mise config needs trust and
 this checkout is untrusted. mise said:
 {tail}
 Trust the checkout: dockingbird trust, or start with the image's versions:
-dockingbird {tool} --no-toolchain
+dockingbird {tool:cli} --no-toolchain
 ```
 
 Or:
@@ -26869,7 +26902,7 @@ Trust the checkout: dockingbird trust, then run this again.
 
 Next step, as the message gives it:
 
-- dockingbird {tool} --no-toolchain
+- dockingbird {tool:cli} --no-toolchain
 - Fix what it says and run this again.
 - dockingbird trust
 
