@@ -22,7 +22,7 @@ This page explains which checkouts are trusted and what that changes inside an a
 
 ## What trust changes
 
-Every checkout is trusted unless you mark it untrusted, or make untrusted the default. The table shows what each state gives an agent.
+Every checkout is trusted unless you mark it untrusted, or make untrusted the default. If your repo's `CLAUDE.md`, hooks, `.claude/settings.json`, or workspace MCP servers are not loading inside a container, verify that the checkout is trusted (`dockingbird trust`) and that an added config has `repo_settings = true` when it wants repo settings loaded. The table shows what each state gives an agent.
 
 | Item | Trusted checkout | Untrusted checkout |
 |---|---|---|

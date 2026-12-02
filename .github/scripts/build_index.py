@@ -98,7 +98,8 @@ PAGE_GROUPS = (
      "sync-model.md claude-code-and-codex.md swarms-and-roles.md fleet-and-hosts.md fleet-scheduler.md "
      "control-plane.md licensing-model.md hosting-paradigms.md security-model.md observability.md")),
     ("Guides", ("docs/guides/",), paths("docs/guides/", "daily-loop.md delegating-tasks.md reliable-messages.md connections.md "
-     "your-own-commands.md skills.md toolchains.md trust-and-repo-settings.md sign-in-and-api-keys.md egress-and-network.md "
+     "container-vs-host.md debugging-agents.md your-own-commands.md skills.md toolchains.md trust-and-repo-settings.md "
+     "sign-in-and-api-keys.md egress-and-network.md "
      "hosts.md licensing.md updates.md mcp-server.md clean-and-uninstall.md backup-and-restore.md "
      "data-and-privacy.md networking.md tailscale.md other-networks.md cloud-vms.md github.md mcp-and-services.md agent-browser.md "
      "databases.md secrets-vault.md swarms.md work-queue.md team-fleet.md control-plane-setup.md fleet-scheduler.md host-load-protection.md metrics.md "
@@ -131,7 +132,12 @@ REF_DEF = re.compile(r"^ {0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)")
 BOLD_RUNIN = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)?\*{2}[^*]+\*{2}")
 SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z`(\[\"'])")
 UPPER = re.compile(r"(?<![A-Za-z0-9_])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?![A-Za-z0-9_])")
-TOOL = re.compile(r"(?<![A-Za-z0-9_])(?:agent|fleet)_[a-z0-9_]*[a-z0-9](?![A-Za-z0-9_])")
+TOOL = re.compile(r"(?<![A-Za-z0-9_])(?:agent|fleet|bus|browser)_[a-z0-9_]*[a-z0-9](?![A-Za-z0-9_])")
+# Common English words that are also subcommand names: index their full "dockingbird <cmd>" gram at 5x,
+# not the bare word alone, so prose questions like "how does bus_ack work" or "without a git repo" are not hijacked.
+GENERIC_SUBCOMMANDS = frozenset({
+    "ask", "docs", "repo", "run", "work",
+})
 COMMAND_WORD = re.compile(r"[a-z][a-z-]*[a-z]")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 BOILERPLATE = re.compile(r"^> Part of the Dockingbird customer docs\.")
@@ -309,11 +315,20 @@ def make_chunk(page, section, text, part, ids, entry):
              for piece in SHELL_SPLIT.split(line)]  # flags and commands count where a bash block shows them
     commands = [found for found in map(command, shell) if found]
     named = ([entry["id"]] if entry else []) + [name for name in UPPER.findall(text) if name in ids]
-    tools, flags = TOOL.findall(text), [t for t in S.tokenize(" ".join(shell)) if t.startswith("--")]
-    terms = {"body": S.tokenize(text), "heading": S.tokenize(heading), "flags": flags,
-             "ids": [t for name in named for t in S.split_name(name)],
-             "commands": [t for found in commands for t in [found] + found.split()[1:2]],
-             "tools": [t for name in tools for t in S.split_name(name)]}
+    visible_text = S._strip_markdown_links(text)
+    tools, flags = TOOL.findall(visible_text), [t for t in S.tokenize(" ".join(shell)) if t.startswith("--")]
+    id_tokens = (S.split_name(entry["id"]) if entry else []) + [
+        name.lower() for name in (named[1:] if entry else named)
+    ]
+    cmd_tokens = [
+        t
+        for found in commands
+        for t in ([found] + ([found.split()[1]] if len(found.split()) > 1 and found.split()[1] not in GENERIC_SUBCOMMANDS else []))
+    ]
+    terms = {"body": S.tokenize(visible_text), "heading": S.tokenize(heading), "flags": flags,
+             "ids": id_tokens,
+             "commands": cmd_tokens,
+             "tools": [name.lower() for name in tools]}
     lead = entry["when"] if entry else next((line.strip() for line, code in zip(lines, mask)
                                              if not code and line.strip()[:1] not in ("", "|", "#")), "")
     chunk = {"chunk_id": hashlib.sha1(f"{page['path']}\n{heading}\n{part}".encode()).hexdigest()[:16],

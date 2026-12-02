@@ -122,11 +122,13 @@ A word, a `choice` word or a `text` value is at most 1,024 characters. A `text` 
 
 A run starts the program alone, never through a shell. It gets the file's words with the checked arguments in place and runs in its checkout. It sees five variables and nothing else of your shell: `PATH`, your `HOME`, `LANG=C.UTF-8`, a `TMPDIR` of its own and `DOCKINGBIRD_SERVICE_OUTPUT`, the output folder's path. The output folder is the result. It holds what the program wrote plus `stdout.txt` and `stderr.txt`, at most 64 MiB and 10,000 entries, with links left out. It lands in the agent's log folder under `log/connections/<job>/`.
 
-Before each run, `serve` checks the request again. It refuses a request that came too late or names a program or arguments the file does not allow. It also refuses when the checkout moved, or the program is gone, a link, or writable by anyone else. Ctrl-C, closing the terminal or ending `serve` stops the run, and the agent learns its request did not run.
+Before each run, `serve` checks the request again. It refuses a request that came too late or names a program or arguments the file does not allow. It also refuses when the checkout moved, or the program is gone, a link, or writable by anyone else (for a symlinked virtualenv interpreter such as `.venv/bin/python`, wrap it in a regular owner-only executable shim script). Ctrl-C, closing the terminal or ending `serve` stops the run, and the agent learns its request did not run. For a complete JSON example of how a container agent calls `bus_connections`, `bus_request` (`operation = "service.run"`, `resource = "run"`), and `bus_request_status`, see [container vs host capabilities and local services](container-vs-host.md#calling-a-host-service-from-inside-a-container-with-bus_request).
 
 A service that needs a database gets its credential through `uses`. The broker puts `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` and `PGPASSWORD` into that run's environment alone, never into a file, a log or an agent. A `uses` that names more than one connection, or one that is not an enabled database, is declined before the run starts. The agent needs no grant on that database, because its grant is the service's. The worked case is [the database cookbook](../../examples/database-without-the-password/README.md).
 
 ## A browser of this Mac
+
+To let an agent use your Mac's own Chrome, Firefox, or Safari browser (with your existing logins, cookies, and Mac network, or a fresh profile), register a browser connection and serve it from Terminal:
 
 ```bash
 dockingbird connect chrome --browser chrome

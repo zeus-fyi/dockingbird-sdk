@@ -171,6 +171,8 @@ The other commands take little. `dockingbird connections [NAME]` lists connectio
 
 ## Steps
 
+### Connect a local folder (read-only or read-write)
+
 1. Record a folder of this computer. Dockingbird refuses a link, the root of the disk and its own folder.
 
    ```bash

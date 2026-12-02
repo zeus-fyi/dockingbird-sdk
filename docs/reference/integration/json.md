@@ -14,7 +14,14 @@ commands:
 
 # The `--json` envelope
 
-Give `--json` before any command and Dockingbird prints each message as a single line of JSON, which this page calls an envelope.
+Give `--json` before any command and Dockingbird prints each message as a single line of JSON (**NDJSON — newline-delimited JSON**, one JSON object per line), which this page calls an envelope.
+Commands such as `dockingbird --json status`, `dockingbird --json inbox`, and `dockingbird --json search` emit **multiple JSON lines**, not a single JSON array — piping them directly into `json.load(sys.stdin)` fails with `JSONDecodeError: Extra data`. Parse line by line instead:
+
+```bash
+dockingbird --json status | jq -s .
+dockingbird --json status | python3 -c 'import json, sys; rows = [json.loads(line) for line in sys.stdin if line.strip()]; print(len(rows))'
+```
+
 Six keys make up an envelope.
 A script that reads three of them, the id, the fields and the exit code, keeps working when a release rewords a message.
 

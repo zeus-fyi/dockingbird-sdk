@@ -210,6 +210,29 @@ class SearchIndexTest(unittest.TestCase):
         prose = search._join_section_parts(["First paragraph.", "Second paragraph."])
         self.assertEqual(prose, "First paragraph.\n\nSecond paragraph.")
 
+    def test_single_word_prose_id_does_not_force_catalogue_first(self) -> None:
+        self.assertFalse(self.index.names_id(["how", "pick", "stopped", "agent"], "how do I pick up a stopped agent"))
+        self.assertTrue(self.index.names_id(["stopped"], "stopped"))
+        self.assertTrue(self.index.names_id(["why", "stopped"], "why did STOPPED appear"))
+        self.assertTrue(self.index.names_id(["why", "host_overloaded"], "why HOST_OVERLOADED"))
+
+    def test_short_acronyms_and_valid_words_not_corrupted_by_spellcheck(self) -> None:
+        words, notes = self.index.correct(search.tokenize("run local MLX GPU models"))
+        self.assertIn("mlx", words)
+        self.assertIn("gpu", words)
+        self.assertEqual(notes, [])
+        words2, notes2 = self.index.correct(search.tokenize("extract multiple positional files"))
+        self.assertNotIn("exact", words2)
+        self.assertIn("multiple", words2)
+        self.assertIn("positional", words2)
+        self.assertFalse(any("exact" in n or "multiplier" in n or "position" in n for n in notes2))
+
+    def test_exact_id_beats_unrelated_compounds(self) -> None:
+        results, _ = self.index.search("why is dockingbird start refused with HOST_OVERLOADED", top=3)
+        self.assertGreaterEqual(len(results), 1)
+        self.assertEqual(results[0]["path"], "docs/troubleshooting.md")
+        self.assertEqual(results[0]["anchor"], "host_overloaded")
+
 
 if __name__ == "__main__":
     unittest.main()
