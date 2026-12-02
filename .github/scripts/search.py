@@ -37,6 +37,7 @@ import gzip
 import json
 import math
 import sys
+import types
 from pathlib import Path
 
 AUDIENCES = ("first-day", "daily", "integrator", "team-admin")
@@ -68,16 +69,29 @@ STOP_WORDS = frozenset({
 })
 
 # Small cross-stem synonym table for terms that do not share a morphological stem.
-QUERY_ALIASES = {
+QUERY_ALIASES = types.MappingProxyType({
     "ack": ("acknowledge",),
     "acknowledg": ("ack",),
     "wipe": ("clean",),
     "quota": ("limit",),
     "proxi": ("gateway",),
     "auth": ("login",),
-}
+})
 
 _VOWELS = frozenset("aeiou")
+
+
+def _join_section_parts(parts: list[str]) -> str:
+    """Rejoin section chunks without splitting Markdown tables across chunks."""
+    if not parts:
+        return ""
+    out = [parts[0]]
+    for nxt in parts[1:]:
+        prev_last = out[-1].rstrip().splitlines()[-1].lstrip() if out[-1].strip() else ""
+        next_first = nxt.lstrip().splitlines()[0].lstrip() if nxt.strip() else ""
+        sep = "\n" if prev_last.startswith("|") and next_first.startswith("|") else "\n\n"
+        out.append(sep + nxt)
+    return "".join(out)
 
 
 def _is_alnum_ascii(ch: str) -> bool:
@@ -342,7 +356,7 @@ class Index:
             "heading": first_chunk["heading"],
             "audience": first_chunk.get("audience", ""),
             "first": first_chunk["first"],
-            "text": "\n\n".join(parts),
+            "text": _join_section_parts(parts),
             "commands": sorted({v for i in indices for v in self.chunks[i].get("commands", ())}),
             "flags": sorted({v for i in indices for v in self.chunks[i].get("flags", ())}),
             "ids": sorted({v for i in indices for v in self.chunks[i].get("ids", ())}),
@@ -498,12 +512,19 @@ class Index:
 
     def search(self, query: str, audience: str | None = None, top: int = 10, *, include_text: bool = False):
         """The top sections for a query, as dicts, and the spelling notes."""
-        words, notes = self.correct(tokenize(query))
+        if top <= 0:
+            return [], []
+        tokens = tokenize(query)
+        if not tokens:
+            return [], []
+        words, notes = self.correct(tokens)
         catalogue_first = self.names_id(words)
         scores = self.bm25(words)
         phrases = []
         if len(query.split()) >= PHRASE_MIN_WORDS:
-            phrases = list(dict.fromkeys([fold(query), " ".join(words)]))
+            phrases = [
+                p for p in dict.fromkeys([fold(query), " ".join(words)]) if p
+            ]
         phrase_hits = {c for c in range(len(self.chunks)) for p in phrases if self.holds(c, p)}
         ranked = []
         for c in set(scores) | phrase_hits:
@@ -600,11 +621,14 @@ def parse_args(argv: list[str]):
         i += 1
     if not words and not options["--section"]:
         usage_error("give the words to search for or --section PATH#ANCHOR")
+    if words and options["--section"]:
+        usage_error("--section cannot be combined with query words")
     if options["--audience"] is not None and options["--audience"] not in AUDIENCES:
         usage_error(f"--audience is one of {', '.join(AUDIENCES)}")
     if options["--format"] not in FORMATS:
         usage_error(f"--format is one of {', '.join(FORMATS)}")
-    if not options["--top"].isdigit() or int(options["--top"]) < 1:
+    raw_top = options["--top"]
+    if not (raw_top.isascii() and raw_top.isdigit()) or int(raw_top) < 1:
         usage_error("--top is a whole number of 1 or more")
     return (
         " ".join(words),

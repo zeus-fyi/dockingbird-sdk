@@ -57,7 +57,7 @@ BLOCKQUOTE = "> Part of the Dockingbird customer docs. The index for agents is [
 DOMAINS = (
     ("install", "install, Docker, licensing and the command line", "first-day",
      "installing, Docker, the license and typing a command", ("LICENSE DOCKER BUILD IMAGE CODE SETUP SETTING SETTINGS "
-     "DOCKINGBIRD LOGS UNKNOWN UNEXPECTED OPTION OPTIONS MISSING HELP NOT INTERNAL NATIVE COORDINATOR")),
+     "DOCKINGBIRD LOGS UNKNOWN UNEXPECTED OPTION OPTIONS MISSING HELP NOT INTERNAL NATIVE COORDINATOR DOCS ASK")),
     ("homes", "homes, checkouts and toolchains", "daily", ("Dockingbird homes, your checkout and its branches, "
      "init, toolchains, project rules and trust"), ("HOME HOMES REPO REPOS BRANCH DETACHED EMPTY LINK TREE SUBMODULE "
      "WORKTREE INIT TOOL TOOLCHAIN DEPS ENV RULES TRUST TRUSTED NOTHING PROJECT")),

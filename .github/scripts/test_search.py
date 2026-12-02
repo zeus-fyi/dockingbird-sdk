@@ -2,6 +2,7 @@
 """Unit tests for .github/scripts/search.py (zero external deps, stdlib unittest)."""
 from __future__ import annotations
 
+import ast
 import gzip
 import importlib.util
 import io
@@ -23,9 +24,22 @@ _spec.loader.exec_module(search)
 
 class SearchHelpersTest(unittest.TestCase):
     def test_no_regex_import(self) -> None:
-        source = SEARCH_PATH.read_text(encoding="utf-8")
-        self.assertNotIn("import re\n", source)
-        self.assertNotIn("from re ", source)
+        tree = ast.parse(SEARCH_PATH.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    self.assertNotEqual(alias.name.split(".")[0], "re")
+            elif isinstance(node, ast.ImportFrom):
+                if node.module:
+                    self.assertNotEqual(node.module.split(".")[0], "re")
+            elif isinstance(node, ast.Call):
+                if (
+                    isinstance(node.func, ast.Name)
+                    and node.func.id == "__import__"
+                    and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                ):
+                    self.assertNotEqual(node.args[0].value, "re")
 
     def test_tokenize_preserves_flags_and_underscores(self) -> None:
         self.assertEqual(
@@ -130,6 +144,31 @@ class SearchIndexTest(unittest.TestCase):
             results, _ = loaded.search("--reply-required", top=1, include_text=True)
             self.assertEqual(len(results), 1)
             self.assertIn("--reply-required", results[0]["text"])
+
+    def test_non_ascii_and_punctuation_queries_return_no_results(self) -> None:
+        for query in ("??? !!! ...", "как отправить сообщение агенту", "   "):
+            results, notes = self.index.search(query, top=5)
+            self.assertEqual(results, [], msg=query)
+            self.assertEqual(notes, [], msg=query)
+
+    def test_non_positive_top_returns_empty(self) -> None:
+        results, notes = self.index.search("--reply-required", top=0)
+        self.assertEqual(results, [])
+        self.assertEqual(notes, [])
+
+    def test_cli_rejects_non_ascii_top_and_section_with_query(self) -> None:
+        with self.assertRaises(SystemExit) as ctx_top:
+            search.parse_args(["--top", "²", "sync"])
+        self.assertEqual(ctx_top.exception.code, 2)
+        with self.assertRaises(SystemExit) as ctx_sec:
+            search.parse_args(["--section", "README.md#dockingbird", "extra"])
+        self.assertEqual(ctx_sec.exception.code, 2)
+
+    def test_join_section_parts_preserves_markdown_tables(self) -> None:
+        joined = search._join_section_parts(["| a | b |\n| --- | --- |", "| 1 | 2 |"])
+        self.assertEqual(joined, "| a | b |\n| --- | --- |\n| 1 | 2 |")
+        prose = search._join_section_parts(["First paragraph.", "Second paragraph."])
+        self.assertEqual(prose, "First paragraph.\n\nSecond paragraph.")
 
 
 if __name__ == "__main__":
