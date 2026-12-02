@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting index: the bus"
-summary: "The 78 message ids about tasks on the bus: send, wait, the inbox, read, questions and results, each with when it appears."
+summary: "The 80 message ids about tasks on the bus: send, wait, the inbox, read, questions and results, each with when it appears."
 audience: daily
 commands: []
 ---
@@ -9,7 +9,7 @@ commands: []
 
 # Troubleshooting index: the bus
 
-Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 78 ids about tasks on the bus: send, wait, the inbox, read, questions and results.
+Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 80 ids about tasks on the bus: send, wait, the inbox, read, questions and results.
 
 | Id | When it appears |
 |---|---|
@@ -85,7 +85,9 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`EXPECTATIONS`](../troubleshooting.md#expectations) | You ran `dockingbird expect --list`: one line per expectation of yours, open ones, or every state with `--closed`, newest first. |
 | [`EXPECTATION_WITHDRAWN`](../troubleshooting.md#expectation_withdrawn) | You ran `dockingbird expect --withdraw ID`: the open expectation is withdrawn and sends no alert. |
 | [`WAIT_DELIVERY`](../troubleshooting.md#wait_delivery) | You ran `dockingbird wait` and a message you hadn't seen yet was waiting, or arrived while it waited, wherever it sorts in your inbox. |
-| [`WAIT_TIMED_OUT`](../troubleshooting.md#wait_timed_out) | You ran `dockingbird wait` and no message you hadn't seen arrived before its time ran out. |
+| [`WAIT_TIMED_OUT`](../troubleshooting.md#wait_timed_out) | You ran `dockingbird wait` and no matching message you hadn't seen arrived before its time ran out (exit 0 for a plain wait, 124 for a filtered or `--until` wait). |
+| [`WAIT_TURN_IDLE`](../troubleshooting.md#wait_turn_idle) | You ran `dockingbird wait NAME --until done` and the agent finished its turn without sending a matching bus message. |
+| [`WAIT_TURN_FAILED`](../troubleshooting.md#wait_turn_failed) | You ran `dockingbird wait NAME --until done` and the agent's turn ended failed or exited without sending a matching bus message. |
 | [`WAIT_ENDED`](../troubleshooting.md#wait_ended) | You ran `dockingbird wait NAME` for an agent that has stopped, or it stopped while you waited, and its work is kept, so nothing new comes from it until it is continued with the command the line names. |
 | [`RESULTS_WRITTEN`](../troubleshooting.md#results_written) | You ran `dockingbird results`: each line is one file it saved from the agent's task thread, with the file's type. |
 | [`RESULTS_NONE`](../troubleshooting.md#results_none) | You ran `dockingbird results` and the agent's task thread has no attached files yet. |
