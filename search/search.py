@@ -21,10 +21,11 @@ The ranking rules, in the order they apply:
    the text 1. "-" and "_" stay inside a word, and ids and tool names are also indexed split at "_". Flags and
    commands count where a bash block shows them; a mention in the text is plain text. A command is indexed whole
    and by its subcommand, the word after "dockingbird", so "sync" matches "dockingbird sync" and "install" does not
-   match "dockingbird mcp install". Natural-language question stop words are dropped when content words are present,
-   morphological siblings (reply/replies/replied, requires/required) match at reduced weight, and compound flags or
-   tool names whose parts all appear in the query (e.g. "requires" + "reply" -> "--reply-required", "reply_required")
-   are automatically expanded from the index vocabulary. --audience doubles the score of sections for that reader.
+   match "dockingbird mcp install". Natural-language question stop words are down-weighted (0.35) when content words
+   are present, morphological siblings (reply/replies/replied, requires/required) match at reduced weight, and compound
+   flags or tool names whose parts all appear in the query (e.g. "requires" + "reply" -> "--reply-required",
+   "reply_required") are automatically expanded from the index vocabulary. --audience doubles the score of sections for
+   that reader.
 5. Ties go to page order in docs/manifest.json, then to the section's place on its page. A long section cut into
    several chunks is listed once, at its best chunk.
 
@@ -33,11 +34,11 @@ The workflow copies this file to search/search.py on every run; build_index.py i
 """
 from __future__ import annotations
 
-import gzip
 import json
 import math
 import sys
 import types
+import zlib
 from pathlib import Path
 
 AUDIENCES = ("first-day", "daily", "integrator", "team-admin")
@@ -51,9 +52,32 @@ STEM_WEIGHT = 0.5
 COMPOUND_WEIGHT = 0.85
 ALIAS_WEIGHT = 0.5
 K1, B = 1.2, 0.75
+BM25_IDF_SMOOTHING = 0.5
 PHRASE_MIN_WORDS = 3
+PLACEHOLDER_MIN_LITERALS = 2
+ID_MIN_WORDS = 2
+COMMAND_GRAM_MIN_WORDS = 2
+COMMAND_GRAM_MAX_WORDS = 4
+STEM_MIN_LEN = 4
+STEM_LONG_SUFFIX_LEN = 5
+STEM_ING_MIN_LEN = 6
+STEM_DOUBLE_MIN_LEN = 3
+COMPOUND_MIN_PART_LEN = 2
+COMPOUND_MIN_PARTS = 2
+SPELL_ONE_EDIT = 1
+SPELL_TWO_EDITS = 2
+SPELL_SKIP_MAX_LEN = 2
+SPELL_SHORT_MAX_LEN = 5
+DEFAULT_TOP = 10
+MIN_TOP = 1
+MAX_TOP = 100
+MAX_TOP_DIGITS = 4
 FIRST_LINE_CHARS = 160
 SCHEMA = 1
+GZIP_WBITS = 31
+READ_BLOCK_BYTES = 65536
+MAX_INDEX_DECOMPRESSED_BYTES = 32 * 1024 * 1024
+MAX_CHUNKS_DECOMPRESSED_BYTES = 64 * 1024 * 1024
 USAGE = (
     'usage: search.py "words" [--audience first-day|daily|integrator|team-admin] '
     '[--top N] [--format list|full|json] [--section PATH#ANCHOR] [--index PATH]'
@@ -95,6 +119,7 @@ def _join_section_parts(parts: list[str]) -> str:
 
 
 def _is_alnum_ascii(ch: str) -> bool:
+    """True when ch is a lower-case ASCII letter or ASCII digit."""
     return ("a" <= ch <= "z") or ("0" <= ch <= "9")
 
 
@@ -131,26 +156,26 @@ def tokenize(text: str) -> list[str]:
 
 def stem(word: str) -> str:
     """Lightweight deterministic English suffix normalizer for plain alphabetic words."""
-    if not word or not word.isascii() or not word.isalpha() or len(word) < 4:
+    if not word or not word.isascii() or not word.isalpha() or len(word) < STEM_MIN_LEN:
         return word
     w = word
-    if len(w) >= 5 and w.endswith(("ies", "ied")):
+    if len(w) >= STEM_LONG_SUFFIX_LEN and w.endswith(("ies", "ied")):
         w = w[:-3] + "y"
-    elif len(w) >= 6 and w.endswith("ing"):
+    elif len(w) >= STEM_ING_MIN_LEN and w.endswith("ing"):
         w = w[:-3]
-        if len(w) >= 3 and w[-1] == w[-2] and w[-1] not in ("l", "s", "z"):
+        if len(w) >= STEM_DOUBLE_MIN_LEN and w[-1] == w[-2] and w[-1] not in ("l", "s", "z"):
             w = w[:-1]
-    elif len(w) >= 5 and w.endswith("ed"):
+    elif len(w) >= STEM_LONG_SUFFIX_LEN and w.endswith("ed"):
         w = w[:-2]
-        if len(w) >= 3 and w[-1] == w[-2] and w[-1] not in ("l", "s", "z"):
+        if len(w) >= STEM_DOUBLE_MIN_LEN and w[-1] == w[-2] and w[-1] not in ("l", "s", "z"):
             w = w[:-1]
-    elif len(w) >= 5 and w.endswith(("ches", "shes", "sses", "xes", "zes")):
+    elif len(w) >= STEM_LONG_SUFFIX_LEN and w.endswith(("ches", "shes", "sses", "xes", "zes")):
         w = w[:-2]
-    elif len(w) >= 4 and w.endswith("s") and not w.endswith(("ss", "us", "is")):
+    elif len(w) >= STEM_MIN_LEN and w.endswith("s") and not w.endswith(("ss", "us", "is")):
         w = w[:-1]
-    if len(w) >= 5 and w.endswith("e") and w[-2] not in _VOWELS:
+    if len(w) >= STEM_LONG_SUFFIX_LEN and w.endswith("e") and w[-2] not in _VOWELS:
         w = w[:-1]
-    if len(w) >= 4 and w.endswith("y") and w[-2] not in _VOWELS:
+    if len(w) >= STEM_MIN_LEN and w.endswith("y") and w[-2] not in _VOWELS:
         w = w[:-1] + "i"
     return w
 
@@ -166,7 +191,10 @@ def command_grams(words: list[str]) -> list[str]:
     grams: list[str] = []
     for i, word in enumerate(words):
         if word == "dockingbird":
-            grams.extend(" ".join(words[i:j]) for j in range(i + 2, min(i + 4, len(words)) + 1))
+            grams.extend(
+                " ".join(words[i:j])
+                for j in range(i + COMMAND_GRAM_MIN_WORDS, min(i + COMMAND_GRAM_MAX_WORDS, len(words)) + 1)
+            )
     return grams
 
 
@@ -229,23 +257,24 @@ def _parse_placeholder_word(word: str) -> list[tuple]:
 
 
 def _match_parts(parts: tuple[str, ...], candidate: str) -> bool:
+    """True when candidate matches literal parts separated by non-empty placeholder gaps."""
     if not candidate.startswith(parts[0]) or not candidate.endswith(parts[-1]):
         return False
     pos = len(parts[0])
     limit = len(candidate) - len(parts[-1])
-    if pos > limit:
+    if pos >= limit:
         return False
     for middle in parts[1:-1]:
         if not middle:
             pos += 1
-            if pos > limit:
+            if pos >= limit:
                 return False
             continue
-        found = candidate.find(middle, pos, limit)
+        found = candidate.find(middle, pos + 1, limit)
         if found == -1:
             return False
         pos = found + len(middle)
-    return pos <= limit
+    return pos < limit
 
 
 def pattern_words(text: str) -> list[tuple]:
@@ -280,16 +309,21 @@ def _compound_parts(term: str) -> frozenset[str]:
     if "-" not in core and "_" not in core:
         return frozenset()
     raw_parts = core.replace("_", "-").split("-")
-    parts = [stem(p) for p in raw_parts if len(p) >= 2 and p not in STOP_WORDS]
-    return frozenset(parts) if len(parts) >= 2 else frozenset()
+    parts = [stem(p) for p in raw_parts if len(p) >= COMPOUND_MIN_PART_LEN and p not in STOP_WORDS]
+    return frozenset(parts) if len(parts) >= COMPOUND_MIN_PARTS else frozenset()
 
 
 class Index:
     """The BM25 index of build_index.py joined with its chunks, with postings built at load."""
 
     def __init__(self, data: dict, chunks: list[dict]):
-        if data.get("schema") != SCHEMA:
-            raise ValueError(f"index schema {data.get('schema')!r}; this search.py reads schema {SCHEMA}")
+        if not isinstance(data, dict) or not isinstance(chunks, list):
+            raise ValueError("index.json.gz and chunks.jsonl must contain JSON objects")
+        schema = data.get("schema")
+        if type(schema) is not int or schema != SCHEMA:
+            raise ValueError(f"index schema {schema!r}; this search.py reads schema {SCHEMA}")
+        if not all(isinstance(c, dict) for c in data["chunks"]) or not all(isinstance(c, dict) for c in chunks):
+            raise ValueError("each index and chunk record must be a JSON object")
         if [c["chunk_id"] for c in data["chunks"]] != [c["chunk_id"] for c in chunks]:
             raise ValueError("index.json.gz and chunks.jsonl come from different builds; run build_index.py again")
         self.chunks = [chunk | entry for chunk, entry in zip(chunks, data["chunks"])]
@@ -310,7 +344,7 @@ class Index:
         for term in self.vocab:
             if " " in term:
                 continue
-            if term.isascii() and term.isalpha() and len(term) >= 4:
+            if term.isascii() and term.isalpha() and len(term) >= STEM_MIN_LEN:
                 self.by_stem.setdefault(stem(term), []).append(term)
         self.postings: dict[int, list[tuple[int, str, int]]] = {}
         self.lengths: list[dict[str, int]] = []
@@ -368,7 +402,7 @@ class Index:
         out, notes = [], []
         for word in words:
             core = word.lstrip("-")
-            if word in self.term or len(core) <= 2 or any(char.isdigit() for char in word):
+            if word in self.term or len(core) <= SPELL_SKIP_MAX_LEN or any(char.isdigit() for char in word):
                 out.append(word)
                 continue
             if word.isascii() and word.isalpha():
@@ -376,8 +410,8 @@ class Index:
                 if siblings:
                     close = None
                     for sib in siblings:
-                        d = distance(word, sib, 1)
-                        if d <= 1:
+                        d = distance(word, sib, SPELL_ONE_EDIT)
+                        if d <= SPELL_ONE_EDIT:
                             n = self.term[sib]
                             if close is None or (d, -self.df[n], sib) < close:
                                 close = (d, -self.df[n], sib)
@@ -387,7 +421,7 @@ class Index:
                     else:
                         out.append(word)
                     continue
-            limit = 1 if len(core) <= 5 else 2
+            limit = SPELL_ONE_EDIT if len(core) <= SPELL_SHORT_MAX_LEN else SPELL_TWO_EDITS
             best = None
             for n, term in enumerate(self.vocab):
                 if " " not in term:
@@ -406,13 +440,14 @@ class Index:
         """True when a word is an id, or two or more words joined by '_' spell an id whole or without its prefix."""
         if any(word in self.ids for word in words):
             return True
-        return len(words) >= 2 and "_".join(words) in self.id_forms
+        return len(words) >= ID_MIN_WORDS and "_".join(words) in self.id_forms
 
     def _score_term(self, term: str, *, prose_only: bool = False) -> dict[int, float]:
+        """Field-boosted BM25 contributions for one vocabulary term across matching chunks."""
         n = self.term.get(term)
         if n is None:
             return {}
-        idf = math.log(1 + (len(self.chunks) - self.df[n] + 0.5) / (self.df[n] + 0.5))
+        idf = math.log(1 + (len(self.chunks) - self.df[n] + BM25_IDF_SMOOTHING) / (self.df[n] + BM25_IDF_SMOOTHING))
         out: dict[int, float] = {}
         for c, field, tf in self.postings.get(n, ()):
             if prose_only and field not in ("body", "heading"):
@@ -433,7 +468,7 @@ class Index:
         stem_groups: dict[str, list[tuple[str, float, bool]]] = {}
         seen_exact = set(base_terms)
         for term in base_terms:
-            key = stem(term) if (term.isascii() and term.isalpha() and len(term) >= 4) else f"={term}"
+            key = stem(term) if (term.isascii() and term.isalpha() and len(term) >= STEM_MIN_LEN) else f"={term}"
             group = stem_groups.setdefault(key, [])
             group.append((term, EXACT_WEIGHT, False))
             if not key.startswith("="):
@@ -462,10 +497,10 @@ class Index:
                     scores[c] = scores.get(c, 0.0) + val * STOP_WEIGHT
 
         # Automatic vocabulary-driven expansion for flags / tools / ids whose parts all appear in the query.
-        query_stems = {stem(w) for w in active if len(w) >= 2}
+        query_stems = {stem(w) for w in active if len(w) >= COMPOUND_MIN_PART_LEN}
         for s in list(query_stems):
             query_stems.update(stem(a) for a in QUERY_ALIASES.get(s, ()))
-        if len(query_stems) >= 2:
+        if len(query_stems) >= COMPOUND_MIN_PARTS:
             for cparts, cterm in self.compounds:
                 if cterm not in seen_exact and cparts <= query_stems:
                     for c, val in self._score_term(cterm).items():
@@ -481,7 +516,7 @@ class Index:
         if phrase in hay:
             return True
         query = phrase.split()
-        if "{" not in hay or sum(1 for word in query if word in hay) < 2:
+        if "{" not in hay or sum(1 for word in query if word in hay) < PLACEHOLDER_MIN_LITERALS:
             return False
         if c not in self.patterns:
             self.patterns[c] = pattern_words(hay)
@@ -506,11 +541,18 @@ class Index:
                 if not ok:
                     break
             else:
-                if literal >= 2:
+                if literal >= PLACEHOLDER_MIN_LITERALS:
                     return True
         return False
 
-    def search(self, query: str, audience: str | None = None, top: int = 10, *, include_text: bool = False):
+    def search(
+        self,
+        query: str,
+        audience: str | None = None,
+        top: int = DEFAULT_TOP,
+        *,
+        include_text: bool = False,
+    ) -> tuple[list[dict], list[str]]:
         """The top sections for a query, as dicts, and the spelling notes."""
         if top <= 0:
             return [], []
@@ -523,7 +565,9 @@ class Index:
         phrases = []
         if len(query.split()) >= PHRASE_MIN_WORDS:
             phrases = [
-                p for p in dict.fromkeys([fold(query), " ".join(words)]) if p
+                p
+                for p in dict.fromkeys([fold(query), " ".join(words)])
+                if len(p.split()) >= PHRASE_MIN_WORDS
             ]
         phrase_hits = {c for c in range(len(self.chunks)) for p in phrases if self.holds(c, p)}
         ranked = []
@@ -544,13 +588,14 @@ class Index:
             if key in listed:
                 continue  # a later chunk of a section already listed: one link per section
             listed.add(key)
+            first_idx = self.sections[key][0]
             item = {
                 "path": chunk["path"],
                 "anchor": chunk["anchor"],
                 "heading": chunk["heading"],
                 "score": score,
                 "phrase": phrase,
-                "first": chunk["first"],
+                "first": self.chunks[first_idx]["first"],
             }
             if include_text:
                 full = self.section(chunk["path"], chunk["anchor"])
@@ -568,6 +613,7 @@ class Index:
 
 
 def _chunks_path_for(index_path: Path, chunks_path: Path | None) -> Path:
+    """Resolve the chunks file beside index_path unless explicitly provided."""
     if chunks_path is not None:
         return Path(chunks_path)
     plain = index_path.with_name("chunks.jsonl")
@@ -579,15 +625,67 @@ def _chunks_path_for(index_path: Path, chunks_path: Path | None) -> Path:
     return plain
 
 
+def _read_gzip_bounded(path: Path, max_bytes: int) -> bytes:
+    """Decompress a gzip file up to max_bytes, refusing truncated or oversized payloads."""
+    raw = path.read_bytes()
+    decompressor = zlib.decompressobj(GZIP_WBITS)
+    pieces: list[bytes] = []
+    total = 0
+    pos = 0
+    while pos < len(raw):
+        remaining = max_bytes - total
+        if remaining <= 0:
+            raise ValueError(f"{path.name} exceeds {max_bytes}-byte decompressed limit")
+        block = raw[pos : pos + READ_BLOCK_BYTES]
+        pos += len(block)
+        chunk = decompressor.decompress(block, remaining + 1)
+        total += len(chunk)
+        if total > max_bytes or decompressor.unconsumed_tail:
+            raise ValueError(f"{path.name} exceeds {max_bytes}-byte decompressed limit")
+        pieces.append(chunk)
+        if decompressor.eof:
+            if decompressor.unused_data or pos < len(raw):
+                extra = decompressor.unused_data + raw[pos:]
+                if extra.strip(b"\x00"):
+                    decompressor = zlib.decompressobj(GZIP_WBITS)
+                    raw = extra
+                    pos = 0
+                    continue
+            break
+    if not decompressor.eof:
+        raise EOFError(f"{path.name} ended before gzip stream end")
+    tail = decompressor.flush(max_bytes - total + 1)
+    total += len(tail)
+    if total > max_bytes:
+        raise ValueError(f"{path.name} exceeds {max_bytes}-byte decompressed limit")
+    pieces.append(tail)
+    return b"".join(pieces)
+
+
+def _read_plain_bounded(path: Path, max_bytes: int) -> bytes:
+    """Read an uncompressed file up to max_bytes."""
+    size = path.stat().st_size
+    if size > max_bytes:
+        raise ValueError(f"{path.name} exceeds {max_bytes}-byte limit")
+    raw = path.read_bytes()
+    if len(raw) > max_bytes:
+        raise ValueError(f"{path.name} exceeds {max_bytes}-byte limit")
+    return raw
+
+
 def load(index_path: str | Path, chunks_path: str | Path | None = None) -> Index:
     """The index and its chunks; reads chunks.jsonl or chunks.jsonl.gz beside the index unless named."""
     index_path = Path(index_path)
     resolved_chunks = _chunks_path_for(index_path, Path(chunks_path) if chunks_path else None)
-    with gzip.open(index_path, "rt", encoding="utf-8") as handle:
-        data = json.load(handle)
-    opener = gzip.open if resolved_chunks.suffix == ".gz" else open
-    with opener(resolved_chunks, "rt", encoding="utf-8") as handle:
-        return Index(data, [json.loads(line) for line in handle if line.strip()])
+    index_bytes = _read_gzip_bounded(index_path, MAX_INDEX_DECOMPRESSED_BYTES)
+    data = json.loads(index_bytes.decode("utf-8"))
+    chunks_bytes = (
+        _read_gzip_bounded(resolved_chunks, MAX_CHUNKS_DECOMPRESSED_BYTES)
+        if resolved_chunks.suffix == ".gz"
+        else _read_plain_bounded(resolved_chunks, MAX_CHUNKS_DECOMPRESSED_BYTES)
+    )
+    chunks_text = chunks_bytes.decode("utf-8")
+    return Index(data, [json.loads(line) for line in chunks_text.split("\n") if line.strip()])
 
 
 def usage_error(message: str) -> None:
@@ -596,16 +694,18 @@ def usage_error(message: str) -> None:
     raise SystemExit(2)
 
 
-def parse_args(argv: list[str]):
+def parse_args(argv: list[str]) -> tuple[str, str | None, int, str, str | None, Path]:
     """Options anywhere; every other word is the query, so a query may start with '--' (search.py --release)."""
-    options = {
+    options: dict[str, str | None] = {
         "--audience": None,
-        "--top": "10",
+        "--top": str(DEFAULT_TOP),
         "--format": "list",
         "--section": None,
         "--index": str(Path(__file__).resolve().with_name("index.json.gz")),
     }
-    words, i = [], 0
+    given: set[str] = set()
+    words: list[str] = []
+    i = 0
     while i < len(argv):
         arg = argv[i]
         if arg in ("-h", "--help"):
@@ -615,36 +715,62 @@ def parse_args(argv: list[str]):
             if i + 1 >= len(argv):
                 usage_error(f"{arg} needs a value")
             options[arg] = argv[i + 1]
+            given.add(arg)
             i += 2
             continue
         words.append(arg)
         i += 1
     if not words and not options["--section"]:
         usage_error("give the words to search for or --section PATH#ANCHOR")
-    if words and options["--section"]:
-        usage_error("--section cannot be combined with query words")
+    if options["--section"]:
+        if words:
+            usage_error("--section cannot be combined with query words")
+        if "--audience" in given:
+            usage_error("--section cannot be combined with --audience")
+        if "--top" in given:
+            usage_error("--section cannot be combined with --top")
+        if "--format" not in given:
+            options["--format"] = "full"
+        elif options["--format"] == "list":
+            usage_error("--section cannot be combined with --format list")
     if options["--audience"] is not None and options["--audience"] not in AUDIENCES:
         usage_error(f"--audience is one of {', '.join(AUDIENCES)}")
-    if options["--format"] not in FORMATS:
+    fmt = options["--format"] or "list"
+    if fmt not in FORMATS:
         usage_error(f"--format is one of {', '.join(FORMATS)}")
-    raw_top = options["--top"]
-    if not (raw_top.isascii() and raw_top.isdigit()) or int(raw_top) < 1:
-        usage_error("--top is a whole number of 1 or more")
+    raw_top = options["--top"] or ""
+    if (
+        not (raw_top.isascii() and raw_top.isdigit())
+        or len(raw_top) > MAX_TOP_DIGITS
+        or not (MIN_TOP <= int(raw_top) <= MAX_TOP)
+    ):
+        usage_error(f"--top is a whole number from {MIN_TOP} to {MAX_TOP}")
     return (
         " ".join(words),
         options["--audience"],
-        int(options["--top"]),
-        options["--format"],
+        int(raw_top),
+        fmt,
         options["--section"],
-        Path(options["--index"]),
+        Path(options["--index"] or ""),
     )
 
 
 def _format_where(item: dict) -> str:
+    """Format a result or section's path and optional anchor."""
     return item["path"] + ("#" + item["anchor"] if item["anchor"] else "")
 
 
+def _sanitize_terminal(text: str) -> str:
+    """Strip ASCII and C1 control characters (except newline and tab) before printing."""
+    return "".join(
+        ch
+        for ch in text
+        if ch in ("\n", "\t") or (ord(ch) >= 0x20 and not (0x7F <= ord(ch) <= 0x9F))
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
+    """CLI entry point returning 0 on match, 1 on no match, and 2 on invalid input or index."""
     query, audience, top, fmt, section_ref, index_path = parse_args(sys.argv[1:] if argv is None else argv)
     chunks_path = _chunks_path_for(index_path, None)
     for needed in (index_path, chunks_path):
@@ -653,7 +779,17 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     try:
         index = load(index_path, chunks_path)
-    except (OSError, ValueError) as error:
+    except (
+        OSError,
+        EOFError,
+        zlib.error,
+        UnicodeDecodeError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        RecursionError,
+    ) as error:
         print(f"search.py: {error}; build it again with python3 .github/scripts/build_index.py", file=sys.stderr)
         return 2
 
@@ -661,13 +797,13 @@ def main(argv: list[str] | None = None) -> int:
         path, _, anchor = section_ref.partition("#")
         sec = index.section(path, anchor)
         if sec is None:
-            print(f"no section {section_ref}", file=sys.stderr)
+            print(f"no section {_sanitize_terminal(section_ref)}", file=sys.stderr)
             return 1
         if fmt == "json":
             print(json.dumps(sec, indent=2))
         else:
-            print(f"{sec['heading']}  ({_format_where(sec)})\n")
-            print(sec["text"])
+            print(f"{_sanitize_terminal(sec['heading'])}  ({_sanitize_terminal(_format_where(sec))})\n")
+            print(_sanitize_terminal(sec["text"]))
         return 0
 
     include_text = fmt in ("full", "json")
@@ -676,26 +812,29 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"query": query, "notes": notes, "results": results}, indent=2))
         return 0 if results else 1
     for note in notes:
-        print(note)
+        print(_sanitize_terminal(note))
     if not results:
         print("no results")
         return 1
     if fmt == "full":
         best = results[0]
-        print(f"{best['heading']}  ({_format_where(best)}, score {best['score']:.2f})\n")
-        print(best["text"])
+        print(f"{_sanitize_terminal(best['heading'])}  ({_sanitize_terminal(_format_where(best))}, score {best['score']:.2f})\n")
+        print(_sanitize_terminal(best["text"]))
         if len(results) > 1:
             print("\nAlso relevant:")
             for n, result in enumerate(results[1:], 2):
-                print(f"  {n}. {_format_where(result)}  score {result['score']:.2f}  —  {result['heading']}")
+                print(
+                    f"  {n}. {_sanitize_terminal(_format_where(result))}"
+                    f"  score {result['score']:.2f}  —  {_sanitize_terminal(result['heading'])}"
+                )
         return 0
     for n, result in enumerate(results, 1):
-        where = _format_where(result)
-        first = result["first"]
+        where = _sanitize_terminal(_format_where(result))
+        first = _sanitize_terminal(result["first"])
         if len(first) > FIRST_LINE_CHARS:
             first = first[:FIRST_LINE_CHARS - 3].rstrip() + "..."
         print(f"{n}. {where}  score {result['score']:.2f}{' (phrase)' if result['phrase'] else ''}")
-        print(f"   {result['heading']}")
+        print(f"   {_sanitize_terminal(result['heading'])}")
         if first:
             print(f"   {first}")
     return 0

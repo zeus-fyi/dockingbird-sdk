@@ -1,17 +1,30 @@
 ---
 title: Search the docs
-summary: Search these docs from a clone with one Python command, offline, and see how it ranks what it finds.
+summary: Search these docs offline with dockingbird docs, dockingbird ask, or search/search.py, and see how results are ranked.
 audience: daily
-commands: []
+commands: [docs, ask]
 ---
 
 > Part of the Dockingbird customer docs. The index for agents is [llms.txt](../llms.txt).
 
 # Search the docs
 
-`search/search.py` searches every page of these docs on your own computer. It reads two files from the `search/` folder and needs no network or package.
+Dockingbird bundles this documentation index inside the installed package so you and your agents can search offline with `dockingbird docs`, ask grounded natural-language questions with `dockingbird ask`, or run `search/search.py` directly from a clone.
 
-## Before you start
+## From the command line
+
+When Dockingbird is installed, run `dockingbird docs` or `dockingbird ask` from any directory with no clone or network required:
+
+```bash
+dockingbird docs "trust"
+dockingbird ask "how do I mark a checkout untrusted?"
+```
+
+- **`dockingbird docs`** prints the full top matching section plus related matches (`--list` prints ranked summaries instead; global `dockingbird --json docs ...` prints structured JSON). `--top N` takes `1` to `20` (default `5`), `--audience` boosts sections for one reader, and `--section PATH#ANCHOR` prints one section directly. Pass `--` before a flag query (for example, `dockingbird docs -- --json`) so Dockingbird does not parse it as a CLI flag.
+- **`dockingbird ask`** retrieves matching sections from the bundled index (`--top N` takes `1` to `12`, default `6`) and synthesizes a grounded answer citing `path#anchor`. `--provider` accepts `auto` (default), `anthropic`, `openai`, `gemini`, `claude`, `codex`, or `agy`; `--offline` skips synthesis and prints the retrieved sections directly. Under `--provider auto`, missing or unavailable providers fall back to the offline documentation output cleanly; explicit `--provider <name>` fails cleanly with exit 1 instead of silently switching providers.
+- Container agents on the bus get the same bundled index through the `bus_docs` MCP tool (`query` or `section`, `audience`, `top`).
+
+## Before you start (search/search.py from a clone)
 
 - `python3 --version` must print 3.9 or a later version.
 - Run the command from the root of a clone of this repository, where the `search/` folder is.
@@ -66,7 +79,7 @@ A rebuild overwrites these files, so change the pages and leave the files to the
 
 The build exits 1 and the workflow commits nothing when a page breaks a rule.
 It checks for missing front matter, links to missing files, unclosed code fences and ids the catalogue lacks.
-The file `search/queries.txt` pairs 30 queries with the page each one must find.
+The file `search/queries.txt` pairs 49 queries with the page each one must find.
 The workflow fails when one of those pages drops out of its query's top 3.
 
 ## How the search ranks
