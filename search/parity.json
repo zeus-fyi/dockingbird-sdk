@@ -1,0 +1,1997 @@
+{
+  "cases": [
+    {
+      "hits": [
+        {
+          "first": "When: You ran `dockingbird license activate`, and the license's seats already link every computer they admit: its seats times the computers each seat may link. The lines under it name the computers linked, each with its id; `dockingbird license activations --release ID` frees one, and then this computer can join.",
+          "location": "docs/troubleshooting.md#license_seats_full",
+          "phrase": false,
+          "score": 39.315293947876256
+        },
+        {
+          "first": "dockingbird license activate --label new-laptop",
+          "location": "examples/move-your-seat/README.md#2-activate-the-new-laptop",
+          "phrase": false,
+          "score": 37.2275833022616
+        },
+        {
+          "first": "No. A seat is one person, who may link up to three computers, so a colleague needs a seat of their own.",
+          "location": "docs/faq.md#can-my-colleague-use-my-key",
+          "phrase": false,
+          "score": 36.71604671645759
+        },
+        {
+          "first": "dockingbird license activate",
+          "location": "docs/quickstart.md#2-activate",
+          "phrase": false,
+          "score": 35.28120931528217
+        },
+        {
+          "first": "You change laptops, and the license already links three computers. The seat moves in four steps. The [cookbook](../../examples/move-your-seat/README.md) shows each one with its output.",
+          "location": "docs/guides/licensing.md#move-a-seat-to-a-new-laptop",
+          "phrase": false,
+          "score": 34.79365490310366
+        }
+      ],
+      "notes": [],
+      "query": "LICENSE_SEATS_FULL"
+    },
+    {
+      "hits": [
+        {
+          "first": "When: You ran `dockingbird license activate`, and the license's seats already link every computer they admit: its seats times the computers each seat may link. The lines under it name the computers linked, each with its id; `dockingbird license activations --release ID` frees one, and then this computer can join.",
+          "location": "docs/troubleshooting.md#license_seats_full",
+          "phrase": false,
+          "score": 47.53355435064956
+        },
+        {
+          "first": "When: Saving an agent's results would take its results folder past its limit, so that file was not saved; `--to` saves into a folder of your own, whatever is already in it. After `dockingbird read`, the file is one the agent attached to that message: make room in the folder and read the message again.",
+          "location": "docs/troubleshooting.md#results_full",
+          "phrase": false,
+          "score": 18.32572197284214
+        },
+        {
+          "first": "When: The first start on a branch copies its history to the agents' disk (Docker's virtual disk), and that disk ran out of room for it: the message shows the free space. Nothing was linked. Free space there (in Docker Desktop, Settings, Resources, or with `docker system prune`), then run the command again.",
+          "location": "docs/troubleshooting.md#repo_disk_full",
+          "phrase": false,
+          "score": 16.879259342372695
+        },
+        {
+          "first": "When: Sync ran out of disk on this Mac while taking the agents' commits: the message names the folder and the free space. Nothing changed, unless sync had already merged earlier commits into your branch: that merge stays, so the message doesn't say nothing changed, and a last line says the merge stays. Free space where the message says, then run the command again.",
+          "location": "docs/troubleshooting.md#sync_disk_full",
+          "phrase": false,
+          "score": 16.879259342372695
+        },
+        {
+          "first": "When: You started an agent, and Docker couldn't make the agent's own network: every address range of its address pools is taken. Docker's default pools hold about 30 networks, shared by every Docker network on this computer: your running agents', another Dockingbird folder's and other programs'. Dockingbird removed its own unused networks first, so nothing was started. `docker network ls` lists the networks; `docker network prune` removes every network no container uses, other programs' included; or add pools to Docker's `default-address-pools` setting (in Docker Desktop: Settings > Docker Engine), then run the command again.",
+          "location": "docs/troubleshooting.md#start_network_pools_full",
+          "phrase": false,
+          "score": 15.644432824282479
+        }
+      ],
+      "notes": [],
+      "query": "seats full"
+    },
+    {
+      "hits": [
+        {
+          "first": "When: You ran `dockingbird license activate`, and the license's seats already link every computer they admit: its seats times the computers each seat may link. The lines under it name the computers linked, each with its id; `dockingbird license activations --release ID` frees one, and then this computer can join.",
+          "location": "docs/troubleshooting.md#license_seats_full",
+          "phrase": true,
+          "score": 38.94112775260923
+        },
+        {
+          "first": "The license admits its seats times three computers, and every one is linked. The third computer of a one-seat license succeeds. A fourth one gets [LICENSE_SEATS_FULL](../troubleshooting.md#license_seats_full) and exit 1.",
+          "location": "docs/troubleshooting/licence-refused.md#2-seats-are-full",
+          "phrase": true,
+          "score": 65.03155432343178
+        },
+        {
+          "first": "dockingbird license activate --label new-laptop",
+          "location": "examples/move-your-seat/README.md#2-activate-the-new-laptop",
+          "phrase": true,
+          "score": 56.318835855063114
+        },
+        {
+          "first": "When every computer the license admits is linked, activation stops with exit 1.",
+          "location": "docs/getting-started/activate.md#5-seats-full-and-freeing-one",
+          "phrase": true,
+          "score": 40.54182175993459
+        },
+        {
+          "first": "Dockingbird is licensed by seats: **a seat is one person, who may link up to three computers** (the license's computers per seat): a laptop, a desktop and a cloud VM (on arm64, the only platform Dockingbird runs on) are one seat; a second Dockingbird home on the same computer (another `DOCKINGBIRD_HOME`) shares its computer; agents, containers and repos are never counted. The terms are Zeusfyi's end-user licence agreement, published at `https://zeus.fyi/legal/dockingbird-eula`, and the privacy note lists what licensing sends to Zeusfyi: nothing from a repo or an agent.",
+          "location": "docs/operator-guide.md#licensing",
+          "phrase": true,
+          "score": 18.85308887074004
+        }
+      ],
+      "notes": [],
+      "query": "Every computer this license admits is linked"
+    },
+    {
+      "hits": [
+        {
+          "first": "dockingbird license activations --release ID",
+          "location": "docs/guides/licensing.md#free-a-seat-with---release",
+          "phrase": false,
+          "score": 39.38494141767536
+        },
+        {
+          "first": "A push that ended with an unknown result blocks the next push to that repo. Check the branch on GitHub first. Then run `dockingbird connections --release`, which records that push as failed, so the next push starts with a fresh fetch.",
+          "location": "docs/guides/connections.md#release-a-push-of-unknown-result",
+          "phrase": false,
+          "score": 32.23220213419894
+        },
+        {
+          "first": "The license admits its seats times three computers, and every one is linked. The third computer of a one-seat license succeeds. A fourth one gets [LICENSE_SEATS_FULL](../troubleshooting.md#license_seats_full) and exit 1.",
+          "location": "docs/troubleshooting/licence-refused.md#2-seats-are-full",
+          "phrase": false,
+          "score": 31.55675633365712
+        },
+        {
+          "first": "When every computer the license admits is linked, activation stops with exit 1.",
+          "location": "docs/getting-started/activate.md#5-seats-full-and-freeing-one",
+          "phrase": false,
+          "score": 31.443595266076677
+        },
+        {
+          "first": "`fleet update` moves every pool host to one release, in rank order, or the one host `--host` names. It is the admin's alone: any other login ends 77. The release is the one `--release` names, else this program's own. Run it from a computer whose `hosts.toml` has a `repoint` line for each host.",
+          "location": "docs/guides/fleet-scheduler.md#update-the-pool",
+          "phrase": false,
+          "score": 31.021566225188003
+        }
+      ],
+      "notes": [],
+      "query": "--release"
+    },
+    {
+      "hits": [
+        {
+          "first": "You change laptops, and the license already links three computers. The seat moves in four steps. The [cookbook](../../examples/move-your-seat/README.md) shows each one with its output.",
+          "location": "docs/guides/licensing.md#move-a-seat-to-a-new-laptop",
+          "phrase": false,
+          "score": 22.511132581263485
+        },
+        {
+          "first": "dockingbird license activate --label new-laptop",
+          "location": "examples/move-your-seat/README.md#2-activate-the-new-laptop",
+          "phrase": false,
+          "score": 21.703180197508686
+        },
+        {
+          "first": "Read the ids again when you need to.",
+          "location": "examples/move-your-seat/README.md#3-free-the-old-laptop",
+          "phrase": false,
+          "score": 20.912191810420712
+        },
+        {
+          "first": "dockingbird license status --refresh",
+          "location": "examples/move-your-seat/README.md#5-check-the-old-laptop-if-it-still-runs",
+          "phrase": false,
+          "score": 20.811668797259735
+        },
+        {
+          "first": "Free the old computer's seat with `dockingbird license deactivate`, or with `dockingbird license activations --release ID` if it is lost.",
+          "location": "docs/faq.md#how-do-i-move-to-a-new-laptop",
+          "phrase": false,
+          "score": 18.68366933219808
+        }
+      ],
+      "notes": [],
+      "query": "my second laptop can't activate"
+    },
+    {
+      "hits": [
+        {
+          "first": "When: Docker isn't running, and didn't start in time. Nothing was set up or started.",
+          "location": "docs/troubleshooting.md#docker_not_running",
+          "phrase": false,
+          "score": 75.24926494675444
+        },
+        {
+          "first": "When: Docker took a request and never answered: it is stuck, not off. Nothing was started.",
+          "location": "docs/troubleshooting.md#docker_not_answering",
+          "phrase": false,
+          "score": 25.54175419841851
+        },
+        {
+          "first": "When: A Dockingbird command ran with `DOCKINGBIRD_NO_START` set, as the fleet worker's reads run, and Dockingbird wasn't running on this home: it was stopped (`stopped`), Docker gave no list of its containers (`no-listing`), or another release of it runs (`mismatch`). Nothing was started; the next read tries again. Run the command without `DOCKINGBIRD_NO_START` to start Dockingbird first.",
+          "location": "docs/troubleshooting.md#coordinator_not_running",
+          "phrase": false,
+          "score": 24.262808924601934
+        },
+        {
+          "first": "When: There is no `docker` command on this computer. Dockingbird needs Docker Desktop on a Mac, or Docker on Linux.",
+          "location": "docs/troubleshooting.md#docker_not_installed",
+          "phrase": false,
+          "score": 24.23412155842516
+        },
+        {
+          "first": "When: Docker Desktop wasn't running, so Dockingbird started it. The line shows while it starts, then how long it took.",
+          "location": "docs/troubleshooting.md#docker_starting",
+          "phrase": false,
+          "score": 21.076257253711965
+        }
+      ],
+      "notes": [
+        "spelling: \"runing\" -> \"running\""
+      ],
+      "query": "docker not runing"
+    },
+    {
+      "hits": [
+        {
+          "first": "| Value or folder | Result |",
+          "location": "docs/reference/environment-variables.md#what-dockingbird_home-refuses",
+          "phrase": false,
+          "score": 11.602425325707793
+        },
+        {
+          "first": "| Path | What it holds | Mode |",
+          "location": "docs/reference/files/home-layout.md#the-home-folder-and-dockingbird_home",
+          "phrase": false,
+          "score": 6.12166587462973
+        },
+        {
+          "first": "**`DOCKINGBIRD_HOME`** is Docker mode's folder on your Mac, `~/.local/share/dockingbird` by default. Setting `DOCKINGBIRD_HOME` to another absolute path gives a second, fully separate installation, with its own containers, volumes and image tag (its names end in `-<id>`, where the id is the first hex digits of the SHA-256 of the folder's real path). Choose a path without a space or `%$\"'\\`: `connect` passes a folder below it to ssh, which cannot take those characters. Dockingbird refuses a `DOCKINGBIRD_HOME` that is `/`, your home folder or a folder above it, one that already holds `operator.token`, `mode.json` or `pg`, and an existing folder with files in it but no marker (the empty `logs/` that `clean --all` keeps, your own `instructions/` and `vaults/` folders, your `versions.toml`, `config.toml`, `browser-solver.json`, `hosts.toml` and `fleet.toml`, and Finder's `.DS_Store` don't count). Any other variable starting with `DOCKINGBIRD_` that no Dockingbird command reads stops the command before it does anything, naming the variable (exit 2); the runtime settings (\"Settings\", above) and `DOCKINGBIRD_TEST_*` switches pass, and a setting of Dockingbird outside Docker (the database's address and roles, the developer's role switch, the host git's path) stops the command the same way, since Docker mode never uses it.",
+          "location": "docs/operator-guide.md#what-lives-where",
+          "phrase": false,
+          "score": 5.371250730965143
+        },
+        {
+          "first": "Dockingbird keeps its files in `~/.local/share/dockingbird`, or in the folder `DOCKINGBIRD_HOME` names. It refuses a folder that holds files it did not make. This is [HOME_NOT_EMPTY](../troubleshooting.md#home_not_empty), exit 1, and nothing is set up.",
+          "location": "docs/troubleshooting/first-start-stops.md#step-1-a-file-in-the-home",
+          "phrase": false,
+          "score": 5.342483509077628
+        },
+        {
+          "first": "- The old computer still runs Dockingbird. `dockingbird --version` prints a version.",
+          "location": "docs/guides/backup-and-restore.md#before-you-start",
+          "phrase": false,
+          "score": 5.131517408451785
+        }
+      ],
+      "notes": [],
+      "query": "DOCKINGBIRD_HOME"
+    },
+    {
+      "hits": [
+        {
+          "first": "| Tool | Required | Optional | What it does |",
+          "location": "docs/guides/mcp-server.md#the-eleven-tools",
+          "phrase": false,
+          "score": 36.40683278701659
+        },
+        {
+          "first": "The Required column lists the arguments a call must carry; the Optional column lists the ones that may be left out.",
+          "location": "docs/reference/integration/mcp.md#the-tools",
+          "phrase": false,
+          "score": 33.24203611400958
+        },
+        {
+          "first": "`dockingbird mcp` is an MCP server for the harness you work in on this Mac (Claude Code or Codex): through its eleven tools, that harness starts agents in Dockingbird (`agent_start`), sends them messages (`agent_send`; its `reply_required` and `requires_ack` are `send`'s `--reply-required` and `--requires-ack`), reads what they send back (`agent_wait`, `agent_inbox`, `agent_read`, `agent_status`, `agent_list`; the last two show each agent's model and effort, asked beside what its tool reports; `agent_inbox` with `agent` lists what the other agents sent that agent, and `agent_read` reads one of those too), saves their artifacts (`agent_results`, under `results/<agent>/` in Dockingbird's folder), changes a running agent's model or effort from its next turn (`agent_set`, as `dockingbird set NAME` does) and stops one (`agent_stop`, its container only, by its exact id). Your harness starts the server; you never run it yourself. `dockingbird mcp install` connects each harness it finds with that harness's own `mcp add` command and prints the undo; for another harness, or by hand, the server definition is `{\"command\": \"dockingbird\", \"args\": [\"mcp\"]}` over stdio.",
+          "location": "docs/operator-guide.md#agents-your-own-harness-starts-dockingbird-mcp",
+          "phrase": false,
+          "score": 29.30759607239657
+        },
+        {
+          "first": "- **Marked messages and reliable replies:** marked `status`, `decision`, `review_result` and `alert` deliveries state on arrival that they require acknowledgment or reply; `bus_ack accepted` reports `next_step`; `bus_context` reports each delivery's real `reply_required`; operator MCP `agent_send` accepts `reply_required` and `requires_ack`; and senders receive a `target ended:` alert when a target agent ends with an open task, question, handoff or review request (`TARGET_ENDED_GRACE_S`, 300 seconds).",
+          "location": "docs/release-notes/changes-v0.15.29-to-v0.15.64.md#v01539",
+          "phrase": false,
+          "score": 26.162305592524685
+        },
+        {
+          "first": "The surfaces a customer may build on are:",
+          "location": "docs/reference/integration/compatibility.md#compatibility-what-you-can-build-on",
+          "phrase": false,
+          "score": 25.50755010634956
+        }
+      ],
+      "notes": [],
+      "query": "agent_send"
+    },
+    {
+      "hits": [
+        {
+          "first": "Every dockingbird command ends with one exit status, also called an exit code, and under `--json` the last envelope repeats it as `exit_code` ([the envelope](json.md)).",
+          "location": "docs/reference/integration/exit-codes.md#exit-codes",
+          "phrase": true,
+          "score": 14.40513917479226
+        },
+        {
+          "first": "Exit codes are 0 for done, 1 for a problem with its next step printed, and 2 for a usage error.",
+          "location": "README.md#exit-codes",
+          "phrase": false,
+          "score": 13.943920090761853
+        },
+        {
+          "first": "| Page | What it says about exit statuses |",
+          "location": "docs/reference/integration/exit-codes.md#where-the-table-is-used",
+          "phrase": false,
+          "score": 13.918372468519458
+        },
+        {
+          "first": "A body is at most 65,536 bytes of UTF-8. A title, an ask, a now line and a log line are one line of at most 1,000 characters. No event is changed or deleted, whatever the login. See [exit codes](../reference/integration/exit-codes.md).",
+          "location": "docs/guides/work-queue.md#limits-and-exit-statuses",
+          "phrase": false,
+          "score": 10.153880639059615
+        },
+        {
+          "first": "| Case | Result |",
+          "location": "docs/reference/files/org-file.md#what-the-files-decide",
+          "phrase": false,
+          "score": 9.282820974670443
+        }
+      ],
+      "notes": [],
+      "query": "exit code 78"
+    },
+    {
+      "hits": [
+        {
+          "first": "On a terminal, `sync` shows the commits and asks.",
+          "location": "docs/guides/daily-loop.md#you-and-the-agents-both-have-new-commits",
+          "phrase": false,
+          "score": 39.78815783593726
+        },
+        {
+          "first": "dockingbird sync",
+          "location": "docs/guides/daily-loop.md#3-take-the-agents-commits",
+          "phrase": false,
+          "score": 26.895896132682346
+        },
+        {
+          "first": "| Guide or entry | What it adds |",
+          "location": "docs/concepts/sync-model.md#guides-that-use-it",
+          "phrase": false,
+          "score": 23.77930170730676
+        },
+        {
+          "first": "When the agents' copy of a branch changed outside Dockingbird, sharing pauses and nothing is lost (`SYNC_PAUSED`).",
+          "location": "docs/guides/daily-loop.md#a-paused-branch",
+          "phrase": false,
+          "score": 23.398721370942525
+        },
+        {
+          "first": "The agents' work reaches your branch only as commits, through sync:",
+          "location": "examples/one-mac/README.md#4-dockingbird-sync",
+          "phrase": false,
+          "score": 18.136753741890498
+        }
+      ],
+      "notes": [],
+      "query": "sync asks to merge"
+    },
+    {
+      "hits": [
+        {
+          "first": "Free the old computer's seat with `dockingbird license deactivate`, or with `dockingbird license activations --release ID` if it is lost.",
+          "location": "docs/faq.md#how-do-i-move-to-a-new-laptop",
+          "phrase": true,
+          "score": 34.76513183224593
+        },
+        {
+          "first": "This cookbook moves a seat from an old computer to a new laptop. A seat is one person, who may link up to three computers, so you free one link and take it on the new laptop. Each step ends with the line it prints when it worked.",
+          "location": "examples/move-your-seat/README.md#move-your-seat-to-a-new-laptop",
+          "phrase": false,
+          "score": 30.556298700472922
+        },
+        {
+          "first": "You change laptops, and the license already links three computers. The seat moves in four steps. The [cookbook](../../examples/move-your-seat/README.md) shows each one with its output.",
+          "location": "docs/guides/licensing.md#move-a-seat-to-a-new-laptop",
+          "phrase": false,
+          "score": 29.826374398863866
+        },
+        {
+          "first": "Read the ids again when you need to.",
+          "location": "examples/move-your-seat/README.md#3-free-the-old-laptop",
+          "phrase": false,
+          "score": 27.252809524721464
+        },
+        {
+          "first": "- Dockingbird is installed on the new laptop. Check with `dockingbird --version`. If it is not, follow [recover from a failed install](../recover-from-a-failed-install/README.md).",
+          "location": "examples/move-your-seat/README.md#before-you-start",
+          "phrase": false,
+          "score": 24.658445487348878
+        }
+      ],
+      "notes": [],
+      "query": "how do I move to a new laptop"
+    },
+    {
+      "hits": [
+        {
+          "first": "| You need | The check | If it is missing |",
+          "location": "docs/troubleshooting/install-fails.md#before-you-start",
+          "phrase": false,
+          "score": 16.700686962500832
+        },
+        {
+          "first": "You need an Apple silicon Mac or arm64 Linux, Docker Desktop (Docker Engine with buildx on Linux), uv, and git at `/usr/bin/git`.",
+          "location": "docs/faq.md#what-do-i-need-mac-or-linux-docker-uv-git-disk",
+          "phrase": false,
+          "score": 14.660260804959833
+        },
+        {
+          "first": "You need:",
+          "location": "docs/operator-guide.md#install",
+          "phrase": false,
+          "score": 12.482837363404636
+        },
+        {
+          "first": "- The items on [prerequisites](prerequisites.md) pass their checks: `docker version`, `docker buildx version`, `uv --version` and `git --version`.",
+          "location": "docs/getting-started/install.md#before-you-start",
+          "phrase": false,
+          "score": 12.405780368928385
+        },
+        {
+          "first": "dockingbird ui",
+          "location": "docs/guides/gui.md#2-open-and-stop-the-gui",
+          "phrase": false,
+          "score": 12.27087939995596
+        }
+      ],
+      "notes": [],
+      "query": "what do I need before I install"
+    },
+    {
+      "hits": [
+        {
+          "first": "The key goes to uv through the environment variable `UV_INDEX_ZEUSFYI_PASSWORD`, then to `dockingbird license activate`, which asks for it hidden.",
+          "location": "docs/faq.md#where-does-the-key-go-and-how-do-i-know-the-install-worked",
+          "phrase": true,
+          "score": 27.46540256352924
+        },
+        {
+          "first": "This cookbook gets a computer from a failed install to a working `dockingbird` with an activated seat. It covers the three failures a first install meets: no index, a wrong key and a wrong platform. Each step ends with the line that shows it worked.",
+          "location": "examples/recover-from-a-failed-install/README.md#recover-from-a-failed-install",
+          "phrase": false,
+          "score": 14.053420173470565
+        },
+        {
+          "first": "dockingbird ui",
+          "location": "docs/guides/gui.md#2-open-and-stop-the-gui",
+          "phrase": false,
+          "score": 13.241469226833992
+        },
+        {
+          "first": "| Message id | What it means and the fix |",
+          "location": "examples/recover-from-a-failed-install/README.md#when-it-fails",
+          "phrase": false,
+          "score": 11.597069555011297
+        },
+        {
+          "first": "Never run `uv tool install dockingbird` without `--index`.",
+          "location": "docs/getting-started/install.md#a-bare-install-is-wrong",
+          "phrase": false,
+          "score": 10.120758154181443
+        }
+      ],
+      "notes": [],
+      "query": "how do I know the install worked"
+    },
+    {
+      "hits": [
+        {
+          "first": "Dockingbird registers a repository the first time a start copies a folder's branch, and a project registers any number of them. To drop one registration, run this with the repository's ID, which `repos.toml` in `DOCKINGBIRD_HOME` records for each branch Dockingbird copied. [The home layout](../reference/files/home-layout.md) lists that file.",
+          "location": "docs/guides/daily-loop.md#drop-a-repository-registration",
+          "phrase": false,
+          "score": 27.1492578499508
+        },
+        {
+          "first": "Each agent runs in its own container, on its own copy of your last commit. It never sees your uncommitted edits.",
+          "location": "docs/faq.md#what-does-the-agent-see-of-my-computer-and-my-repo",
+          "phrase": false,
+          "score": 16.138458915287384
+        },
+        {
+          "first": "The start copies your branch for the agents. It is done when the line ends with the size and the time.",
+          "location": "docs/troubleshooting/first-start-stops.md#step-6-the-copy-of-your-branch",
+          "phrase": false,
+          "score": 13.771079014971368
+        },
+        {
+          "first": "This page explains which checkouts are trusted and what that changes inside an agent. A trusted checkout lets the repo's own settings, hooks and MCP servers load, as Claude Code and Codex load them outside Dockingbird. An untrusted one gets none of them, because a cloned repo can use them to run code before an agent does anything. The marks live on your Mac, so no agent can change them.",
+          "location": "docs/guides/trust-and-repo-settings.md#trust-and-repo-settings",
+          "phrase": false,
+          "score": 13.73377743858556
+        },
+        {
+          "first": "Besides `dockingbird claude` and `dockingbird codex`, which you work in, Dockingbird runs agents you hand a task to and talk to through its message bus, each in its own container with its own copy, as today. Every exchange command acts as one client of yours on this Mac (the \"host\" client), so a question an agent asks you waits in one inbox, and every message you send names you as its sender, so the agent can answer you.",
+          "location": "docs/operator-guide.md#delegated-agents",
+          "phrase": false,
+          "score": 12.714055420551592
+        }
+      ],
+      "notes": [],
+      "query": "what can the agent see of my mac and my repo"
+    },
+    {
+      "hits": [
+        {
+          "first": "The agents' work reaches you only as commits, when you run `dockingbird sync`.",
+          "location": "docs/faq.md#where-are-the-agents-changes-and-what-if-we-both-committed",
+          "phrase": true,
+          "score": 18.881942265329307
+        },
+        {
+          "first": "`dockingbird serve --all` serves every service and browser connection of the home in one process. `dockingbird serve --unit` prints the unit that keeps it running, a launchd property list on a Mac and a systemd user unit on Linux, and installs nothing. Save the text as the unit's file and install it the way your system does. A home started with a folder rather than a name needs `dockingbird --home NAME serve --unit`.",
+          "location": "docs/guides/mcp-and-services.md#serve-every-connection-of-a-home",
+          "phrase": false,
+          "score": 15.392841982173078
+        },
+        {
+          "first": "| Guide or entry | What it adds |",
+          "location": "docs/concepts/sync-model.md#guides-that-use-it",
+          "phrase": false,
+          "score": 14.489356529213154
+        },
+        {
+          "first": "On a terminal, `sync` shows the commits and asks.",
+          "location": "docs/guides/daily-loop.md#you-and-the-agents-both-have-new-commits",
+          "phrase": false,
+          "score": 11.355496846238466
+        },
+        {
+          "first": "Nineteen messages can show up in a normal day. Most only inform, and each one names its own next command.",
+          "location": "docs/guides/daily-loop.md#when-it-fails",
+          "phrase": false,
+          "score": 8.3589833843787
+        }
+      ],
+      "notes": [],
+      "query": "what if we both committed"
+    },
+    {
+      "hits": [
+        {
+          "first": "Yes. Each agent has its own copy of your branch, so two agents never overwrite each other's files.",
+          "location": "docs/faq.md#can-two-agents-work-on-one-branch-at-once",
+          "phrase": true,
+          "score": 21.343470683300104
+        },
+        {
+          "first": "`work status` lists the items in work, those not archived and not in the backlog, by priority, then ETA, then id. `--all` adds the backlog. `--area`, `--status` and `--priority` each take one value.",
+          "location": "docs/guides/work-queue.md#1-read-the-board",
+          "phrase": false,
+          "score": 20.88314082694789
+        },
+        {
+          "first": "The item for a feature exists before the swarm is submitted. When `fleet submit` answers with the workload's id, the item takes it. Each agent of the roster gets a row, and each hand-back ends its row.",
+          "location": "docs/guides/work-queue.md#4-track-a-swarm",
+          "phrase": false,
+          "score": 19.374446702133806
+        },
+        {
+          "first": "`work new` makes an item in the backlog, as a feature, unless `--status` or `--kind` says otherwise. The id is a slug. `work set` changes one field and records the change as an event. `work eta` sets the ETA that long from now, as an `estimate` or as `measured`. `work log` adds one event. All of them record the time of the computer they run on.",
+          "location": "docs/guides/work-queue.md#2-add-and-change-an-item",
+          "phrase": false,
+          "score": 19.163313666090943
+        },
+        {
+          "first": "When an agent needs something from the coordinator, it files a request, and the coordinator answers it. The body comes from `--text`, or from a UTF-8 file named by `--file`. A sender may hold only one open request with a given title, and case does not count. Any answer but `needs-info` closes the request, while `needs-info` leaves it open for the sender's `request info` reply.",
+          "location": "docs/guides/work-queue.md#3-file-and-answer-requests",
+          "phrase": false,
+          "score": 18.77829637872254
+        }
+      ],
+      "notes": [],
+      "query": "can two agents work on one branch"
+    },
+    {
+      "hits": [
+        {
+          "first": "No. A seat is one person, who may link up to three computers, so a colleague needs a seat of their own.",
+          "location": "docs/faq.md#can-my-colleague-use-my-key",
+          "phrase": true,
+          "score": 38.037537625663425
+        },
+        {
+          "first": "dockingbird login claude --api-key",
+          "location": "docs/guides/sign-in-and-api-keys.md#5-use-an-api-key",
+          "phrase": false,
+          "score": 22.661962958374424
+        },
+        {
+          "first": "You run `dockingbird license activate` and paste the key. Two messages stop it before the server counts a seat.",
+          "location": "docs/troubleshooting/licence-refused.md#1-the-key-is-not-taken",
+          "phrase": false,
+          "score": 17.42908820504405
+        },
+        {
+          "first": "dockingbird license activate",
+          "location": "docs/guides/licensing.md#activate-a-computer",
+          "phrase": false,
+          "score": 14.140341516151762
+        },
+        {
+          "first": "`dockingbird license activate` is the first command that reaches the license server. Three messages can stop it here.",
+          "location": "docs/troubleshooting/install-fails.md#step-6-activation-stops",
+          "phrase": false,
+          "score": 13.41470953246941
+        }
+      ],
+      "notes": [],
+      "query": "can my colleague use my key"
+    },
+    {
+      "hits": [
+        {
+          "first": "The first start builds Dockingbird's image on your computer, about 1 GB of downloads and about 5 minutes, once.",
+          "location": "docs/faq.md#why-is-the-first-start-slow-and-how-much-disk-does-it-take",
+          "phrase": true,
+          "score": 15.826776425250097
+        },
+        {
+          "first": "`dockingbird start --wait TIME` makes the same decision again every 30 seconds until the host has room or the time is up. `TIME` is a whole number with its unit, `s`, `m` or `h`, up to one day.",
+          "location": "docs/guides/host-load-protection.md#2-wait-for-room",
+          "phrase": false,
+          "score": 25.17410793987928
+        },
+        {
+          "first": "| Situation | What resumes by itself | What needs a command |",
+          "location": "docs/guides/daily-loop.md#when-the-laptop-sleeps-or-the-network-drops",
+          "phrase": false,
+          "score": 20.081579947797582
+        },
+        {
+          "first": "Dockingbird is licensed by seats: **a seat is one person, who may link up to three computers** (the license's computers per seat): a laptop, a desktop and a cloud VM (on arm64, the only platform Dockingbird runs on) are one seat; a second Dockingbird home on the same computer (another `DOCKINGBIRD_HOME`) shares its computer; agents, containers and repos are never counted. The terms are Zeusfyi's end-user licence agreement, published at `https://zeus.fyi/legal/dockingbird-eula`, and the privacy note lists what licensing sends to Zeusfyi: nothing from a repo or an agent.",
+          "location": "docs/operator-guide.md#licensing",
+          "phrase": false,
+          "score": 16.69943617838104
+        },
+        {
+          "first": "- [`HOST_AGENT_CAP`](../troubleshooting.md#host_agent_cap) means the home runs 48 agents. Stop one, start in another home, or wait with `--wait`.",
+          "location": "docs/guides/host-load-protection.md#when-it-fails",
+          "phrase": false,
+          "score": 16.06221946602269
+        }
+      ],
+      "notes": [],
+      "query": "why is the first start slow"
+    },
+    {
+      "hits": [
+        {
+          "first": "Closing the terminal leaves the agent working, and a bare `dockingbird claude` in that repo reconnects to it.",
+          "location": "docs/faq.md#what-happens-when-i-close-the-lid-or-lose-the-network",
+          "phrase": true,
+          "score": 26.140234141805568
+        },
+        {
+          "first": "Fourteen questions, three lines each. The questions cover the prerequisites and the key, what the agent sees, sync, two agents on one branch, a shared key, the slow first start, a closed lid, Claude Code against Codex, support, a new laptop, a trial, offline use and the GUI. The last line of each answer is a link.",
+          "location": "docs/faq.md#frequently-asked-questions",
+          "phrase": false,
+          "score": 12.511889627737236
+        },
+        {
+          "first": "The target sees the message again on a schedule, on every path an agent reads from. Each reminder feeds the delivery again with the note `Reminder: this delivery is still unanswered.`",
+          "location": "docs/guides/reliable-messages.md#2-what-happens-while-it-is-open",
+          "phrase": false,
+          "score": 10.097139003466829
+        },
+        {
+          "first": "The check that sends overdue alerts runs at the start of every host command except `status`. It also runs every 60 seconds in Dockingbird's coordinator container, so a home with no command typed still sends them. It stops when the coordinator stops with no agent running, and the next command runs it again.",
+          "location": "docs/guides/reliable-messages.md#when-the-check-runs",
+          "phrase": false,
+          "score": 8.392365764849103
+        },
+        {
+          "first": "`dockingbird inbox --json`, `wait --json` and `read --json` add four fields to a delivery.",
+          "location": "docs/guides/reliable-messages.md#see-it-in-the-inbox",
+          "phrase": false,
+          "score": 7.932212717956068
+        }
+      ],
+      "notes": [],
+      "query": "what happens when I close the lid"
+    },
+    {
+      "hits": [
+        {
+          "first": "flowchart LR",
+          "location": "docs/concepts/claude-code-and-codex.md#the-picture",
+          "phrase": false,
+          "score": 24.45033573303221
+        },
+        {
+          "first": "All three tools run in a container with their own copy of your branch. All three use the bus, `sync`, egress modes, harness config files, and cross-harness fallback in the same way. A config's command runs Claude Code, Codex or Antigravity and never any other program. Everything below is a difference, so a row that is missing is the same for all three.",
+          "location": "docs/concepts/claude-code-and-codex.md#what-the-three-share",
+          "phrase": false,
+          "score": 23.588375696841222
+        },
+        {
+          "first": "Dockingbird runs three coding tools \u2014 Claude Code, Codex and Antigravity (`agy`, for Gemini and Google Cloud models) \u2014 and treats them alike wherever it can. This page lists the places where they differ, as the operator guide states them: how each signs in, which flags each takes, and which figures each reports.",
+          "location": "docs/concepts/claude-code-and-codex.md",
+          "phrase": false,
+          "score": 23.354086432400706
+        },
+        {
+          "first": "Run `dockingbird claude` for Claude Code, `dockingbird codex` for Codex, or `dockingbird agy` for Antigravity (Gemini). Each signs in once inside its container (or uses an API key, or Google Cloud ADC for Antigravity).",
+          "location": "docs/faq.md#claude-code-codex-or-antigravity-gemini-and-how-do-i-pick-the-model",
+          "phrase": false,
+          "score": 21.572250347278885
+        },
+        {
+          "first": "Dockingbird reuses the Claude, Codex and Antigravity logins already on your computer. The first start that needs one reads it and keeps a copy in the coordinator's store, and `dockingbird login claude --here`, `dockingbird login codex --here` or `dockingbird login agy --here` does the same on demand. When you quit a first sign-in, the agent ends with `Claude isn't signed in yet. Run dockingbird claude again to sign in.` Codex ends with the same first sentence, then `(If device code login is off, turn it on in ChatGPT's security settings.)`. Both lines add the API key route.",
+          "location": "docs/concepts/claude-code-and-codex.md#signing-in",
+          "phrase": false,
+          "score": 21.310235537125482
+        }
+      ],
+      "notes": [],
+      "query": "claude code or codex which should I use"
+    },
+    {
+      "hits": [
+        {
+          "first": "Every message says what to do next, and the [catalogue](troubleshooting.md) lists them all by id.",
+          "location": "docs/faq.md#something-failed-where-do-i-ask-and-what-do-i-send",
+          "phrase": false,
+          "score": 23.676374457225887
+        },
+        {
+          "first": "When Dockingbird is installed, run `dockingbird docs` or `dockingbird ask` from any directory with no clone or network required:",
+          "location": "docs/search.md#from-the-command-line",
+          "phrase": false,
+          "score": 21.379420495740323
+        },
+        {
+          "first": "`dockingbird clean` removes an empty copy at once and asks about every other one. The default answer is no.",
+          "location": "docs/guides/daily-loop.md#what-clean-asks",
+          "phrase": false,
+          "score": 18.28510804761109
+        },
+        {
+          "first": "dockingbird clean",
+          "location": "docs/guides/clean-and-uninstall.md#1-free-disk",
+          "phrase": false,
+          "score": 17.70514492178693
+        },
+        {
+          "first": "- `dockingbird clean` asks before it deletes a copy. [`CLEAN_ASK_UNSHARED`](../troubleshooting.md#clean_ask_unshared) is for commits not shared, [`CLEAN_ASK_CHANGED`](../troubleshooting.md#clean_ask_changed) for files not committed, and [`CLEAN_ASK_CRASHED`](../troubleshooting.md#clean_ask_crashed) for a crashed agent whose work could not be counted. Answer y only when you no longer want that work.",
+          "location": "docs/guides/clean-and-uninstall.md#when-it-fails",
+          "phrase": false,
+          "score": 9.561638666625678
+        }
+      ],
+      "notes": [],
+      "query": "where do I ask for help"
+    },
+    {
+      "hits": [
+        {
+          "first": "Copy your key from the purchase email, then run the line below.",
+          "location": "docs/getting-started/install.md#1-install-on-a-mac",
+          "phrase": false,
+          "score": 15.019624655749668
+        },
+        {
+          "first": "Copy the license key from your purchase email. The first line passes it to uv in two environment variables, so the",
+          "location": "examples/one-mac/README.md#1-install",
+          "phrase": false,
+          "score": 14.281532029604321
+        },
+        {
+          "first": "On a Mac, copy the key from your purchase email, then run this line.",
+          "location": "README.md#install",
+          "phrase": false,
+          "score": 13.495765177598578
+        },
+        {
+          "first": "| You need | The check | If it is missing |",
+          "location": "docs/troubleshooting/install-fails.md#before-you-start",
+          "phrase": false,
+          "score": 13.184020635733024
+        },
+        {
+          "first": "Copy the key from your purchase email, then run this line on a Mac.",
+          "location": "docs/quickstart.md#1-install",
+          "phrase": false,
+          "score": 12.21710597280926
+        }
+      ],
+      "notes": [],
+      "query": "install dockingbird on a mac"
+    },
+    {
+      "hits": [
+        {
+          "first": "uv installed Dockingbird, but the shell does not know where uv puts programs. The shell prints its own \"command not found\".",
+          "location": "docs/troubleshooting/install-fails.md#step-4-the-command-is-not-found",
+          "phrase": true,
+          "score": 17.47253551944763
+        },
+        {
+          "first": "Copy the license key from your purchase email. The first line passes it to uv in two environment variables, so the",
+          "location": "examples/one-mac/README.md#1-install",
+          "phrase": true,
+          "score": 5.210628275675185
+        },
+        {
+          "first": "Six ids belong to the three changes. Read the one your command printed.",
+          "location": "examples/change-a-running-swarm/README.md#when-it-fails",
+          "phrase": false,
+          "score": 35.17822976109015
+        },
+        {
+          "first": "These ids come from the queue, the controls and host changes. Each line says what the id means and what to do.",
+          "location": "docs/guides/fleet-scheduler.md#queue-controls-and-hosts",
+          "phrase": false,
+          "score": 32.07049368150636
+        },
+        {
+          "first": "dockingbird --version",
+          "location": "examples/lock-tool-versions/README.md#2-check-the-pin",
+          "phrase": false,
+          "score": 24.56389608368926
+        }
+      ],
+      "notes": [],
+      "query": "command not found"
+    },
+    {
+      "hits": [
+        {
+          "first": "cd your-repo",
+          "location": "docs/quickstart.md#3-make-a-repository-ready",
+          "phrase": false,
+          "score": 65.26469563159995
+        },
+        {
+          "first": "cd your-repo",
+          "location": "docs/getting-started/first-run.md#1-make-the-repository-ready",
+          "phrase": false,
+          "score": 49.02923035694561
+        },
+        {
+          "first": "dockingbird init --check",
+          "location": "docs/guides/updates.md#6-check-a-repo-after-an-update",
+          "phrase": false,
+          "score": 48.93001667394863
+        },
+        {
+          "first": "| Id | When |",
+          "location": "docs/reference/files/project-file.md#messages",
+          "phrase": false,
+          "score": 32.80674213998825
+        },
+        {
+          "first": "Run `dockingbird init` anywhere in a repository. It writes `.dockingbird/project.toml`, the project's file: its `slug` (the project's name in your organisation's store: `--project SLUG`, else the name of the repository's `origin` remote, else its folder's; lowercase letters, digits and `-`), the release that wrote it, its rules file, each shipped role's harness, model and effort, and `[lint] forbidden`; `.dockingbird/rules.md`, the lines every agent of the project gets after Dockingbird's own rules; an example swarm in `.dockingbird/swarms/example/` (fill its `[placement] hosts` from `dockingbird fleet hosts`, then `dockingbird fleet submit .dockingbird/swarms/example`); this release's skills in `.agents/skills/`, with the link `.claude/skills` to them, its agent definitions in `.claude/agents/`, and `.dockingbird/skills.lock`, which lists every file it installed with its digest. Keep them in git: `git add .dockingbird .agents .claude && git commit`. A later run changes only what a new release changed: an installed file you edited is kept and named, and `--force` replaces it; `project.toml`, `rules.md` and the swarms are never rewritten. `dockingbird init --check` writes nothing and exits 1 when an installed file is not the running release's, so a repository's own checks can run it; the lock's `release` line only records which release last wrote it and is never judged. `init` writes nothing through a link: a `.dockingbird`, `.agents` or `.claude` that is a link, or a `.claude/skills` that links anywhere but `../.agents/skills`, stops it before anything is written. Last, with an org login on this computer, `init` adds the project to your organisation's store as your `user` role: its slug, the `origin` remote's address, the default branch and this release, once (a later run says the store has it). Only an admin adds a project: a login that is not one, a store that isn't made yet (an admin runs `dockingbird org create`) or a store that doesn't answer is named on that line, and `init` still ends 0. With no org login the line says to log in first (`dockingbird org login HOST --as user --role ROLE`), and `dockingbird init --no-register` skips the step.",
+          "location": "docs/operator-guide.md#making-a-repository-ready-dockingbird-init",
+          "phrase": false,
+          "score": 28.44017445939001
+        }
+      ],
+      "notes": [],
+      "query": "make a repository ready with init"
+    },
+    {
+      "hits": [
+        {
+          "first": "dockingbird stop",
+          "location": "docs/guides/daily-loop.md#4-stop",
+          "phrase": false,
+          "score": 24.394462138306338
+        },
+        {
+          "first": "dockingbird stop claude-1",
+          "location": "docs/guides/delegating-tasks.md#9-stop-it",
+          "phrase": false,
+          "score": 23.864863183670035
+        },
+        {
+          "first": "dockingbird stop",
+          "location": "examples/uninstall-completely/README.md#1-stop-every-agent",
+          "phrase": false,
+          "score": 23.772009789581688
+        },
+        {
+          "first": "Messaging brings no control. Stopping, starting and changing another agent's model or effort stay with you: `dockingbird stop`, `start` and `set` on the host, or `agent_stop` and `agent_set` from your harness.",
+          "location": "docs/concepts/agents-and-the-bus.md#what-it-cannot-do",
+          "phrase": false,
+          "score": 20.9204944925524
+        },
+        {
+          "first": "dockingbird sync",
+          "location": "examples/before-you-replace-a-computer/README.md#1-take-the-agents-work-and-stop-them",
+          "phrase": false,
+          "score": 18.658449286104833
+        }
+      ],
+      "notes": [],
+      "query": "how do I stop everything"
+    },
+    {
+      "hits": [
+        {
+          "first": "dockingbird wait claude-1",
+          "location": "docs/guides/delegating-tasks.md#2-wait-for-it",
+          "phrase": false,
+          "score": 52.026524554015516
+        },
+        {
+          "first": "When a long-running agent sends mid-turn progress updates (`status` with `phase` `progress` or `working`) or Dockingbird sends a transient `held` notice, pass `--until done` or `--until actionable` so `wait` skips noise without marking those messages read or assigning them row numbers:",
+          "location": "docs/guides/delegating-tasks.md#structured-waits-for-scripts-and-orchestrators",
+          "phrase": false,
+          "score": 51.74878792624791
+        },
+        {
+          "first": "`dockingbird start --wait TIME` makes the same decision again every 30 seconds until the host has room or the time is up. `TIME` is a whole number with its unit, `s`, `m` or `h`, up to one day.",
+          "location": "docs/guides/host-load-protection.md#2-wait-for-room",
+          "phrase": false,
+          "score": 44.7698898781803
+        },
+        {
+          "first": "- A start for a tool with no sign-in or key ends with [`SIGNIN_NEEDED`](../troubleshooting.md#signin_needed). Run `dockingbird login claude` first.",
+          "location": "docs/guides/delegating-tasks.md#when-it-fails",
+          "phrase": false,
+          "score": 42.10094735043275
+        },
+        {
+          "first": "1. Connect Dockingbird's tools to each harness it finds. For Claude Code and Codex, the command runs that harness's own `mcp add`; for Antigravity (`agy`), it writes Dockingbird into `agy`'s `mcp_config.json`. It records each result and prints the undo.",
+          "location": "docs/guides/mcp-server.md#steps",
+          "phrase": false,
+          "score": 32.17582400717525
+        }
+      ],
+      "notes": [],
+      "query": "start a task and wait for its result"
+    },
+    {
+      "hits": [
+        {
+          "first": "dockingbird license trial",
+          "location": "docs/guides/licensing.md#start-a-trial",
+          "phrase": false,
+          "score": 38.580090817380174
+        },
+        {
+          "first": "A trial starts with `dockingbird license trial`. It is allowed once per computer.",
+          "location": "docs/troubleshooting/licence-refused.md#4-a-trial-already-used",
+          "phrase": false,
+          "score": 34.808191565671045
+        },
+        {
+          "first": "`dockingbird start --wait TIME` makes the same decision again every 30 seconds until the host has room or the time is up. `TIME` is a whole number with its unit, `s`, `m` or `h`, up to one day.",
+          "location": "docs/guides/host-load-protection.md#2-wait-for-room",
+          "phrase": false,
+          "score": 25.43980758088452
+        },
+        {
+          "first": "dockingbird license trial",
+          "location": "docs/getting-started/activate.md#3-start-a-trial-instead",
+          "phrase": false,
+          "score": 20.77827072157106
+        },
+        {
+          "first": "- Typing the key after the command name gives [`LICENSE_KEY_IN_ARGV`](../troubleshooting.md#license_key_in_argv) and exit 2. Nothing ran.",
+          "location": "docs/getting-started/activate.md#when-it-fails",
+          "phrase": false,
+          "score": 20.749504723978063
+        }
+      ],
+      "notes": [],
+      "query": "start a trial without a key"
+    },
+    {
+      "hits": [
+        {
+          "first": "dockingbird fleet hosts set lab --ssh lab.example",
+          "location": "examples/two-macs-ssh/README.md#add-lab",
+          "phrase": false,
+          "score": 24.744152045185178
+        },
+        {
+          "first": "You keep working on your first computer, and agents also run on a second one.",
+          "location": "docs/getting-started/choose-a-topology.md#2-two-computers-over-ssh",
+          "phrase": false,
+          "score": 24.333184274833187
+        },
+        {
+          "first": "- Dockingbird is installed and set up on both Macs ([One Mac, day one](../one-mac/README.md)).",
+          "location": "examples/two-macs-ssh/README.md#before-you-start",
+          "phrase": false,
+          "score": 20.22456385065486
+        },
+        {
+          "first": "dockingbird fleet hosts                # the hosts this Mac reaches",
+          "location": "examples/two-macs-ssh/README.md#every-day",
+          "phrase": false,
+          "score": 20.119187939495387
+        },
+        {
+          "first": "dockingbird fleet hosts set cloud --gcloud cloud-1 --zone europe-west1-b --project example-project",
+          "location": "examples/cloud-vm-gcloud/README.md#add-cloud",
+          "phrase": false,
+          "score": 19.956059302868347
+        }
+      ],
+      "notes": [],
+      "query": "add a second mac over ssh"
+    },
+    {
+      "hits": [
+        {
+          "first": "dockingbird update",
+          "location": "examples/update-with-agents-running/README.md#2-update",
+          "phrase": false,
+          "score": 45.79546034849274
+        },
+        {
+          "first": "Run the same command. Add `--wait` to block until the roll finishes and exit with its outcome.",
+          "location": "docs/guides/updates.md#3-update-with-agents-running",
+          "phrase": false,
+          "score": 43.002532899695964
+        },
+        {
+          "first": "dockingbird update",
+          "location": "docs/guides/updates.md#2-update-with-no-agent-running",
+          "phrase": false,
+          "score": 41.40198388067642
+        },
+        {
+          "first": "dockingbird update",
+          "location": "examples/update-with-agents-running/README.md#5-confirm-that-nothing-waits",
+          "phrase": false,
+          "score": 41.13622786442621
+        },
+        {
+          "first": "- Never activated? On an index install, `update` stops at [`LICENSE_UPDATE_NEEDS_LICENSE`](../troubleshooting.md#license_update_needs_license) and tells you to run `dockingbird license activate`.",
+          "location": "docs/guides/updates.md#when-it-fails",
+          "phrase": false,
+          "score": 32.17302016419214
+        }
+      ],
+      "notes": [],
+      "query": "update while agents are running"
+    },
+    {
+      "hits": [
+        {
+          "first": "dockingbird license deactivate",
+          "location": "docs/guides/licensing.md#give-a-seat-back",
+          "phrase": false,
+          "score": 52.80281202755471
+        },
+        {
+          "first": "`clean --all` gives this computer's seat back before it removes anything. When the license server does not answer, it says so.",
+          "location": "examples/uninstall-completely/README.md#3-check-that-the-seat-is-back",
+          "phrase": false,
+          "score": 47.38150084419704
+        },
+        {
+          "first": "Skip this step when the old laptop is lost or wiped, and go to step 2.",
+          "location": "examples/move-your-seat/README.md#1-give-the-seat-back-from-the-old-laptop",
+          "phrase": false,
+          "score": 42.59601607570224
+        },
+        {
+          "first": "dockingbird clean --all",
+          "location": "docs/guides/clean-and-uninstall.md#3-remove-everything-dockingbird-made",
+          "phrase": false,
+          "score": 35.525377049625526
+        },
+        {
+          "first": "dockingbird clean --all",
+          "location": "docs/quickstart.md#7-uninstall",
+          "phrase": false,
+          "score": 28.5846012204474
+        }
+      ],
+      "notes": [],
+      "query": "uninstall everything and give the seat back"
+    },
+    {
+      "hits": [
+        {
+          "first": "dockingbird set claude-1 --effort xhigh",
+          "location": "docs/guides/delegating-tasks.md#8-change-its-model-or-effort",
+          "phrase": false,
+          "score": 5.845320784033086
+        },
+        {
+          "first": "A workload is the unit the scheduler queues, and it is either a swarm or a lease. A successful submit prints `<id> pending, position <n>`, and that id names the workload in every later command. The controls `hold`, `release`, `pause`, `resume`, `cancel` and `done` take it. [The fleet scheduler](fleet-scheduler.md) explains how a workload waits and how it is admitted.",
+          "location": "docs/concepts/swarms-and-roles.md#what-a-workload-is",
+          "phrase": false,
+          "score": 5.431318051711045
+        },
+        {
+          "first": "Besides `dockingbird claude` and `dockingbird codex`, which you work in, Dockingbird runs agents you hand a task to and talk to through its message bus, each in its own container with its own copy, as today. Every exchange command acts as one client of yours on this Mac (the \"host\" client), so a question an agent asks you waits in one inbox, and every message you send names you as its sender, so the agent can answer you.",
+          "location": "docs/operator-guide.md#delegated-agents",
+          "phrase": false,
+          "score": 4.814463153479294
+        },
+        {
+          "first": "- **Explicit `--no-screen` flag on `start` and config commands:** adds `--no-screen` to start a bus agent in headless stream form without a screen, and removes the implicit argument-sniffing screen drop (`START_STREAM_FORM`). Owner arguments after `--` (such as `--disallowedTools` and `--strict-mcp-config`) and a config's `harness_args` now keep the screen form unless `--no-screen` is passed; `--no-screen` is one-shot per start and is refused beside `--terminal` or against a config fixing `mode = \"terminal\"`.",
+          "location": "docs/release-notes/changes-v0.15.29-to-v0.15.64.md#v01563",
+          "phrase": false,
+          "score": 4.304344106590171
+        },
+        {
+          "first": "`fleet submit` takes the definition by name from anywhere in the checkout, or by a folder or a file. It checks every rule before it stores anything. It prints each refusal as `refused: <field>: <rule>` in a fixed order, then ends 1. A definition with a `key` answers the swarm queued first when you submit the same key again. Without a `key`, each submit queues a new swarm named for the definition, a dash and the UTC time as `YYYYMMDDhhmmss`, unless `--key KEY` names one.",
+          "location": "docs/guides/swarms.md#3-submit-it",
+          "phrase": false,
+          "score": 3.7951602804823503
+        }
+      ],
+      "notes": [],
+      "query": "--compact-at"
+    },
+    {
+      "hits": [
+        {
+          "first": "| Port or route | Interface | Opened by | Reached by | Guide |",
+          "location": "docs/reference/ports-and-hosts.md#ports-the-control-plane-and-the-agents-open",
+          "phrase": false,
+          "score": 29.629330106521042
+        },
+        {
+          "first": "You run the control plane and its hub on your own computer or VM. The hub is `nats-server` 2.15.1, which the Dockingbird image carries and `cp init` starts in a container named `dockingbird-cp-relay`. It listens on TCP port 4222 of the control plane's computer, and Docker publishes that port on the loopback address only. Until you serve the port to your private network, no other computer reaches it. The hub has no TLS and stores nothing: each client signs in with its own key, and every message, delivery and thread is a row in the control plane home's database.",
+          "location": "docs/concepts/control-plane.md#how-a-computer-joins",
+          "phrase": false,
+          "score": 25.5777510458763
+        },
+        {
+          "first": "This page is for teams. It explains what the control plane is, how a computer joins it and what it holds. [Run your own control plane](../guides/control-plane-setup.md) sets one up step by step, and [the team fleet guide](../guides/team-fleet.md) installs it with the scheduler's store.",
+          "location": "docs/concepts/control-plane.md#the-control-plane",
+          "phrase": false,
+          "score": 24.851041100538676
+        },
+        {
+          "first": "The control plane is a Dockingbird home of its own that other computers join with `node join`. Once a computer has joined, its agents get a fleet inbox and can message agents on other computers.",
+          "location": "docs/concepts/glossary.md#control-plane",
+          "phrase": false,
+          "score": 24.47259363989033
+        },
+        {
+          "first": "The control plane runs one NATS server, the hub, in a container of its own. You install nothing for it. The hub is part of the Dockingbird image that `dockingbird` builds and updates, and `cp init` starts it.",
+          "location": "docs/guides/control-plane-setup.md#what-the-control-plane-runs",
+          "phrase": false,
+          "score": 24.32781722285423
+        }
+      ],
+      "notes": [],
+      "query": "which ports does the control plane open"
+    },
+    {
+      "hits": [
+        {
+          "first": "A skill is a folder holding a `SKILL.md` and the files it uses (scripts, references, Codex's `agents/openai.yaml`), named by its folder. Dockingbird gives an agent skills its tool lists as its own: Claude Code in its Skill tool and its `/` menu, Codex for its `$` mention. This page shows four ways to give an agent skills: at one start, from a config, on a running agent and for a swarm role. A config's `skill` key, singular, is another key: the text of the agent's first turn, which [your own commands](your-own-commands.md) covers.",
+          "location": "docs/guides/skills.md#give-agents-skills",
+          "phrase": true,
+          "score": 27.14404653522368
+        },
+        {
+          "first": "A skill is a folder holding a `SKILL.md` and the files it uses, named by its folder, which an agent's tool lists as its own. A config's `[skills]` table, `--skills` on a start and `dockingbird set NAME --skills` give an agent skills.",
+          "location": "docs/concepts/glossary.md#skill",
+          "phrase": true,
+          "score": 15.462289094544019
+        },
+        {
+          "first": "dockingbird set claude-1 --skills .agents/skills/a",
+          "location": "docs/guides/skills.md#3-add-skills-to-a-running-agent",
+          "phrase": false,
+          "score": 43.06199885620729
+        },
+        {
+          "first": "dockingbird set claude-1 --skills .agents/skills/a",
+          "location": "docs/guides/delegating-tasks.md#give-it-more-skills",
+          "phrase": false,
+          "score": 41.61963659251565
+        },
+        {
+          "first": "- [`START_SKILLS_REFUSED`](../troubleshooting.md#start_skills_refused) stops a start whose `--skills` names what Dockingbird cannot use: an empty path between commas, a path with no skill, a link, a skill named twice, a skill folder named `synced` (Claude Code's folder of synced skills), or a file it can't read safely. The line `--skills: {key}: {cause}` names the key and why, and nothing was started. Fix that skill folder, or leave it out of `--skills`.",
+          "location": "docs/guides/skills.md#when-it-fails",
+          "phrase": false,
+          "score": 36.74877817374836
+        }
+      ],
+      "notes": [],
+      "query": "give an agent skills"
+    },
+    {
+      "hits": [
+        {
+          "first": "dockingbird set claude-1 --skills .agents/skills/a",
+          "location": "docs/guides/skills.md#3-add-skills-to-a-running-agent",
+          "phrase": true,
+          "score": 46.98502488812378
+        },
+        {
+          "first": "dockingbird set claude-1 --skills .agents/skills/a",
+          "location": "docs/guides/delegating-tasks.md#give-it-more-skills",
+          "phrase": false,
+          "score": 34.14532035642868
+        },
+        {
+          "first": "- [`START_SKILLS_REFUSED`](../troubleshooting.md#start_skills_refused) stops a start whose `--skills` names what Dockingbird cannot use: an empty path between commas, a path with no skill, a link, a skill named twice, a skill folder named `synced` (Claude Code's folder of synced skills), or a file it can't read safely. The line `--skills: {key}: {cause}` names the key and why, and nothing was started. Fix that skill folder, or leave it out of `--skills`.",
+          "location": "docs/guides/skills.md#when-it-fails",
+          "phrase": false,
+          "score": 28.539709746471324
+        },
+        {
+          "first": "dockingbird start --skills .agents/skills \"Fix the failing test\"",
+          "location": "docs/guides/skills.md#1-give-skills-at-one-start",
+          "phrase": false,
+          "score": 21.079747491738274
+        },
+        {
+          "first": "A config's `[skills]` table gives each agent of its commands skills its tool lists as its own. The `skill` key, singular, is another key: the first turn's text.",
+          "location": "docs/guides/your-own-commands.md#skills",
+          "phrase": false,
+          "score": 19.879649059950562
+        }
+      ],
+      "notes": [],
+      "query": "add skills to a running agent"
+    },
+    {
+      "hits": [
+        {
+          "first": "The submit supplies these. A definition never declares them.",
+          "location": "docs/reference/files/swarm-definition.md#built-in-parameters",
+          "phrase": false,
+          "score": 35.90394307155941
+        },
+        {
+          "first": "This guide for teams reuses one swarm definition for many swarms by changing its parameters alone. A definition declares parameters in a `[params]` table and writes `{{name}}` where a value goes. Each `fleet submit` then gives the values, per submit, with `--set` or a JSON file. The definition file is never edited between submits. [The swarms guide](swarms.md) covers the rest of a swarm's life, and [the definition reference](../reference/files/swarm-definition.md) lists every key.",
+          "location": "docs/guides/swarm-parameters.md#swarm-parameters",
+          "phrase": false,
+          "score": 27.744922242997124
+        },
+        {
+          "first": "A placeholder is `{{name}}` in a string value. It works in three places: any string of `swarm.toml`, the text files a role or subagent names (`brief`, `instructions`), and a library role's strings and texts. Dockingbird expands each placeholder at submit. These rules apply.",
+          "location": "docs/guides/swarm-parameters.md#2-write-the-placeholders",
+          "phrase": false,
+          "score": 23.965503477289513
+        },
+        {
+          "first": "Keep the definition at `.dockingbird/swarms/graders/swarm.toml`. This one declares five parameters and binds them to a coordinator, `coord`, and a pool of graders, `grader`. The step is done when the file exists. Step 2 reads it back.",
+          "location": "docs/guides/swarm-parameters.md#1-declare-the-parameters",
+          "phrase": false,
+          "score": 23.646351504378273
+        },
+        {
+          "first": "flowchart LR",
+          "location": "docs/guides/swarm-parameters.md#one-definition-three-submits",
+          "phrase": false,
+          "score": 21.294583695763894
+        }
+      ],
+      "notes": [],
+      "query": "built-in parameters of a swarm"
+    },
+    {
+      "hits": [
+        {
+          "first": "`.dockingbird/roles/index.toml` lists the library's roles and the names a role is looked up by. `dockingbird init` installs the shipped one.",
+          "location": "docs/reference/files/roles-and-connections.md#the-librarys-index",
+          "phrase": false,
+          "score": 42.206630773434114
+        },
+        {
+          "first": "The shipped roles are `coordinator`, `implementer`, `reviewer`, `tester` and `reader`. Each names its `harness`, `brief`, `instructions`, `workspace`, `tools` and `compact_at`, and none names a model or an effort. `coordinator` compacts at `300k`, the other four at `500k`.",
+          "location": "docs/reference/files/swarm-definition.md#library-roles",
+          "phrase": false,
+          "score": 28.77652060257974
+        },
+        {
+          "first": "A role library is a folder of role files, `.dockingbird/roles/`, that a swarm's role names with `use` and overrides key by key. Dockingbird ships five roles, which `dockingbird init` copies there.",
+          "location": "docs/concepts/glossary.md#role-library",
+          "phrase": false,
+          "score": 24.067613040380216
+        },
+        {
+          "first": "This cookbook queues a swarm that takes its roles from a library and its sizes, models and efforts from each submit. A coordinator comes from Dockingbird's shipped roles. Four graders come from the project's own `grader` role. Each grader takes ideas from a database, researches each one on the web with an MCP server and its own `helper` subagents, scores it, and writes the score back through the broker. The agents never hold the database password.",
+          "location": "examples/swarm-from-a-role-library/README.md#a-swarm-from-a-role-library",
+          "phrase": false,
+          "score": 22.452219702385705
+        },
+        {
+          "first": "A swarm role can also hold or lose a connection. A role lists the connections its agents get in its `connections` key, in a `[[role]]` entry or in a library role file. Each agent of the role gets them at its start. `fleet submit` refuses a name the submitting home has not recorded, and a placed home that lacks one holds the swarm with [`FLEET_NO_CONNECTION`](../troubleshooting.md#fleet_no_connection): connect it there, then run `fleet release ID`. The reference page [roles-and-connections.md](../reference/files/roles-and-connections.md) lists the key.",
+          "location": "docs/guides/connections.md#grants-to-a-swarm-role",
+          "phrase": false,
+          "score": 21.812157212528497
+        }
+      ],
+      "notes": [],
+      "query": "role library index.toml defaults"
+    },
+    {
+      "hits": [
+        {
+          "first": "Besides `dockingbird claude` and `dockingbird codex`, which you work in, Dockingbird runs agents you hand a task to and talk to through its message bus, each in its own container with its own copy, as today. Every exchange command acts as one client of yours on this Mac (the \"host\" client), so a question an agent asks you waits in one inbox, and every message you send names you as its sender, so the agent can answer you.",
+          "location": "docs/operator-guide.md#delegated-agents",
+          "phrase": false,
+          "score": 37.217797183736245
+        },
+        {
+          "first": "- [`CONFIG_INVALID_FILE`](../troubleshooting.md#config_invalid_file) refuses a file or a start. The line names the key and why, in words such as \"a name Dockingbird keeps\", \"not an allowed value\" or \"only for a config you added\", and never shows the value.",
+          "location": "docs/guides/your-own-commands.md#when-it-fails",
+          "phrase": false,
+          "score": 33.542123041357115
+        },
+        {
+          "first": "Each row says whether the workers and the admitter of the release before it keep running against a store that migration changed, or restart at the new build first.",
+          "location": "docs/reference/files/fleet-store.md#older-workers",
+          "phrase": false,
+          "score": 33.12147621071962
+        },
+        {
+          "first": "A fleet migration is one named change to the store, which `dockingbird org create` applies and the store records by name. A worker or the admitter of a release refuses to start against a store that lacks one of its build's migrations, naming one it lacks (`FLEET_STORE_BEHIND`), until the admin runs `org create`; a store that names migrations its build does not know is allowed. Each migration's row says whether the workers and the admitter of the release before it keep running against a store it migrated, or restart at its build first, and why: a migration that needs the earlier workers restarted first says so here, and the start-up check then gains a floor.",
+          "location": "docs/operator-guide.md#migrations-and-older-workers",
+          "phrase": false,
+          "score": 31.357046734361354
+        },
+        {
+          "first": "A fallback tool is another tool \u2014 Claude Code, Codex or Antigravity \u2014 that a bus agent moves to with its conversation when a rule of its `[fallback]` table says so. The same table sets which failed turns are tried again and which are reported.",
+          "location": "docs/concepts/glossary.md#fallback-tool",
+          "phrase": false,
+          "score": 27.71206044250498
+        }
+      ],
+      "notes": [],
+      "query": "fallback tool when a turn fails"
+    },
+    {
+      "hits": [
+        {
+          "first": "The example names no model and no effort, so the project decides them once for every swarm. Each role looks them up by name: the reviewer as `reviewer`, and the builder, which names the newer key `send_to`, as `builder` first, then as `implementer`. The project file's `[roles.NAME]` gives them for a role on that table's tool, else your organisation's store, `dockingbird org roles set NAME --harness H --model M --effort E`. A role's own `model` and `effort`, its library role's, or `--set` at submit override both, and a role that no source covers is refused at submit.",
+          "location": "docs/guides/swarms.md#choose-each-roles-model-and-effort",
+          "phrase": false,
+          "score": 15.10164666950028
+        },
+        {
+          "first": "A swarm role's model and effort come from the project, never from Dockingbird: `[roles.NAME]` in `.dockingbird/project.toml`, your organisation's store (`dockingbird org roles set NAME --harness H --model M --effort E`), the role's own `model` and `effort`, or `fleet submit --set ROLE.model=M --set ROLE.effort=E` for one swarm. [The swarms guide](../guides/swarms.md#choose-each-roles-model-and-effort) recommends a kind of model and an effort for each role. For a project that has set nothing yet, these are starting points for each tool.",
+          "location": "docs/concepts/claude-code-and-codex.md#model-and-effort-per-role",
+          "phrase": false,
+          "score": 12.246717460292347
+        },
+        {
+          "first": "The first source that gives a value wins, separately for `model` and for `effort`.",
+          "location": "docs/reference/files/swarm-definition.md#where-a-roles-model-and-effort-come-from",
+          "phrase": false,
+          "score": 11.547873653954431
+        },
+        {
+          "first": "[swarm.toml](swarm.toml) places a reviewer, a tester and two builders on `lab` first, else `cloud`, in each host's home `/opt/dockingbird/homes/team-1`, on the branch `feature/example` of `example-org/example-app`. A home of the placement must already link a checkout of that repository on that branch, in a folder named `example-app`. `fleet submit` refuses a definition whose source no home of its placement has checked out. Write a brief for each role beside it, as `briefs/reviewer.md`, `briefs/tester.md` and `briefs/builder.md`.",
+          "location": "examples/team-fleet/README.md#5-a-swarm",
+          "phrase": false,
+          "score": 11.079521516813788
+        },
+        {
+          "first": "Each worker host gets a login role, and so does each person. Make them in `psql -d dockingbird_fleet` as `fleet_admin`, and quote a name that holds a dash. Then give each a password with `\\password \"alice\"`, which sends only the hash.",
+          "location": "docs/guides/team-fleet.md#3-add-logins-projects-and-members",
+          "phrase": false,
+          "score": 10.735030631787822
+        }
+      ],
+      "notes": [],
+      "query": "which model for a reviewer"
+    },
+    {
+      "hits": [
+        {
+          "first": "`dockingbird init` installs the standard definition with the swarm skill, in `.agents/skills/dockingbird-swarm/library/standard/`: `swarm.toml` and the three briefs `build.md`, `review.md` and `test.md`. You submit it where it is, by its path from the top of the checkout, with no copy and no edit. It has three roles from the shipped role library, and the repository, the branch, every count, the tool and the plan are parameters.",
+          "location": "docs/guides/swarms.md#start-from-the-standard-definition",
+          "phrase": false,
+          "score": 72.31159023370847
+        },
+        {
+          "first": "`--set KEY=VALUE` is repeatable and gives one value. This submit runs six graders on `max` effort. The coordinator keeps its own `effort = \"max\"` from the file.",
+          "location": "docs/guides/swarm-parameters.md#5-submit-with---set",
+          "phrase": false,
+          "score": 68.35971429886749
+        },
+        {
+          "first": "The first submit gives values per role and per subagent as `--set` lines.",
+          "location": "examples/swarm-from-a-role-library/README.md#4-submit-the-swarm",
+          "phrase": false,
+          "score": 64.38731532499888
+        },
+        {
+          "first": "`fleet submit` takes the definition by name from anywhere in the checkout, or by a folder or a file. It checks every rule before it stores anything. It prints each refusal as `refused: <field>: <rule>` in a fixed order, then ends 1. A definition with a `key` answers the swarm queued first when you submit the same key again. Without a `key`, each submit queues a new swarm named for the definition, a dash and the UTC time as `YYYYMMDDhhmmss`, unless `--key KEY` names one.",
+          "location": "docs/guides/swarms.md#3-submit-it",
+          "phrase": false,
+          "score": 58.04661503007479
+        },
+        {
+          "first": "`--values FILE` reads a JSON document of the shape `{\"params\": {...}, \"roles\": {\"ROLE\": {...}}}`. A role's subagents sit under `subagents`, and both members are optional. This file, `values.json`, gives standing values for a run.",
+          "location": "docs/guides/swarm-parameters.md#6-submit-with-a-values-file",
+          "phrase": false,
+          "score": 44.91952749895555
+        }
+      ],
+      "notes": [],
+      "query": "submit the standard swarm definition with --set"
+    },
+    {
+      "hits": [
+        {
+          "first": "dockingbird login claude --api-key",
+          "location": "docs/guides/sign-in-and-api-keys.md#5-use-an-api-key",
+          "phrase": false,
+          "score": 88.55509239589782
+        },
+        {
+          "first": "A plain `login` after `--api-key` removes the key once the sign-in succeeds.",
+          "location": "docs/guides/sign-in-and-api-keys.md#6-the-last-login-wins",
+          "phrase": false,
+          "score": 29.088172817585047
+        },
+        {
+          "first": "Run `dockingbird claude` for Claude Code, `dockingbird codex` for Codex, or `dockingbird agy` for Antigravity (Gemini). Each signs in once inside its container (or uses an API key, or Google Cloud ADC for Antigravity).",
+          "location": "docs/faq.md#claude-code-codex-or-antigravity-gemini-and-how-do-i-pick-the-model",
+          "phrase": false,
+          "score": 27.73860169552811
+        },
+        {
+          "first": "flowchart LR",
+          "location": "docs/concepts/claude-code-and-codex.md#the-picture",
+          "phrase": false,
+          "score": 26.06715176821615
+        },
+        {
+          "first": "Dockingbird reuses the Claude, Codex and Antigravity logins already on your computer. The first start that needs one reads it and keeps a copy in the coordinator's store, and `dockingbird login claude --here`, `dockingbird login codex --here` or `dockingbird login agy --here` does the same on demand. When you quit a first sign-in, the agent ends with `Claude isn't signed in yet. Run dockingbird claude again to sign in.` Codex ends with the same first sentence, then `(If device code login is off, turn it on in ChatGPT's security settings.)`. Both lines add the API key route.",
+          "location": "docs/concepts/claude-code-and-codex.md#signing-in",
+          "phrase": false,
+          "score": 24.466382861765833
+        }
+      ],
+      "notes": [],
+      "query": "gemini api key antigravity"
+    },
+    {
+      "hits": [
+        {
+          "first": "flowchart LR",
+          "location": "docs/concepts/claude-code-and-codex.md#the-picture",
+          "phrase": false,
+          "score": 28.179337900382464
+        },
+        {
+          "first": "Run `dockingbird claude` for Claude Code, `dockingbird codex` for Codex, or `dockingbird agy` for Antigravity (Gemini). Each signs in once inside its container (or uses an API key, or Google Cloud ADC for Antigravity).",
+          "location": "docs/faq.md#claude-code-codex-or-antigravity-gemini-and-how-do-i-pick-the-model",
+          "phrase": false,
+          "score": 25.33001115464227
+        },
+        {
+          "first": "| Row | Keys it adds |",
+          "location": "docs/reference/integration/json.md#keys-a-status-row-adds",
+          "phrase": false,
+          "score": 22.451226217021397
+        },
+        {
+          "first": "Claude Code, Codex and Antigravity each need a sign-in, an API key (or Google Cloud ADC for Antigravity).",
+          "location": "docs/getting-started/prerequisites.md#5-a-way-to-sign-in-the-agents",
+          "phrase": false,
+          "score": 21.138187997188613
+        },
+        {
+          "first": "Dockingbird runs three coding tools \u2014 Claude Code, Codex and Antigravity (`agy`, for Gemini and Google Cloud models) \u2014 and treats them alike wherever it can. This page lists the places where they differ, as the operator guide states them: how each signs in, which flags each takes, and which figures each reports.",
+          "location": "docs/concepts/claude-code-and-codex.md",
+          "phrase": false,
+          "score": 20.762000331023806
+        }
+      ],
+      "notes": [],
+      "query": "google cloud adc antigravity"
+    },
+    {
+      "hits": [
+        {
+          "first": "| Key | Values | Effect |",
+          "location": "docs/guides/your-own-commands.md#the-four-keys-that-decide-what-a-command-does",
+          "phrase": false,
+          "score": 7.074457738372806
+        },
+        {
+          "first": "dockingbird start \"Fix the failing test\"",
+          "location": "docs/guides/delegating-tasks.md#1-hand-over-the-task",
+          "phrase": false,
+          "score": 6.536193681511856
+        },
+        {
+          "first": "| Command | Arguments | What it does | Exit | Guide |",
+          "location": "docs/reference/commands.md#agents",
+          "phrase": false,
+          "score": 4.772698921374129
+        },
+        {
+          "first": "Besides `dockingbird claude` and `dockingbird codex`, which you work in, Dockingbird runs agents you hand a task to and talk to through its message bus, each in its own container with its own copy, as today. Every exchange command acts as one client of yours on this Mac (the \"host\" client), so a question an agent asks you waits in one inbox, and every message you send names you as its sender, so the agent can answer you.",
+          "location": "docs/operator-guide.md#delegated-agents",
+          "phrase": false,
+          "score": 4.716007817038622
+        },
+        {
+          "first": "- **Explicit `--no-screen` flag on `start` and config commands:** adds `--no-screen` to start a bus agent in headless stream form without a screen, and removes the implicit argument-sniffing screen drop (`START_STREAM_FORM`). Owner arguments after `--` (such as `--disallowedTools` and `--strict-mcp-config`) and a config's `harness_args` now keep the screen form unless `--no-screen` is passed; `--no-screen` is one-shot per start and is refused beside `--terminal` or against a config fixing `mode = \"terminal\"`.",
+          "location": "docs/release-notes/changes-v0.15.29-to-v0.15.64.md#v01563",
+          "phrase": false,
+          "score": 4.63703302986214
+        }
+      ],
+      "notes": [],
+      "query": "--no-screen"
+    },
+    {
+      "hits": [
+        {
+          "first": "The host must already be in your `hosts.toml` under the name the pool will use. The admin enrols it with its reservable share and its gate lines. Every line its OS requires is needed. This host is a 60-core Linux VM that the admitter starts when work waits for it.",
+          "location": "docs/guides/fleet-scheduler.md#1-enrol-a-host",
+          "phrase": false,
+          "score": 4.730865778291857
+        },
+        {
+          "first": "The guard runs for every start in every home of the host, whoever asks: you at a terminal, a coordinator, `agent_start` of [the MCP server](mcp-server.md), or the fleet engine. It never stops, pauses or moves a running agent. A rolling update's replacement of a stopped container is not guarded, so the guard does not refuse an update. There is no flag that skips the guard.",
+          "location": "docs/guides/host-load-protection.md#what-the-guard-checks",
+          "phrase": false,
+          "score": 4.452981616470421
+        },
+        {
+          "first": "- **Codex resume stability and browser sidecar hand-on:** fixes Codex bus agents exiting on `dialog_again` after a resume (writing `[features] hooks = false` and `[tui] resume_cwd = \"current\"` into managed Codex config on Codex 0.171.0+ screen-mode bus sessions, and holding deliveries in `screen_held` if a modal blocks) and preserves established browser sidecars and egress proxies across unasked exits and `--for-pickup` continuations for up to 72 hours (`agents/<name>/browser.json`).",
+          "location": "docs/release-notes/changes-v0.15.29-to-v0.15.64.md#v01564",
+          "phrase": false,
+          "score": 3.1698720415062844
+        }
+      ],
+      "notes": [],
+      "query": "swap_growth_pages_per_min"
+    },
+    {
+      "hits": [
+        {
+          "first": "A message is marked in one of two ways, and the kind of message decides which.",
+          "location": "docs/guides/reliable-messages.md#1-mark-a-message",
+          "phrase": false,
+          "score": 49.981952383174765
+        },
+        {
+          "first": "- `--requires-ack` or `--reply-required` on a kind that does not take it is refused, and nothing is sent. Use the kind in the table in section 1.",
+          "location": "docs/guides/reliable-messages.md#when-it-fails",
+          "phrase": false,
+          "score": 26.972322399798593
+        },
+        {
+          "first": "- The target replies. A reply is a message of any kind whose reply-to is the marked message, sent by the target. An agent replies with `bus_send` and `reply_to`.",
+          "location": "docs/guides/reliable-messages.md#what-settles-a-marked-message",
+          "phrase": false,
+          "score": 24.97734456370836
+        },
+        {
+          "first": "1. A word the docs never use becomes the closest word they do use, at most two letters off (without overwriting valid inflections whose stem is already indexed). The output prints each correction on its own line, above the results.",
+          "location": "docs/search.md#how-the-search-ranks",
+          "phrase": false,
+          "score": 18.20117434185612
+        },
+        {
+          "first": "These 15 tools are the `bus` set. `bus_whoami` and `bus_session` are in `default` too.",
+          "location": "docs/reference/agent-tools.md#the-bus-tools",
+          "phrase": false,
+          "score": 16.389412078647116
+        }
+      ],
+      "notes": [],
+      "query": "how do I create a message to an agent that requires it to reply"
+    },
+    {
+      "hits": [
+        {
+          "first": "A message is marked in one of two ways, and the kind of message decides which.",
+          "location": "docs/guides/reliable-messages.md#1-mark-a-message",
+          "phrase": false,
+          "score": 72.28999228810756
+        },
+        {
+          "first": "| Tool | Required | Optional | What it does |",
+          "location": "docs/guides/mcp-server.md#the-eleven-tools",
+          "phrase": false,
+          "score": 63.3757718481466
+        },
+        {
+          "first": "The Required column lists the arguments a call must carry; the Optional column lists the ones that may be left out.",
+          "location": "docs/reference/integration/mcp.md#the-tools",
+          "phrase": false,
+          "score": 58.40160195839778
+        },
+        {
+          "first": "dockingbird send claude-1 \"Yes, include the closed ones.\"",
+          "location": "docs/guides/delegating-tasks.md#6-send-more-work",
+          "phrase": false,
+          "score": 57.49268801286131
+        },
+        {
+          "first": "`dockingbird mcp` is an MCP server for the harness you work in on this Mac (Claude Code or Codex): through its eleven tools, that harness starts agents in Dockingbird (`agent_start`), sends them messages (`agent_send`; its `reply_required` and `requires_ack` are `send`'s `--reply-required` and `--requires-ack`), reads what they send back (`agent_wait`, `agent_inbox`, `agent_read`, `agent_status`, `agent_list`; the last two show each agent's model and effort, asked beside what its tool reports; `agent_inbox` with `agent` lists what the other agents sent that agent, and `agent_read` reads one of those too), saves their artifacts (`agent_results`, under `results/<agent>/` in Dockingbird's folder), changes a running agent's model or effort from its next turn (`agent_set`, as `dockingbird set NAME` does) and stops one (`agent_stop`, its container only, by its exact id). Your harness starts the server; you never run it yourself. `dockingbird mcp install` connects each harness it finds with that harness's own `mcp add` command and prints the undo; for another harness, or by hand, the server definition is `{\"command\": \"dockingbird\", \"args\": [\"mcp\"]}` over stdio.",
+          "location": "docs/operator-guide.md#agents-your-own-harness-starts-dockingbird-mcp",
+          "phrase": false,
+          "score": 48.84267042093295
+        }
+      ],
+      "notes": [],
+      "query": "how do I send a message requiring a reply from an agent"
+    },
+    {
+      "hits": [
+        {
+          "first": "- [`FLEET_PROBE_NOT_MACOS`](../troubleshooting.md#fleet_probe_not_macos): the probe reads macOS only and ends 1. Run it on a Mac.",
+          "location": "docs/guides/metrics.md#when-it-fails",
+          "phrase": false,
+          "score": 16.08357294529066
+        },
+        {
+          "first": "`dockingbird clean --all` removes an **entire Dockingbird home** \u2014 every running and stopped agent, its kept copy, unsynced commits, configs, connections, volumes and images across every repository in that home \u2014 never just the current working directory ([Clean and uninstall](../../docs/guides/clean-and-uninstall.md)). Coding agents sometimes mistake `clean --all` for a per-checkout cleanup and pass `--yes`.",
+          "location": "examples/block-clean-all-hook/README.md#block-agents-from-running-clean---all",
+          "phrase": false,
+          "score": 15.176547111339655
+        },
+        {
+          "first": "Dockingbird keeps its files in `~/.local/share/dockingbird`, or in the folder `DOCKINGBIRD_HOME` names. It refuses a folder that holds files it did not make. This is [HOME_NOT_EMPTY](../troubleshooting.md#home_not_empty), exit 1, and nothing is set up.",
+          "location": "docs/troubleshooting/first-start-stops.md#step-1-a-file-in-the-home",
+          "phrase": false,
+          "score": 14.729625526485023
+        },
+        {
+          "first": "If you prefer editing your global config files directly instead of running `install.py`, copy the hook script into place and merge the matching snippets below into your existing files (do not overwrite existing `hooks` or `permissions.deny` entries; replace `/Users/<you>` with your actual home directory path on macOS or `/home/<you>` on Linux).",
+          "location": "examples/block-clean-all-hook/README.md#manual-installation-edit-configs-by-hand",
+          "phrase": false,
+          "score": 13.0481840239717
+        },
+        {
+          "first": "Copy the hook script and ExecPolicy rules file:",
+          "location": "examples/block-clean-all-hook/README.md#codex",
+          "phrase": false,
+          "score": 12.844335424521347
+        }
+      ],
+      "notes": [],
+      "query": "how do I block agents from wiping a home"
+    },
+    {
+      "hits": [
+        {
+          "first": "Your Claude or Codex login may go through a gateway, such as a proxy on your Mac (`ANTHROPIC_BASE_URL` in Claude Code's `settings.json` for a followed `--here` login, or an explicit `--base-url URL` given to `dockingbird login claude` or `dockingbird login codex`). A Claude or Codex agent in `models` or `allowlist` egress starts and runs its turns through that gateway. Its proxy admits the gateway's host on the gateway's port alone, at the addresses that host resolves to when the proxy starts. For a gateway on this Mac the host is `host.docker.internal`, the name agents use for the Mac. Every other address of this computer, every other port of the gateway's host and every private range stay refused with the `407`.",
+          "location": "docs/guides/egress-and-network.md#a-claude-or-codex-login-that-goes-through-a-gateway",
+          "phrase": false,
+          "score": 51.85124234660128
+        },
+        {
+          "first": "dockingbird login claude --here",
+          "location": "docs/guides/sign-in-and-api-keys.md#2-use-your-computers-login-on-demand",
+          "phrase": false,
+          "score": 27.252989182074128
+        },
+        {
+          "first": "- Dockingbird is set up. `dockingbird --version` prints a version.",
+          "location": "examples/restrict-egress/README.md#before-you-start",
+          "phrase": false,
+          "score": 25.604561829452003
+        },
+        {
+          "first": "- A start that prints [`EGRESS_PROXY_FAILED`](../troubleshooting.md#egress_proxy_failed) found the proxy of a `models` or `allowlist` agent dead or silent. The start removed everything it made. Run it again.",
+          "location": "docs/guides/egress-and-network.md#when-it-fails",
+          "phrase": false,
+          "score": 24.45540463165963
+        },
+        {
+          "first": "- **Egress, by mode.** `--egress MODE` on `dockingbird claude`, `codex` and `start`, or `egress` in a config (which a flag can't change), picks how far an agent reaches; with neither, the installation default applies (`dockingbird egress` shows and sets it; Dockingbird's own is `full`, no limit). `allowlist` reaches its tool's own hosts (the model API and the sign-in), the hosts of its presets (`registries`: the package registries of the ecosystems GitHub's recommended allowlist names, npm and Yarn, PyPI, crates.io, the Go module proxy and checksum database, RubyGems, Maven Central and the Gradle plugin portal, NuGet, Packagist and pub.dev, and Hex; `github`: `github.com`, `api.github.com`, `codeload.github.com` and `*.githubusercontent.com`) and the hosts of its config's `allow`, through a proxy container of its own, and nothing else. `models` reaches its tool's own hosts alone. `none` has no network at all, the model API included. `full` is the agent's own network with NAT out and no proxy, as every agent had before, and, with the connectors off, nothing of your accounts. `full` is the default, so a hijacked agent can send out the repo it works on and its own Docker sign-in or key to any host. `dockingbird egress allowlist` closes that for the agents you start from then on: with the registries and GitHub allowed (its list when you give no `--allow`), installing dependencies and reading GitHub's content still work, while sending something out needs a credential the agent does not hold.",
+          "location": "docs/operator-guide.md#egress-and-what-stays-open",
+          "phrase": false,
+          "score": 23.62166754374946
+        }
+      ],
+      "notes": [],
+      "query": "how do I configure a proxy gateway for claude"
+    },
+    {
+      "hits": [
+        {
+          "first": "dockingbird start --skills .agents/skills \"Fix the failing test\"",
+          "location": "docs/guides/skills.md#1-give-skills-at-one-start",
+          "phrase": false,
+          "score": 15.529666832497195
+        },
+        {
+          "first": "The `bus` tool set, the default for an agent, holds the tools that mark a message and watch for one. The harness shows each tool's arguments with the tool. [Reliable messages](../guides/reliable-messages.md) explains what each field does.",
+          "location": "docs/reference/fleet-tools.md#bus-tools-for-reliable-messages",
+          "phrase": false,
+          "score": 15.233709104328373
+        },
+        {
+          "first": "dockingbird start \"Fix the failing test\"",
+          "location": "docs/guides/delegating-tasks.md#1-hand-over-the-task",
+          "phrase": false,
+          "score": 14.190194467919689
+        },
+        {
+          "first": "A restart can repeat a step, so each step is safe to repeat.",
+          "location": "docs/concepts/message-persistence.md#delivery-is-at-least-once",
+          "phrase": false,
+          "score": 13.904934989252242
+        },
+        {
+          "first": "A plain message is read once and then it is done. A message that must be answered stays open until its target replies to it or acknowledges it, shows up again while it waits, and tells the sender once when the deadline passes. This guide marks such messages, registers a message you expect, and sends one message to a whole group.",
+          "location": "docs/guides/reliable-messages.md#reliable-messages",
+          "phrase": false,
+          "score": 13.704338405707409
+        }
+      ],
+      "notes": [
+        "spelling: \"acknowledge\" -> \"acknowledges\""
+      ],
+      "query": "how do I acknowledge a message on the bus"
+    },
+    {
+      "hits": [
+        {
+          "first": "When a long-running agent sends mid-turn progress updates (`status` with `phase` `progress` or `working`) or Dockingbird sends a transient `held` notice, pass `--until done` or `--until actionable` so `wait` skips noise without marking those messages read or assigning them row numbers:",
+          "location": "docs/guides/delegating-tasks.md#structured-waits-for-scripts-and-orchestrators",
+          "phrase": false,
+          "score": 53.12913329496422
+        },
+        {
+          "first": "dockingbird wait claude-1",
+          "location": "docs/guides/delegating-tasks.md#2-wait-for-it",
+          "phrase": false,
+          "score": 50.24587674507895
+        },
+        {
+          "first": "`dockingbird mcp` is an MCP server for the harness you work in on this Mac (Claude Code or Codex): through its eleven tools, that harness starts agents in Dockingbird (`agent_start`), sends them messages (`agent_send`; its `reply_required` and `requires_ack` are `send`'s `--reply-required` and `--requires-ack`), reads what they send back (`agent_wait`, `agent_inbox`, `agent_read`, `agent_status`, `agent_list`; the last two show each agent's model and effort, asked beside what its tool reports; `agent_inbox` with `agent` lists what the other agents sent that agent, and `agent_read` reads one of those too), saves their artifacts (`agent_results`, under `results/<agent>/` in Dockingbird's folder), changes a running agent's model or effort from its next turn (`agent_set`, as `dockingbird set NAME` does) and stops one (`agent_stop`, its container only, by its exact id). Your harness starts the server; you never run it yourself. `dockingbird mcp install` connects each harness it finds with that harness's own `mcp add` command and prints the undo; for another harness, or by hand, the server definition is `{\"command\": \"dockingbird\", \"args\": [\"mcp\"]}` over stdio.",
+          "location": "docs/operator-guide.md#agents-your-own-harness-starts-dockingbird-mcp",
+          "phrase": false,
+          "score": 23.960322887991357
+        },
+        {
+          "first": "| Tool | Shares rows with | Effect |",
+          "location": "docs/reference/integration/mcp.md#how-the-tools-relate-to-the-commands",
+          "phrase": false,
+          "score": 23.96017872855019
+        },
+        {
+          "first": "| Bound | Figure | What it limits | Explained in |",
+          "location": "docs/reference/limits.md#tools-and-tool-calls",
+          "phrase": false,
+          "score": 22.909688012762828
+        }
+      ],
+      "notes": [],
+      "query": "how do I wait for a message on the bus"
+    },
+    {
+      "hits": [
+        {
+          "first": "dockingbird sync",
+          "location": "docs/guides/daily-loop.md#3-take-the-agents-commits",
+          "phrase": false,
+          "score": 26.534135339076336
+        },
+        {
+          "first": "When the agents' copy of a branch changed outside Dockingbird, sharing pauses and nothing is lost (`SYNC_PAUSED`).",
+          "location": "docs/guides/daily-loop.md#a-paused-branch",
+          "phrase": false,
+          "score": 23.398721370942525
+        },
+        {
+          "first": "| Guide or entry | What it adds |",
+          "location": "docs/concepts/sync-model.md#guides-that-use-it",
+          "phrase": false,
+          "score": 19.360984934591993
+        },
+        {
+          "first": "The agents' work reaches your branch only as commits, through sync:",
+          "location": "examples/one-mac/README.md#4-dockingbird-sync",
+          "phrase": false,
+          "score": 17.745087245192778
+        },
+        {
+          "first": "Undo an agent's commit with a commit of your own, then sync.",
+          "location": "docs/guides/daily-loop.md#turning-a-commit-down",
+          "phrase": false,
+          "score": 14.594469239663713
+        }
+      ],
+      "notes": [],
+      "query": "?? ?? sync"
+    },
+    {
+      "hits": [
+        {
+          "first": "dockingbird sync",
+          "location": "docs/guides/daily-loop.md#3-take-the-agents-commits",
+          "phrase": false,
+          "score": 26.534135339076336
+        },
+        {
+          "first": "When the agents' copy of a branch changed outside Dockingbird, sharing pauses and nothing is lost (`SYNC_PAUSED`).",
+          "location": "docs/guides/daily-loop.md#a-paused-branch",
+          "phrase": false,
+          "score": 23.398721370942525
+        },
+        {
+          "first": "| Guide or entry | What it adds |",
+          "location": "docs/concepts/sync-model.md#guides-that-use-it",
+          "phrase": false,
+          "score": 19.360984934591993
+        },
+        {
+          "first": "The agents' work reaches your branch only as commits, through sync:",
+          "location": "examples/one-mac/README.md#4-dockingbird-sync",
+          "phrase": false,
+          "score": 17.745087245192778
+        },
+        {
+          "first": "Undo an agent's commit with a commit of your own, then sync.",
+          "location": "docs/guides/daily-loop.md#turning-a-commit-down",
+          "phrase": false,
+          "score": 14.594469239663713
+        }
+      ],
+      "notes": [],
+      "query": "** ** sync"
+    },
+    {
+      "hits": [
+        {
+          "first": "dockingbird sync",
+          "location": "docs/guides/daily-loop.md#3-take-the-agents-commits",
+          "phrase": false,
+          "score": 26.534135339076336
+        },
+        {
+          "first": "When the agents' copy of a branch changed outside Dockingbird, sharing pauses and nothing is lost (`SYNC_PAUSED`).",
+          "location": "docs/guides/daily-loop.md#a-paused-branch",
+          "phrase": false,
+          "score": 23.398721370942525
+        },
+        {
+          "first": "| Guide or entry | What it adds |",
+          "location": "docs/concepts/sync-model.md#guides-that-use-it",
+          "phrase": false,
+          "score": 19.360984934591993
+        },
+        {
+          "first": "The agents' work reaches your branch only as commits, through sync:",
+          "location": "examples/one-mac/README.md#4-dockingbird-sync",
+          "phrase": false,
+          "score": 17.745087245192778
+        },
+        {
+          "first": "Undo an agent's commit with a commit of your own, then sync.",
+          "location": "docs/guides/daily-loop.md#turning-a-commit-down",
+          "phrase": false,
+          "score": 14.594469239663713
+        }
+      ],
+      "notes": [],
+      "query": "\u5982\u4f55 \u4f7f\u7528 sync"
+    },
+    {
+      "hits": [],
+      "notes": [],
+      "query": "??? !!! ..."
+    },
+    {
+      "hits": [
+        {
+          "first": "A message is marked in one of two ways, and the kind of message decides which.",
+          "location": "docs/guides/reliable-messages.md#1-mark-a-message",
+          "phrase": false,
+          "score": 43.6299748858275
+        },
+        {
+          "first": "Besides `dockingbird claude` and `dockingbird codex`, which you work in, Dockingbird runs agents you hand a task to and talk to through its message bus, each in its own container with its own copy, as today. Every exchange command acts as one client of yours on this Mac (the \"host\" client), so a question an agent asks you waits in one inbox, and every message you send names you as its sender, so the agent can answer you.",
+          "location": "docs/operator-guide.md#delegated-agents",
+          "phrase": false,
+          "score": 5.034647436906505
+        },
+        {
+          "first": "- `--requires-ack` or `--reply-required` on a kind that does not take it is refused, and nothing is sent. Use the kind in the table in section 1.",
+          "location": "docs/guides/reliable-messages.md#when-it-fails",
+          "phrase": false,
+          "score": 5.006811551133644
+        },
+        {
+          "first": "- The target replies. A reply is a message of any kind whose reply-to is the marked message, sent by the target. An agent replies with `bus_send` and `reply_to`.",
+          "location": "docs/guides/reliable-messages.md#what-settles-a-marked-message",
+          "phrase": false,
+          "score": 4.952053085616517
+        },
+        {
+          "first": "| Command | Arguments | What it does | Exit | Guide |",
+          "location": "docs/reference/commands.md#agents",
+          "phrase": false,
+          "score": 4.8381925232411644
+        }
+      ],
+      "notes": [],
+      "query": "--reply-required"
+    },
+    {
+      "hits": [
+        {
+          "first": "When Dockingbird is installed, run `dockingbird docs` or `dockingbird ask` from any directory with no clone or network required:",
+          "location": "docs/search.md#from-the-command-line",
+          "phrase": false,
+          "score": 6.53109888428821
+        }
+      ],
+      "notes": [],
+      "query": "bus_docs"
+    },
+    {
+      "hits": [
+        {
+          "first": "When: Docker isn't running, and didn't start in time. Nothing was set up or started.",
+          "location": "docs/troubleshooting.md#docker_not_running",
+          "phrase": false,
+          "score": 75.24926494675444
+        },
+        {
+          "first": "When: Docker took a request and never answered: it is stuck, not off. Nothing was started.",
+          "location": "docs/troubleshooting.md#docker_not_answering",
+          "phrase": false,
+          "score": 25.54175419841851
+        },
+        {
+          "first": "When: A Dockingbird command ran with `DOCKINGBIRD_NO_START` set, as the fleet worker's reads run, and Dockingbird wasn't running on this home: it was stopped (`stopped`), Docker gave no list of its containers (`no-listing`), or another release of it runs (`mismatch`). Nothing was started; the next read tries again. Run the command without `DOCKINGBIRD_NO_START` to start Dockingbird first.",
+          "location": "docs/troubleshooting.md#coordinator_not_running",
+          "phrase": false,
+          "score": 24.262808924601934
+        },
+        {
+          "first": "When: There is no `docker` command on this computer. Dockingbird needs Docker Desktop on a Mac, or Docker on Linux.",
+          "location": "docs/troubleshooting.md#docker_not_installed",
+          "phrase": false,
+          "score": 24.23412155842516
+        },
+        {
+          "first": "When: Docker Desktop wasn't running, so Dockingbird started it. The line shows while it starts, then how long it took.",
+          "location": "docs/troubleshooting.md#docker_starting",
+          "phrase": false,
+          "score": 21.076257253711965
+        }
+      ],
+      "notes": [
+        "spelling: \"runing\" -> \"running\""
+      ],
+      "query": "docker not runing"
+    },
+    {
+      "hits": [
+        {
+          "first": "A message is marked in one of two ways, and the kind of message decides which.",
+          "location": "docs/guides/reliable-messages.md#1-mark-a-message",
+          "phrase": false,
+          "score": 70.93726293121867
+        },
+        {
+          "first": "dockingbird send claude-1 \"Yes, include the closed ones.\"",
+          "location": "docs/guides/delegating-tasks.md#6-send-more-work",
+          "phrase": false,
+          "score": 56.02759367463645
+        },
+        {
+          "first": "- `--requires-ack` or `--reply-required` on a kind that does not take it is refused, and nothing is sent. Use the kind in the table in section 1.",
+          "location": "docs/guides/reliable-messages.md#when-it-fails",
+          "phrase": false,
+          "score": 43.008800105826005
+        },
+        {
+          "first": "One `send` can reach a group of live agents instead of one name.",
+          "location": "docs/guides/reliable-messages.md#4-send-one-message-to-a-group",
+          "phrase": false,
+          "score": 33.385211348616416
+        },
+        {
+          "first": "Two routes exist.",
+          "location": "docs/concepts/agents-and-the-bus.md#reaching-agents-on-other-homes",
+          "phrase": false,
+          "score": 24.229495956915166
+        }
+      ],
+      "notes": [],
+      "query": "send a message requiring a reply"
+    }
+  ],
+  "schema": 1,
+  "top": 5
+}

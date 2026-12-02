@@ -499,6 +499,88 @@ def llms_txt(pages, group_of):
     return "\n".join(out) + "\n"
 
 
+PARITY_EXCLUDED_EXACT = frozenset({"docs/agent-setup-prompt.md"})
+PARITY_EXCLUDED_PREFIXES = ("docs/stable-notes/",)
+PARITY_TOP = 5
+PARITY_ADVERSARIAL = (
+    "?? ?? sync",
+    "** ** sync",
+    "如何 使用 sync",
+    "??? !!! ...",
+    "--reply-required",
+    "bus_docs",
+    "docker not runing",
+    "send a message requiring a reply",
+)
+
+
+def _build_parity_json(chunks, counters, ids):
+    """Build pure-JSON ranking golden from search.py over the bundled-subset index."""
+    kept_chunks = []
+    kept_counters = []
+    for chunk, counter in zip(chunks, counters):
+        path = chunk["path"]
+        if path in PARITY_EXCLUDED_EXACT or path.startswith(PARITY_EXCLUDED_PREFIXES):
+            continue
+        kept_chunks.append(chunk)
+        kept_counters.append(counter)
+    vocab = sorted({term for counter in kept_counters for field in counter.values() for term in field})
+    number = {term: n for n, term in enumerate(vocab)}
+    df = Counter(term for counter in kept_counters for term in set().union(*counter.values()))
+    index_chunks = [
+        {
+            "chunk_id": c["chunk_id"],
+            "audience": c["audience"],
+            "catalogue": c["path"] == CATALOGUE,
+            "order": c["order"],
+            "tf": {
+                field: [x for t, n in sorted(terms.items()) for x in (number[t], n)]
+                for field, terms in sorted(counter.items())
+            },
+        }
+        for c, counter in zip(kept_chunks, kept_counters)
+    ]
+    filtered_index = {
+        "schema": SCHEMA,
+        "k1": S.K1,
+        "b": S.B,
+        "boosts": S.BOOSTS,
+        "vocab": vocab,
+        "chunks": index_chunks,
+        "df": [df[term] for term in vocab],
+        "ids": sorted(name.lower() for name in ids),
+    }
+    engine = S.Index(filtered_index, kept_chunks)
+    queries = []
+    queries_file = ROOT / "search" / "queries.txt"
+    if queries_file.is_file():
+        for raw in queries_file.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "\t" not in line:
+                continue
+            q, _, _ = line.partition("\t")
+            if q.strip():
+                queries.append(q.strip())
+    queries.extend(PARITY_ADVERSARIAL)
+    cases = []
+    for query in queries:
+        hits, notes = engine.search(query, top=PARITY_TOP)
+        cases.append({
+            "query": query,
+            "notes": notes,
+            "hits": [
+                {
+                    "location": h["path"] + ("#" + h["anchor"] if h["anchor"] else ""),
+                    "score": h["score"],
+                    "phrase": h["phrase"],
+                    "first": h["first"],
+                }
+                for h in hits
+            ],
+        })
+    return json.dumps({"schema": SCHEMA, "top": PARITY_TOP, "cases": cases}, indent=2, sort_keys=True) + "\n"
+
+
 def main():
     entries, errors = catalogue_entries((ROOT / CATALOGUE).read_text(encoding="utf-8"))
     ids, counts = {entry["id"] for entry in entries}, {}
@@ -540,6 +622,7 @@ def main():
     with gzip.GzipFile(filename="", mode="wb", fileobj=buffer, mtime=0, compresslevel=9) as handle:
         handle.write(dumps(index).encode("utf-8"))
     size = write("search/index.json.gz", buffer.getvalue())
+    write("search/parity.json", _build_parity_json(chunks, counters, ids))
     print(f"pages={len(pages)} chunks={len(chunks)} ids={len(ids)} index={size} bytes vocabulary={len(vocab)}")
     print("domain pages: " + " ".join(f"{name}={n}" for name, n in counts.items()))
     if unlisted:
