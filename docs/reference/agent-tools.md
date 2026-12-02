@@ -62,7 +62,7 @@ These 15 tools are the `bus` set. `bus_whoami` and `bus_session` are in `default
 | `bus_ack` | `delivery_id`, `expected_version` and `outcome` (required); `note`; `evidence`; `idempotency_key` | `delivery_id`, `state`, `version`, `work_state`, `run_id` and `duplicate`; for the outcome `accepted`, also `next_step`, which says the delivery stays open until it is acknowledged `done` or its required reply is sent, and that `declined` is refused from then on. Keyed |
 | `bus_thread` | `thread_id` (required); `cursor` | `thread_id`, `subject`, `messages`, `pending` (open obligations), `unanswered`, `truncated` and `next_cursor` |
 | `bus_search` | `query` (required); `cursor` | `rows`, newest first, each a pointer with its thread id and never a body, and `next_cursor` |
-| `bus_wait` | `delivery_id`; `timeout_s` | `timed_out`, the newest delivery count, and for a named delivery its `state` and `version`; `pending` (the count of deliveries not yet handed over) when a new delivery arrived |
+| `bus_wait` | `delivery_id`; `timeout_s`; `sender`; `kinds`; `until`; `phases`; `exclude_phases` | `timed_out`, `outcome` (`delivery`, `turn_failed`, `agent_ended`, `timeout`), the newest delivery count, `skipped_count`, and the matched `delivery` when filtered; for a named `delivery_id` (cannot combine with filters), its `state` and `version`; `pending` when unfiltered and a new delivery arrived |
 | `bus_context` | `cursor` | the session's context: identity, assignment, limits, open obligations and next actions, with `page`, `pages` and `next_cursor`. Each delivery row carries its message's own `reply_required` |
 | `bus_artifact_put` | `name` and `content` (required); `media_type`; `idempotency_key` | the stored artifact: `artifact_id`, `name`, `media_type`, `digest_sha256`, `byte_count`, `kind` and `provenance`. Keyed |
 | `bus_artifact_get` | `artifact_id` (required); `cursor`; `to_file` | one page: the artifact, `offset`, `text` and `next_cursor`. With `to_file`, the artifact and `file`, the path of the whole artifact in the agent's inbox folder |
@@ -92,19 +92,22 @@ These 15 tools are the `bus` set. `bus_whoami` and `bus_session` are in `default
 | `thread_id` | `bus_thread` | a thread id from `bus_inbox`, `bus_read` or `bus_search` |
 | `query` | `bus_search` | one printable line of at most 200 characters; it matches the messages of the agent's own threads |
 | `timeout_s` | `bus_wait` | 1 to 45 seconds, default 25. A timeout cancels nothing |
+| `until` | `bus_wait` | `message` (default), `done`, or `actionable`. Cannot be combined with `delivery_id` |
+| `kinds` | `bus_wait` | up to 10 distinct message kinds to match. Cannot be combined with `delivery_id` |
+| `phases`, `exclude_phases` | `bus_wait` | up to 32 distinct `status` phase strings (each at most 120 characters, case- and whitespace-normalized) to match or skip. Cannot be combined with `delivery_id` |
 | `name` | `bus_artifact_put` | a slug |
 | `content` | `bus_artifact_put` | text of at most 262,144 UTF-8 bytes. A larger file goes through the CLI |
 | `media_type` | `bus_artifact_put` | `text/markdown` (the default), `text/plain`, `application/json` or `application/x-patch` |
 | `artifact_id` | `bus_artifact_get` | an artifact id from a message or from `bus_artifact_put` |
 | `to_file` | `bus_artifact_get` | true writes the whole artifact to the agent's inbox folder and answers its path; it cannot be combined with `cursor` |
-| `sender` | `bus_expect` | the expected sender's agent name |
+| `sender` | `bus_expect`, `bus_wait` | the expected or filtered sender's agent name (cannot be combined with `delivery_id` on `bus_wait`) |
 | `subject_prefix` | `bus_expect` | the start of the expected subject, at most 120 characters; left out, any subject |
 | `within_s` | `bus_expect` | seconds to wait, 1 to 604,800 (7 days) |
 | `since` | `bus_expect` | an RFC 3339 time with an offset, the earliest send time that matches. Left out, the time of the registration: only a row sent after it closes the expectation |
 | `closed` | `bus_expectations` | true lists every state, false (the default) the open ones |
 | `expectation_id` | `bus_expect_withdraw` | an id from `bus_expect` or `bus_expectations` |
 
-An expectation is `open`, `matched`, `alerted` or `withdrawn`. A matching row that arrives matches it, and if none arrives by `due_at` the agent gets one alert. `bus_wait` polls every second until a delivery arrives or the named delivery changes state or version.
+An expectation is `open`, `matched`, `alerted` or `withdrawn`. A matching row that arrives matches it, and if none arrives by `due_at` the agent gets one alert. `bus_wait` polls every second until a matching delivery arrives or the named delivery changes state or version. Skipped non-matching rows stay pending and unread in `bus_inbox` and are counted in `skipped_count`. For mid-turn heartbeats, send `kind: "status"` with `payload: {"phase": "progress"}` (or `"working"`) so `until: "done"` waiters skip them; send `"done"`, `"blocked"`, or `"failed"` for terminal hand-backs.
 
 ## The claim, commit and connection tools
 

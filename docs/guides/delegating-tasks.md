@@ -63,6 +63,28 @@ Message id `WAIT_DELIVERY`. After each turn an agent sends a status message with
 Nothing new in 45 s. 2 messages wait in your inbox: dockingbird inbox
 ```
 
+### Structured waits for scripts and orchestrators
+
+When a long-running agent sends mid-turn progress updates (`status` with `phase` `progress` or `working`) or Dockingbird sends a transient `held` notice, pass `--until done` or `--until actionable` so `wait` skips noise without marking those messages read or assigning them row numbers:
+
+```bash
+dockingbird wait claude-1 --until done --seconds 900 --json
+dockingbird wait claude-1 --until actionable --seconds 900 --json
+dockingbird wait claude-1 --kind review_result,question --json
+dockingbird wait claude-1 --phase done,blocked --exclude-phase progress,held --json
+```
+
+| Option | What it matches |
+|---|---|
+| `--until message` | Default: any unseen message (keeps exit code `0` on timeout) |
+| `--until done` | Skips known non-terminal `status` phases (`progress`, `working`, `held`, `roster`, `joined`, `left`, `engine` unless `requires_ack` or `reply_required` is set), fails open on custom hand-back phases, and wakes on actionable kinds, terminal/custom status phases, supervisor turn summaries, observed turn completion (`WAIT_TURN_IDLE` / `WAIT_TURN_FAILED`), or when the agent stops (`WAIT_ENDED`) |
+| `--until actionable` | Strict attention filter: wakes only on actionable kinds (`question`, `review_result`, `handoff`, `decision`, `alert`, `answer`, `review_request`, `task_request`), `requires_ack`/`reply_required`, terminal `status` phases (`done`, `blocked`, `failed`, `complete`, `completed`, `handoff`, `end`, `bus`), failed turns (by delivery or turn state), or when the agent stops — never on clean idle turns or normal P3 turn summaries |
+| `--kind KINDS` | Comma-separated message kinds to match |
+| `--phase PHASES` | Comma-separated `status` phases to match (case- and whitespace-normalized) |
+| `--exclude-phase PHASES` | Comma-separated `status` phases to skip (case- and whitespace-normalized) |
+
+Under `--json`, every `wait` envelope includes `outcome` (`delivery`, `turn_idle`, `turn_failed`, `agent_ended`, or `timeout`), `agent`, `session_id`, `elapsed_s`, `skipped_count`, `turn` (`running`, `last_turn`, `last_turn_class`, `last_turn_at`), and `delivery` (with `requires_ack`, `phase`, `source`, `priority`, `created_at`). Plain `dockingbird wait` (or `--until message` alone) exits `0` on timeout; any structured wait (`--until done|actionable`, `--kind`, `--phase`, or `--exclude-phase`) exits `124` on timeout while still printing the JSON envelope. If a watched agent finishes and sends a final matching message right before stopping, `wait` delivers that message first before reporting `agent_ended`.
+
 ## 3. Read the inbox
 
 ```bash
@@ -195,7 +217,8 @@ The agent stops. Its thread, its files and its results stay.
 
 - A start for a tool with no sign-in or key ends with [`SIGNIN_NEEDED`](../troubleshooting.md#signin_needed). Run `dockingbird login claude` first.
 - When Dockingbird refuses the task after the agent is already running, [`AGENT_STARTED_TASK_REFUSED`](../troubleshooting.md#agent_started_task_refused) says the agent runs without it. Send it a task with `dockingbird send`, or stop it.
-- Nothing arrived while `wait` ran: [`WAIT_TIMED_OUT`](../troubleshooting.md#wait_timed_out). Run `wait` again.
+- Nothing arrived while `wait` ran: [`WAIT_TIMED_OUT`](../troubleshooting.md#wait_timed_out) (exit `0` for plain `wait`, exit `124` for structured waits). Run `wait` again.
+- Under `--until done`, the watched agent's turn finished cleanly without sending a matching message: [`WAIT_TURN_IDLE`](../troubleshooting.md#wait_turn_idle). Under `--until done` or `--until actionable`, the watched agent's turn failed: [`WAIT_TURN_FAILED`](../troubleshooting.md#wait_turn_failed). Inspect with `dockingbird status NAME`.
 - [`INBOX_EMPTY`](../troubleshooting.md#inbox_empty) says no message waits for you, or none matches your `--priority` or `--questions`.
 - A marked task nobody answers sends you an `alert` whose subject starts with `reply overdue:` once its deadline passes. [Reliable messages](reliable-messages.md#2-what-happens-while-it-is-open) lists the deadline for each priority.
 - Two open questions make a plain `send` ambiguous. [`SEND_AMBIGUOUS`](../troubleshooting.md#send_ambiguous) asks for `--reply-to` with the question's row in `dockingbird inbox`.
