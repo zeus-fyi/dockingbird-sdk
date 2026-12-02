@@ -60,3 +60,11 @@ gemini api key antigravity	docs/guides/sign-in-and-api-keys.md|docs/concepts/cla
 google cloud adc antigravity	docs/guides/sign-in-and-api-keys.md|docs/concepts/claude-code-and-codex.md
 --no-screen	docs/reference/commands.md|docs/guides/delegating-tasks.md
 swap_growth_pages_per_min	docs/guides/fleet-scheduler.md|docs/guides/host-load-protection.md
+
+# Natural-language questions from operators and agents
+how do I create a message to an agent that requires it to reply	docs/guides/reliable-messages.md#1-mark-a-message
+how do I send a message requiring a reply from an agent	docs/guides/reliable-messages.md#1-mark-a-message
+how do I block agents from wiping a home	examples/block-clean-all-hook/README.md
+how do I configure a proxy gateway for claude	docs/guides/egress-and-network.md#a-claude-or-codex-login-that-goes-through-a-gateway
+how do I acknowledge a message on the bus	docs/reference/fleet-tools.md#bus-tools-for-reliable-messages|docs/guides/reliable-messages.md
+how do I wait for a message on the bus	docs/guides/delegating-tasks.md#structured-waits-for-scripts-and-orchestrators|docs/reference/agent-tools.md
