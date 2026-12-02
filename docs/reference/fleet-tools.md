@@ -19,7 +19,7 @@ An agent whose tools include `bus_send`, started on a home that joined a control
 | `fleet_inbox` | lists the deliveries of the agent's fleet inbox, which sits beside its own inbox | the agent's own fleet inbox |
 | `fleet_read` | reads one delivery | the agent's own fleet inbox |
 | `fleet_ack` | acknowledges a delivery | the agent's own fleet inbox |
-| `fleet_wait` | waits for a delivery | the agent's own fleet inbox |
+| `fleet_wait` | waits for a matching delivery (takes the same `delivery_id`, `timeout_s`, `sender`, `kinds`, `until`, `phases` and `exclude_phases` arguments as `bus_wait`) | the agent's own fleet inbox |
 | `fleet_thread` | works with a fleet thread | the agent's own fleet session |
 | `fleet_withdraw` | withdraws a message | the agent's own fleet session |
 | `fleet_artifact_put` | puts an attachment, text of at most 262,144 bytes, that a message can name | the agent's own fleet session |
