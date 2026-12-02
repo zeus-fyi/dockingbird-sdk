@@ -24,22 +24,20 @@ _spec.loader.exec_module(search)
 
 class SearchHelpersTest(unittest.TestCase):
     def test_no_regex_import(self) -> None:
+        allowed_imports = {"__future__", "json", "math", "pathlib", "sys", "types", "zlib"}
         tree = ast.parse(SEARCH_PATH.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    self.assertNotEqual(alias.name.split(".")[0], "re")
+                    self.assertIn(alias.name.split(".")[0], allowed_imports)
             elif isinstance(node, ast.ImportFrom):
-                if node.module:
-                    self.assertNotEqual(node.module.split(".")[0], "re")
+                self.assertIsNotNone(node.module)
+                self.assertIn(node.module.split(".")[0], allowed_imports)
             elif isinstance(node, ast.Call):
-                if (
-                    isinstance(node.func, ast.Name)
-                    and node.func.id == "__import__"
-                    and node.args
-                    and isinstance(node.args[0], ast.Constant)
-                ):
-                    self.assertNotEqual(node.args[0].value, "re")
+                if isinstance(node.func, ast.Name):
+                    self.assertNotIn(node.func.id, ("__import__", "eval", "exec"))
+                elif isinstance(node.func, ast.Attribute):
+                    self.assertNotEqual(node.func.attr, "import_module")
 
     def test_tokenize_preserves_flags_and_underscores(self) -> None:
         self.assertEqual(
@@ -60,6 +58,10 @@ class SearchHelpersTest(unittest.TestCase):
         self.assertEqual(pats[1][0], "count_num")
         self.assertEqual(pats[2], ("count_noun", ("second", "seconds"), ""))
         self.assertEqual(pats[4][0], "parts")
+        self.assertFalse(search._match_parts(("", "."), "."))
+        self.assertTrue(search._match_parts(("", "."), "x."))
+        self.assertFalse(search._match_parts(("a", "b", "c"), "abc"))
+        self.assertTrue(search._match_parts(("a", "b", "c"), "axbyc"))
 
     def test_stem_normalizes_inflections(self) -> None:
         self.assertEqual(search.stem("requires"), search.stem("required"))
@@ -157,12 +159,50 @@ class SearchIndexTest(unittest.TestCase):
         self.assertEqual(notes, [])
 
     def test_cli_rejects_non_ascii_top_and_section_with_query(self) -> None:
-        with self.assertRaises(SystemExit) as ctx_top:
-            search.parse_args(["--top", "²", "sync"])
-        self.assertEqual(ctx_top.exception.code, 2)
-        with self.assertRaises(SystemExit) as ctx_sec:
-            search.parse_args(["--section", "README.md#dockingbird", "extra"])
-        self.assertEqual(ctx_sec.exception.code, 2)
+        for bad_top in ("²", "٣", "0", "9" * 5000, "101"):
+            with self.assertRaises(SystemExit) as ctx_top:
+                search.parse_args(["--top", bad_top, "sync"])
+            self.assertEqual(ctx_top.exception.code, 2, msg=bad_top)
+        for bad_section_args in (
+            ["--section", "README.md#dockingbird", "extra"],
+            ["--section", "README.md#dockingbird", "--audience", "daily"],
+            ["--section", "README.md#dockingbird", "--top", "3"],
+            ["--section", "README.md#dockingbird", "--format", "list"],
+        ):
+            with self.assertRaises(SystemExit) as ctx_sec:
+                search.parse_args(bad_section_args)
+            self.assertEqual(ctx_sec.exception.code, 2, msg=bad_section_args)
+
+    def test_short_tokenized_phrase_does_not_trigger_phrase_boost(self) -> None:
+        plain, _ = self.index.search("sync", top=3)
+        for noisy in ("?? ?? sync", "** ** sync", "如何 使用 sync"):
+            got, _ = self.index.search(noisy, top=3)
+            self.assertEqual(
+                [(r["path"], r["anchor"], r["phrase"]) for r in got],
+                [(r["path"], r["anchor"], r["phrase"]) for r in plain],
+                msg=noisy,
+            )
+
+    def test_corrupt_index_and_truncated_gzip_exit_two(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            idx_path = tmp_dir / "index.json.gz"
+            chunks_path = tmp_dir / "chunks.jsonl.gz"
+
+            # Truncated gzip
+            idx_path.write_bytes(INDEX_PATH.read_bytes()[:20])
+            chunks_path.write_bytes(gzip.compress(b"{}\n"))
+            self.assertEqual(search.main(["--index", str(idx_path), "sync"]), 2)
+
+            # Non-dict chunk line
+            idx_path.write_bytes(gzip.compress(json.dumps({"schema": 1, "chunks": []}).encode("utf-8")))
+            chunks_path.write_bytes(gzip.compress(b"[]\n"))
+            self.assertEqual(search.main(["--index", str(idx_path), "sync"]), 2)
+
+            # Missing vocab key
+            idx_path.write_bytes(gzip.compress(json.dumps({"schema": 1, "chunks": []}).encode("utf-8")))
+            chunks_path.write_bytes(gzip.compress(b""))
+            self.assertEqual(search.main(["--index", str(idx_path), "sync"]), 2)
 
     def test_join_section_parts_preserves_markdown_tables(self) -> None:
         joined = search._join_section_parts(["| a | b |\n| --- | --- |", "| 1 | 2 |"])

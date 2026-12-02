@@ -29740,7 +29740,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### ASK_BASE_URL_REFUSED
 
-When: You ran `dockingbird ask` with a `--base-url` or gateway variable that isn't an `https://` address or a local loopback address (`127.0.0.1`, `localhost`, or `[::1]`). Dockingbird refuses to send credentials over plain HTTP to another host.
+When: You ran `dockingbird ask` with a `--base-url` or gateway variable that isn't an `https://` address or any loopback address (such as `localhost`, `127.0.0.0/8`, or `[::1]`). Dockingbird refuses to send credentials over plain HTTP to another host.
 
 ```text
 That base URL isn't an https:// address or a local loopback address.

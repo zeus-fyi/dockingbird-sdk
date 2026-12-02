@@ -81,7 +81,7 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`DOCS_NO_RESULTS`](../troubleshooting.md#docs_no_results) | You ran `dockingbird docs` or `dockingbird ask` and no section in the bundled documentation matched the words you gave. |
 | [`DOCS_SECTION_NOT_FOUND`](../troubleshooting.md#docs_section_not_found) | You ran `dockingbird docs --section` with a path or anchor that isn't in the bundled documentation index. |
 | [`DOCS_INDEX_UNAVAILABLE`](../troubleshooting.md#docs_index_unavailable) | You ran `dockingbird docs` or `dockingbird ask`, and Dockingbird couldn't read the compressed documentation index from its own installation. |
-| [`ASK_BASE_URL_REFUSED`](../troubleshooting.md#ask_base_url_refused) | You ran `dockingbird ask` with a `--base-url` or gateway variable that isn't an `https://` address or a local loopback address (`127.0.0.1`, `localhost`, or `[::1]`). |
+| [`ASK_BASE_URL_REFUSED`](../troubleshooting.md#ask_base_url_refused) | You ran `dockingbird ask` with a `--base-url` or gateway variable that isn't an `https://` address or any loopback address (such as `localhost`, `127.0.0.0/8`, or `[::1]`). |
 | [`ASK_PROVIDER_FAILED`](../troubleshooting.md#ask_provider_failed) | You ran `dockingbird ask` with a specific `--provider` and that API or local CLI couldn't answer. |
 | [`ASK_PROVIDER_REQUIRED`](../troubleshooting.md#ask_provider_required) | You ran `dockingbird ask` with `--base-url` or `--model` while `--provider` was `auto`. |
 | [`ASK_MODEL_REQUIRED`](../troubleshooting.md#ask_model_required) | You ran `dockingbird ask --provider anthropic\|openai\|gemini` without `--model` and without that provider's model environment variable. |
