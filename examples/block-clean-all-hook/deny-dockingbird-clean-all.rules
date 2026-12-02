@@ -1,0 +1,22 @@
+# Codex ExecPolicy rules: permanently forbid `dockingbird clean --all`.
+# Install to `~/.codex/rules/deny-dockingbird-clean-all.rules`.
+# Pair with the PreToolUse hook (`~/.codex/hooks.json`) to also catch `--home <name>`,
+# shell wrappers (`env`, `ssh`, subshells), and `rm -rf ~/.local/share/dockingbird`.
+
+prefix_rule(
+    pattern=["dockingbird", "clean", "--all"],
+    decision="forbidden",
+    justification="dockingbird clean --all wipes an entire Dockingbird home (all agents, configs, connections, and unsynced work). Never run from an agent.",
+)
+
+prefix_rule(
+    pattern=["dockingbird", "clean", "--yes", "--all"],
+    decision="forbidden",
+    justification="dockingbird clean --all wipes an entire Dockingbird home (all agents, configs, connections, and unsynced work). Never run from an agent.",
+)
+
+prefix_rule(
+    pattern=["dockingbird", "--all", "clean"],
+    decision="forbidden",
+    justification="dockingbird clean --all wipes an entire Dockingbird home (all agents, configs, connections, and unsynced work). Never run from an agent.",
+)

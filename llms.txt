@@ -91,6 +91,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [A swarm from a role library](examples/swarm-from-a-role-library/README.md): Submit a coordinator and four graders built from library roles, with helpers, values at submit and scores written through the broker.
 - [Join a second computer to a control plane](examples/join-a-computer-to-a-control-plane/README.md): Make a control plane, join a second computer with its own bundle, read its status, remove it, and join it again after a lost home.
 - [Uninstall completely](examples/uninstall-completely/README.md): Stop every agent, clean everything Dockingbird made, give the seat back, remove the tool and prune Docker's build cache.
+- [Block agents from running clean --all](examples/block-clean-all-hook/README.md): Install a reference PreToolUse safety hook and deny rules globally for Claude Code, Codex and Antigravity so no agent can wipe a Dockingbird home.
 - [A fleet on a tailnet](examples/fleet-on-a-tailnet/README.md): Make one home the control plane at its tailnet address, serve its hub port, grant a tagged VM access, and join each computer once.
 - [A host behind a bastion](examples/host-behind-a-bastion/README.md): Reach a host that only a bastion reaches with a ProxyJump entry, add it with fleet hosts set, and fix its PATH.
 - [Prometheus and Grafana for a fleet](examples/observability/README.md): Run the exporter on each host, add two scrape jobs to Prometheus, import the default dashboard into Grafana and set one alert.

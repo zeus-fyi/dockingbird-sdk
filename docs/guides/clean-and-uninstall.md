@@ -95,6 +95,10 @@ To remove the command too: uv tool uninstall dockingbird
 
 Message id `CLEAN_ALL_DONE`. `{freed}` is the size. If it could not remove everything, it says so and the next run finishes the job (`CLEAN_ALL_INCOMPLETE`). If the license server did not answer, the seat is still held: `Free it from another computer: dockingbird license activations` (`LICENSE_SEAT_STILL_HELD`).
 
+### Blocking coding agents from running `clean --all`
+
+`dockingbird clean --all` removes the entire `DOCKINGBIRD_HOME` (never just one checkout; use `dockingbird repo forget PATH` to unlink a single checkout). To make it impossible for a coding agent (Claude Code, Codex, or Antigravity) to invoke `dockingbird clean --all` or delete `~/.local/share/dockingbird`, install the reference `PreToolUse` safety hook and deny rules in [Block agents from running `clean --all`](../../examples/block-clean-all-hook/README.md).
+
 ### What stays
 
 | Kept | Why |

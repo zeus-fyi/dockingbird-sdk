@@ -107,7 +107,7 @@ PAGE_GROUPS = (
         "one-mac recover-from-a-failed-install move-your-seat database-without-the-password your-own-review-command "
         "two-macs-ssh cloud-vm-gcloud lock-tool-versions restrict-egress update-with-agents-running "
         "before-you-replace-a-computer team-fleet swarm-from-a-role-library join-a-computer-to-a-control-plane "
-        "uninstall-completely fleet-on-a-tailnet host-behind-a-bastion observability test-suite-under-a-lease "
+        "uninstall-completely block-clean-all-hook fleet-on-a-tailnet host-behind-a-bastion observability test-suite-under-a-lease "
         "change-a-running-swarm"), "/README.md")),
     ("Templates", ("templates/",), ["templates/AGENTS.md"]),
     ("Troubleshooting", ("docs/troubleshooting/",), paths("docs/troubleshooting/", "install-fails.md "

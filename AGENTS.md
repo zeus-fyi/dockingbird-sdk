@@ -67,4 +67,6 @@ A command's arguments are on its help screen, `dockingbird <command> -h`, and in
 6. The owner signs each tool in at their own terminal with `dockingbird login claude`, `dockingbird login codex` or `dockingbird login agy` (or `--api-key` for an Anthropic, OpenAI or Gemini key, or `login agy --adc -` for Google Cloud ADC).
    A sign-in shows a link and asks for a code.
 7. `dockingbird clean --all` removes everything Dockingbird made, the home's files among them, and gives the seat
-   back. It runs on the owner's word, as does `dockingbird license deactivate`.
+   back. It runs on the owner's word, as does `dockingbird license deactivate`. To enforce this as a hard block across
+   Claude Code, Codex, and Antigravity, install the reference safety hook in
+   [examples/block-clean-all-hook/README.md](examples/block-clean-all-hook/README.md).
