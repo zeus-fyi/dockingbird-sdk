@@ -47,6 +47,8 @@ if ! server_up; then
     exit 1
   fi
   echo "[opencode-qwen] starting optimized MLX server on $URL (log: $LOG)"
+  FASTQWEN4_KV_PERSIST="${FASTQWEN4_KV_PERSIST:-1}" \
+  FASTQWEN4_ZERO_COPY_PAGED="${FASTQWEN4_ZERO_COPY_PAGED:-1}" \
   nohup "$DIR/.venv/bin/python" "$DIR/scripts/fast_mlx.py" server \
     --model "$MODEL" --host 127.0.0.1 --port "$PORT" \
     --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --max-tokens 131072 \

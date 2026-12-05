@@ -13,11 +13,17 @@ Environment toggles:
   FASTQWEN4_MTP=0           Disable native 1-layer MTP head even if mtp_head.safetensors exists.
   FASTQWEN4_MTP_PATH        Explicit path to mtp_head.safetensors (auto-detected in model dir).
   FASTQWEN4_MTP_K_MIN/MAX   Adaptive MTP draft horizon bounds (default: 1..2).
+  FASTQWEN4_MTP_TREE        Opt-in tree MTP topology (tree3|tree4|tree5|tree5_d3|tree6_d3).
   FASTQWEN4_MTP_GATE        EMA break-even acceptance gate (default: 0.78; 0 disables backoff).
+  FASTQWEN4_DRAFT_MODEL     Optional HF repo / local path to a tiny same-vocab dense draft model.
   FASTQWEN4_CHECKPOINTS=0   Disable server multi-turn prompt-cache checkpointing.
   FASTQWEN4_PAGED_CACHE=0   Disable 4K shared-prefix paged KV deduplication in LRUPromptCache.
+  FASTQWEN4_ZERO_COPY_PAGED=0  Disable zero-copy SharedPageArena paged KV kernels (use materialize).
+  FASTQWEN4_KV_PERSIST=1    Enable automatic NVMe `.q4kv` NEON+LZFSE warm-resume disk persistence.
+  FASTQWEN4_KV_DISK_DIR     Directory for `.q4kv` disk cache (default: ~/.cache/qwen4-kv).
+  FASTQWEN4_KV_DISK_GB      Max disk cache budget in GB (default: 16).
   FASTQWEN4_REF_ENCODER=0   Disable optional Qwen4 reference tiktoken chat encoder.
-  FASTQWEN4_BATCH=1         Keep mlx_lm batched server mode (disables single-stream fast decode).
+  FASTQWEN4_BATCH=1         Enable v11 multi-agent B=2..8 continuous batching Metal kernels.
   FASTQWEN4_CACHE_LIMIT_GB  Cap MLX freed-buffer cache in GiB (default: 8).
   FASTQWEN4_GPU_LOCK        Optional path to an exclusive flock file held while server runs.
 """
@@ -87,15 +93,25 @@ def _fast_load(*args, **kwargs):
                 mtp_status = f"enabled ({mtp_path.name})"
         except Exception as exc:
             print(f"[fast_mlx] warning: failed to load MTP head: {exc}", file=sys.stderr)
+        draft_status = "none"
+        draft_env = os.environ.get("FASTQWEN4_DRAFT_MODEL", "").strip()
+        if draft_env:
+            try:
+                from qwen4_mlx import draft_model
+
+                draft_model.load_draft_model(model, out[1], draft_env, quantize_4bit=True)
+                draft_status = Path(draft_env).name
+            except Exception as exc:
+                print(f"[fast_mlx] warning: failed to load draft model {draft_env}: {exc}", file=sys.stderr)
         print(
-            "[fast_mlx] fastqwen4 optimizations applied (v10: C++20/NEON/GCD _qwen4_native + "
-            "DecodeRunner.forward/verify_forward + NEON vuzpq_u8/LZFSE KV disk persistence, "
-            "native 6-bit MoE small-S/batched/hot-SMM S<=64, fused batched + 32-tok TG-tiled DeltaNet, "
-            "split + small-S/folded-inject HCMIX, 1-TG 2K-16K + 2-dispatch qsa_topk + 8-GQA NSPLIT=64 "
-            "FlashDecode + 6 KB 4-head QSA SMM + TG-Q FlashPrefill, CompactIdxCache + Zero-CoW KVTail + "
-            "4-layer prefill boundary + 4K shared-prefix paged KV + DeltaNet-only branch checkpoints, "
-            f"P5 + S=16->64 PromptLookup + native 1-layer MTP [{mtp_status}], "
-            "fused q6 lm_head argmax + exact radix Metal sampler)",
+            "[fast_mlx] fastqwen4 optimizations applied (v11: C++20/NEON/GCD _qwen4_native + "
+            "DecodeRunner.forward[contiguous+paged]/verify_forward + NEON vuzpq_u8/LZFSE NVMe persistence, "
+            "native 6-bit MoE small-S<=8/batched/hot-SMM S<=64 + fused counting-sort prefill MoE, "
+            "fused batched + 32-tok TG-tiled + B=2..8 + tree DeltaNet, split/small-S HCMIX, "
+            "bit-exact fused attn_pre_v11 + 1-TG 2K-16K/2-dispatch/paged QSA + 8-GQA FlashDecode/paged + "
+            "zero-copy SharedPageArena KV + geometric KVCache growth, "
+            f"P5 + S=16->64 PromptLookup + native MTP [{mtp_status}] + draft [{draft_status}], "
+            "fused q6/q4 lm_head argmax/top2 + exact radix Metal sampler)",
             file=sys.stderr,
         )
         ref = ROOT / "qwen4_reference_tokenizer"
@@ -164,6 +180,11 @@ def main():
             from qwen4_mlx import prompt_checkpoints
 
             prompt_checkpoints.install(mod)
+    elif cmd == "server" and os.environ.get("FASTQWEN4_BATCH", "0") == "1":
+        from qwen4_mlx import batch_decode
+
+        batch_decode.install_batch_fast_step()
+        print("[fast_mlx] multi-agent continuous batching enabled (v11 B=2..8 Metal kernels)", file=sys.stderr)
     sys.argv[0] = f"mlx_lm.{cmd}"
     mod.main()
 

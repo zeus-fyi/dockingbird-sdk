@@ -123,7 +123,25 @@ class Qwen4MTPHead(nn.Module):
         object.__setattr__(self, "_unembed_argmax", None)
 
     def unembed_argmax(self, sample: mx.array) -> mx.array:
+        from .kernels import sample_kernel as SK
+        if self._draft_lm_head is not None and SK.supported_q4_lm_head(self._draft_lm_head, sample):
+            return SK.q4_lm_head_argmax(self._draft_lm_head, sample)
+        if not self._tie_word_embeddings and SK.supported_q6_lm_head(self._lm_head, sample):
+            return SK.q6_lm_head_argmax(self._lm_head, sample).reshape(1, 1)
         return mx.argmax(self.unembed(sample)[0, 0], keepdims=True)[None].astype(mx.int32)
+
+    def unembed_top2(self, sample: mx.array) -> tuple[mx.array, mx.array]:
+        """Return (ids [2] int32, vals [2] float32) for top-2 candidate tokens."""
+        from .kernels import sample_kernel as SK
+        if self._draft_lm_head is not None and SK.supported_q4_lm_head(self._draft_lm_head, sample):
+            return SK.q4_lm_head_top2(self._draft_lm_head, sample)
+        lg = self.unembed(sample)[0, 0].astype(mx.float32)
+        i1 = mx.argmax(lg, keepdims=True).astype(mx.int32)
+        v1 = lg[i1]
+        lg2 = mx.where(mx.arange(lg.shape[0], dtype=mx.int32) == i1, mx.array(-1e30, mx.float32), lg)
+        i2 = mx.argmax(lg2, keepdims=True).astype(mx.int32)
+        v2 = lg[i2]
+        return mx.concatenate([i1, i2], axis=0), mx.concatenate([v1, v2], axis=0)
 
     def unembed(self, sample: mx.array) -> mx.array:
         if self._draft_lm_head is not None:
@@ -196,6 +214,8 @@ class Qwen4MTPHead(nn.Module):
         hc_dim = self.hc_dim
         zx, zi = self._zx, self._zi
 
+        use_attn_pre_v11 = AK.supported_attn_pre_v11(attn)
+
         def pre_step(ids, h_multi, off_arr):
             emb = self._embed_tokens(ids)
             emb = self.fc_embedding(self.pre_fc_norm_embedding(emb))
@@ -203,6 +223,9 @@ class Qwen4MTPHead(nn.Module):
             hn = self.fc_hidden(hn)
             backbone = (hn + emb[:, :, None, :]).reshape(1, 1, hc_dim)
             x, inject, h = HK.hc_mix(gra, backbone, zx, zi)
+            if use_attn_pre_v11:
+                q, k, v, gate, iq, raw_k = AK.attn_pre_v11(attn, attn.qkvi_proj(x), off_arr)
+                return h, inject, q, k, v, gate, iq, raw_k
             q, k, v, iqk = mx.split(attn.qkvi_proj(x), attn._splits, axis=-1)
             q, gate = mx.split(q.reshape(1, 1, attn.n_heads, -1), 2, axis=-1)
             gate = gate.reshape(1, 1, -1)
@@ -564,6 +587,166 @@ class MTPSession:
             if step + 1 < k:
                 sample, multi = self.head(dk, multi, self.cache, last_only=True)
         return d_list[0] if k == 1 else mx.concatenate(d_list, axis=1)
+
+    def _mtp_parallel_branch_step(
+        self,
+        ids2: mx.array,
+        h_multi: mx.array,
+    ) -> tuple[mx.array, mx.array]:
+        """Evaluate 2 sibling draft tokens `[a1, a2]` at the SAME position (`off = committed_off`)
+        with independent diagonal mask (neither attends to the other) WITHOUT mutating `self.cache`.
+        Returns `(sample [1, 2, D], multi [1, 2, hc*D])`."""
+        from . import fastqwen4
+        from .kernels import hcmix_kernel as HK
+        from .kernels import moe_kernel as MK
+        from mlx_lm.models.qwen4_exp import layers as L
+
+        head = self.head
+        layer = head.layers[0]
+        attn = layer.self_attn
+        idxr = attn.indexer
+        kv_cache, idx_cache = self.cache[0], self.cache[1]
+        off = int(kv_cache.offset)
+
+        # Broadcast [1, 1, hc*D] -> [1, 2, hc*D] if needed
+        if int(h_multi.shape[1]) == 1:
+            h_in = mx.broadcast_to(h_multi, (1, 2, head.hc_dim))
+        else:
+            h_in = h_multi
+        backbone = head._fuse_inputs(ids2, h_in)  # [1, 2, hc*D]
+        x, inject = HK.hc_mix_batch(layer.attn_hyper_connection, backbone)
+        q, k, v, iqk = mx.split(attn.qkvi_proj(x), attn._splits, axis=-1)
+        q, gate = mx.split(q.reshape(1, 2, attn.n_heads, -1), 2, axis=-1)
+        gate = gate.reshape(1, 2, -1)
+        pos2 = mx.array([off, off], mx.int32)
+        q = mx.fast.rope(
+            attn.q_norm(q).transpose(0, 2, 1, 3).transpose(2, 1, 0, 3),
+            attn.rope.dims, traditional=attn.rope.traditional, base=attn.rope.base,
+            scale=attn.rope.scale, offset=pos2,
+        ).transpose(2, 1, 0, 3)
+        k = mx.fast.rope(
+            attn.k_norm(k.reshape(1, 2, attn.n_kv_heads, -1)).transpose(0, 2, 1, 3).transpose(2, 1, 0, 3),
+            attn.rope.dims, traditional=attn.rope.traditional, base=attn.rope.base,
+            scale=attn.rope.scale, offset=pos2,
+        ).transpose(2, 1, 0, 3)
+        v = v.reshape(1, 2, attn.n_kv_heads, -1).transpose(0, 2, 1, 3)
+
+        R = int(idxr.compress_ratio)
+        is_compact = isinstance(idx_cache, fastqwen4.CompactIdxCache)
+        diag2 = mx.array([[True, False], [False, True]], mx.bool_)
+        if off > idxr.token_budget and attn.sparse_attention:
+            from .kernels import attn_kernel as AK
+            idx_split = idxr.n_heads * idxr.head_dim
+            iq = mx.fast.rope(
+                idxr.q_layernorm(iqk[..., :idx_split].reshape(1, 2, idxr.n_heads, idxr.head_dim)).transpose(0, 2, 1, 3).transpose(2, 1, 0, 3),
+                idxr.rope.dims, traditional=idxr.rope.traditional, base=idxr.rope.base,
+                scale=idxr.rope.scale, offset=pos2,
+            ).transpose(2, 1, 0, 3)
+            n_blocks = off // R
+            rem = off - n_blocks * R
+            _, ids_b = AK.qsa_prefill_topk(
+                iq.astype(mx.float16), idx_cache.values, n_blocks,
+                mx.full((1, 2), n_blocks, mx.int32), idxr.block_topk, R,
+                idx_stride=(1 if is_compact else R),
+            )
+            tok_sel = (ids_b[0, :, :, None] * R + mx.arange(R, dtype=mx.int32)).reshape(2, -1)
+            if rem > 0:
+                tail_pos = mx.broadcast_to(mx.arange(n_blocks * R, off, dtype=mx.int32)[None], (2, rem))
+                pref_pos = mx.concatenate([tok_sel, tail_pos], axis=1)
+            else:
+                pref_pos = tok_sel
+            n_pref = int(pref_pos.shape[1])
+            k_pref = mx.take(kv_cache.keys[0, :, :off, :], pref_pos, axis=1).transpose(1, 0, 2, 3)
+            v_pref = mx.take(kv_cache.values[0, :, :off, :], pref_pos, axis=1).transpose(1, 0, 2, 3)
+            k_all = mx.concatenate([k_pref, mx.broadcast_to(k, (2, attn.n_kv_heads, 2, k.shape[-1]))], axis=2)
+            v_all = mx.concatenate([v_pref, mx.broadcast_to(v, (2, attn.n_kv_heads, 2, v.shape[-1]))], axis=2)
+            m_full = mx.concatenate([mx.ones((2, n_pref), mx.bool_), diag2], axis=1)[:, None, None, :]
+            out = mx.fast.scaled_dot_product_attention(
+                q.transpose(2, 1, 0, 3), k_all, v_all, scale=attn.scale, mask=m_full
+            ).transpose(2, 1, 0, 3)
+        else:
+            if off > 0:
+                k_all = mx.concatenate([kv_cache.keys[:, :, :off, :], k], axis=2)
+                v_all = mx.concatenate([kv_cache.values[:, :, :off, :], v], axis=2)
+                m_full = mx.concatenate([mx.ones((2, off), mx.bool_), diag2], axis=1)[None, None, :, :]
+            else:
+                k_all, v_all = k, v
+                m_full = diag2[None, None, :, :]
+            out = mx.fast.scaled_dot_product_attention(q, k_all, v_all, scale=attn.scale, mask=m_full)
+        gated = out.transpose(0, 2, 1, 3).reshape(1, 2, -1) * mx.sigmoid(gate)
+        xa = attn.o_proj(gated)
+        xm, injm, h2 = HK.hc_mix_batch(layer.mlp_hyper_connection, backbone, xa, inject)
+        pm = MK.moe_batch_q6(layer.mlp, xm)
+        multi = L._inject(h2, pm, injm)
+        sample = head.hyper_connection_mixer(multi)
+        return sample, multi
+
+    def draft_tree_gpu(self, cur_u_arr: mx.array, *, mode: str = "tree4") -> tuple[mx.array, list[int]]:
+        """Zero-sync GPU-chained Tree-MTP drafting!
+        Commits `(cur_u, frontier_hidden)` + pending pairs, then builds:
+          - `mode == "tree3"`: `[cur_u, a1, a2]`, `parents = [-1, 0, 0]` (1 MTP pass!)
+          - `mode == "tree4"`: `[cur_u, a1, a2, b1]`, `parents = [-1, 0, 0, 1]` (2 MTP passes!)
+          - `mode == "tree5"`: `[cur_u, a1, a2, b1, b2]`, `parents = [-1, 0, 0, 1, 2]` (2 MTP passes!)
+        Returns `(tree_ids [1, S] int32, parents)`.
+        """
+        assert self.frontier_hidden is not None
+        self.trim_speculative()
+        if self.pending_count > 0:
+            ids_cat = mx.concatenate(self.pending_ids + [cur_u_arr], axis=1)
+            h_cat = mx.concatenate(self.pending_h + [self.frontier_hidden], axis=1)
+            self.pending_ids.clear()
+            self.pending_h.clear()
+            self.pending_count = 0
+        else:
+            ids_cat = cur_u_arr
+            h_cat = self.frontier_hidden
+
+        sample0, multi0 = self.head(ids_cat, h_cat, self.cache, last_only=True)
+        self.committed_off = int(self.cache[0].offset)
+        ids0, _ = self.head.unembed_top2(sample0)  # [2] int32: [a1, a2]
+        a1 = ids0[0:1].reshape(1, 1)
+        a2 = ids0[1:2].reshape(1, 1)
+        if mode == "tree3":
+            return mx.concatenate([cur_u_arr, a1, a2], axis=1), [-1, 0, 0]
+        if mode == "tree4":
+            sample1, _ = self.head(a1, multi0, self.cache, last_only=True)
+            b1 = self.head.unembed_argmax(sample1)
+            return mx.concatenate([cur_u_arr, a1, a2, b1], axis=1), [-1, 0, 0, 1]
+        if mode == "tree5_d3":
+            # Depth-3 spine [cur_u -> a1 -> b1 -> c1] + top-2 root branch [cur_u -> a2] (3 MTP passes, S=5!)
+            sample1, multi1 = self.head(a1, multi0, self.cache, last_only=True)
+            b1 = self.head.unembed_argmax(sample1)
+            sample2, _ = self.head(b1, multi1, self.cache, last_only=True)
+            c1 = self.head.unembed_argmax(sample2)
+            return mx.concatenate([cur_u_arr, a1, a2, b1, c1], axis=1), [-1, 0, 0, 1, 3]
+        if mode == "tree6_d3":
+            # Depth-3 spine [cur_u -> a1 -> b1 -> c1] + top-2 branch at depth 1 & 2 (S=6!)
+            sample1, multi1 = self.head(a1, multi0, self.cache, last_only=True)
+            ids1, _ = self.head.unembed_top2(sample1)
+            b1 = ids1[0:1].reshape(1, 1)
+            b2 = ids1[1:2].reshape(1, 1)
+            sample2, _ = self.head(b1, multi1, self.cache, last_only=True)
+            c1 = self.head.unembed_argmax(sample2)
+            return mx.concatenate([cur_u_arr, a1, a2, b1, b2, c1], axis=1), [-1, 0, 0, 1, 1, 3]
+        # mode == "tree5": draft b1 from a1 and b2 from a2 in ONE batched S=2 MTP pass!
+        ids2 = mx.concatenate([a1, a2], axis=1)
+        sample2, _ = self._mtp_parallel_branch_step(ids2, multi0)
+        b1 = self.head.unembed_argmax(sample2[:, 0:1, :])
+        b2 = self.head.unembed_argmax(sample2[:, 1:2, :])
+        return mx.concatenate([cur_u_arr, a1, a2, b1, b2], axis=1), [-1, 0, 0, 1, 2]
+
+    def on_mtp_tree_commit(self, accepted_drafts: list[int], h_multi_ver: mx.array, path: list[int]) -> None:
+        """Update invariant after target verified tree and accepted `path = [0, n_1, ..., n_m]`.
+        Slot `N-1` (`cur_u` = node 0) is already committed in MTP cache; queue `d_1..d_m` with `h_ver[path[:-1]]`."""
+        m = len(path) - 1
+        if m > 0:
+            d_arr = mx.array([accepted_drafts[:m]], dtype=mx.int32)
+            h_sel = h_multi_ver[:, mx.array(path[:-1], mx.int32), :]
+            self._enqueue(d_arr, h_sel)
+        last = path[-1]
+        self.frontier_hidden = h_multi_ver[:, last : last + 1, :]
+        if self.pending_count >= self.max_pending:
+            self.flush_only()
 
     def on_mtp_verify_commit(self, accepted_drafts: list[int], h_multi_ver: mx.array, m: int) -> None:
         """Update invariant after target verified `[cur_u, d_1..d_k]` and accepted `m` drafts.

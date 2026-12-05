@@ -53,7 +53,7 @@ from qwen4_mlx.kernels import sample_kernel as SK  # noqa: E402
 
 
 def test_native_core() -> None:
-    print("[1/7] Native C++20 extension, P-core QoS, FastPromptLookup (+draft_after_5), and misuse guards...")
+    print("[1/8] Native C++20 extension, P-core QoS, FastPromptLookup (+draft_after_5), and misuse guards...")
     assert pcore_opt._NATIVE is nat, "_qwen4_native failed to load"
     assert pcore_opt.pin_pcores() == 0, "QOS_CLASS_USER_INTERACTIVE pinning failed"
 
@@ -149,7 +149,7 @@ def test_native_core() -> None:
 
 
 def test_kvtail_gc_and_deepcopy() -> None:
-    print("[2/7] Cycle-free native KVTail immediate refcount free (gc disabled!) & deepcopy...")
+    print("[2/8] Cycle-free native KVTail immediate refcount free (gc disabled!) & deepcopy...")
     assert gc.is_tracked(nat.KVTail(0, 0, None, None, None, None, None, None))
     gc.collect()
     mx.clear_cache()
@@ -187,7 +187,7 @@ def test_kvtail_gc_and_deepcopy() -> None:
 
 
 def test_neon_accept() -> None:
-    print("[3/7] Zero-copy PEP 3118 NEON+GCD neon_accept (confident P4, partial H3, seed M3, M4)...")
+    print("[3/8] Zero-copy PEP 3118 NEON+GCD neon_accept (confident P4, partial H3, seed M3, M4)...")
     V = 248320
     params_srv = dict(temp=1.0, top_p=0.95, min_p=0.0, min_tokens_to_keep=1, top_k=20)
 
@@ -224,7 +224,7 @@ def test_neon_accept() -> None:
 
 
 def test_sample_kernel() -> None:
-    print("[4/7] Pure-GPU 76-core sample_kernel (32-bit Exp(1) Gumbel-Max + atomic_outputs)...")
+    print("[4/8] Pure-GPU 76-core sample_kernel (32-bit Exp(1) Gumbel-Max + atomic_outputs)...")
     V = 248320
     onehot = np.full(V, -60.0, np.float16)
     onehot[4242] = 0.0
@@ -267,7 +267,7 @@ def test_sample_kernel() -> None:
 
 
 def test_attn_kernels() -> None:
-    print("[5/7] Capless deterministic qsa_topk + unaligned packed_half4 qsa_prefill_topk (stride 4 & 1)...")
+    print("[5/8] Capless deterministic qsa_topk + unaligned packed_half4 qsa_prefill_topk (stride 4 & 1)...")
     rng = np.random.default_rng(7)
 
     # Fast path determinism & ascending order (2K..16K single-TG 1-dispatch + >16K 2-dispatch)
@@ -444,7 +444,7 @@ def test_attn_kernels() -> None:
 
 
 def test_v8_batched_kernels() -> None:
-    print("[6/7] v8/v9 batched MoE (S=2..64 incl. small-S & hot-SMM), HCMIX (small-S & batched), & DeltaNet v9...")
+    print("[6/8] v8/v9 batched MoE (S=2..64 incl. small-S & hot-SMM), HCMIX (small-S & batched), & DeltaNet v9...")
     mx.random.seed(17)
     E, H, D, k = 32, 512, 2048, 8
 
@@ -617,7 +617,7 @@ def test_v8_batched_kernels() -> None:
 
 
 def test_compact_idx_and_smart_lru() -> None:
-    print("[7/7] CompactIdxCache (save/load/deepcopy/trim/8x RAM/KVTail) & Smart Hybrid LRUPromptCache...")
+    print("[7/8] CompactIdxCache (save/load/deepcopy/trim/8x RAM/KVTail) & Smart Hybrid LRUPromptCache...")
     import mlx_lm.server as srv
 
     class _MockIndexer:
@@ -735,7 +735,6 @@ def test_compact_idx_and_smart_lru() -> None:
     assert freed > 0 and st["system"]["n_sequences"] == 1 and st["user"]["n_sequences"] == 1 and st["assistant"]["n_sequences"] == 0
 
     # v10 Shared-Prefix 4K Paged KV deduplication + WeakValueDictionary gc.disable() release
-    lru_p = srv.LRUPromptCache(max_size=10)
     def mk_paged_sample(tok_len, seed=1):
         mx.random.seed(seed)
         kv = KVCache()
@@ -753,34 +752,43 @@ def test_compact_idx_and_smart_lru() -> None:
         mx.eval(kv.keys, kv.values, ix.values, ix.keys, ac[0], ac[1])
         return [CacheList(kv, ix), ac]
 
-    t_sys = list(range(1, 8193))                # 8K shared system prefix (2 pages)
-    t_s1 = t_sys + list(range(20000, 24096))    # 12K session A (+1 page)
-    t_s2 = t_sys + list(range(40000, 44096))    # 12K session B (+1 page)
-    csys = mk_paged_sample(len(t_sys), 1)
-    cs1 = mk_paged_sample(len(t_s1), 2)
-    cs2 = mk_paged_sample(len(t_s2), 3)
-    cs1[0][0].keys[:, :, :8192, :] = csys[0][0].keys[:, :, :8192, :]
-    cs1[0][0].values[:, :, :8192, :] = csys[0][0].values[:, :, :8192, :]
-    cs1[0][1].values[:, :, :2048, :] = csys[0][1].values[:, :, :2048, :]
-    cs2[0][0].keys[:, :, :8192, :] = csys[0][0].keys[:, :, :8192, :]
-    cs2[0][0].values[:, :, :8192, :] = csys[0][0].values[:, :, :8192, :]
-    cs2[0][1].values[:, :, :2048, :] = csys[0][1].values[:, :, :2048, :]
-    ref_k1 = mx.contiguous(cs1[0][0].keys[..., :len(t_s1), :])
-    mx.eval(cs1[0][0].keys, cs1[0][0].values, cs1[0][1].values, cs2[0][0].keys, cs2[0][0].values, cs2[0][1].values, ref_k1)
-    lru_p.insert_cache("m", t_sys, csys, cache_type="system")
-    lru_p.insert_cache("m", t_s1, cs1, cache_type="user")
-    lru_p.insert_cache("m", t_s2, cs2, cache_type="user")
-    pool_p = lru_p._page_pool
-    assert len(pool_p) == 4, f"expected 4 unique 4K pages (vs 8 unshared), got {len(pool_p)}"
-    fetched_p, rest_p = lru_p.fetch_nearest_cache("m", t_s1 + [777])
-    assert rest_p == [777] and mx.array_equal(fetched_p[0][0].keys, ref_k1).item()
-    del csys, cs1, cs2, fetched_p, ref_k1
-    gc.disable()
+    prev_zcp = os.environ.get("FASTQWEN4_ZERO_COPY_PAGED")
+    os.environ["FASTQWEN4_ZERO_COPY_PAGED"] = "0"
     try:
-        lru_p.trim_to(n_sequences=0)
-        assert len(pool_p) == 0, f"Paged pool leaked {len(pool_p)} pages with gc.disable()"
+        lru_p = srv.LRUPromptCache(max_size=10)
+        t_sys = list(range(1, 8193))                # 8K shared system prefix (2 pages)
+        t_s1 = t_sys + list(range(20000, 24096))    # 12K session A (+1 page)
+        t_s2 = t_sys + list(range(40000, 44096))    # 12K session B (+1 page)
+        csys = mk_paged_sample(len(t_sys), 1)
+        cs1 = mk_paged_sample(len(t_s1), 2)
+        cs2 = mk_paged_sample(len(t_s2), 3)
+        cs1[0][0].keys[:, :, :8192, :] = csys[0][0].keys[:, :, :8192, :]
+        cs1[0][0].values[:, :, :8192, :] = csys[0][0].values[:, :, :8192, :]
+        cs1[0][1].values[:, :, :2048, :] = csys[0][1].values[:, :, :2048, :]
+        cs2[0][0].keys[:, :, :8192, :] = csys[0][0].keys[:, :, :8192, :]
+        cs2[0][0].values[:, :, :8192, :] = csys[0][0].values[:, :, :8192, :]
+        cs2[0][1].values[:, :, :2048, :] = csys[0][1].values[:, :, :2048, :]
+        ref_k1 = mx.contiguous(cs1[0][0].keys[..., :len(t_s1), :])
+        mx.eval(cs1[0][0].keys, cs1[0][0].values, cs1[0][1].values, cs2[0][0].keys, cs2[0][0].values, cs2[0][1].values, ref_k1)
+        lru_p.insert_cache("m", t_sys, csys, cache_type="system")
+        lru_p.insert_cache("m", t_s1, cs1, cache_type="user")
+        lru_p.insert_cache("m", t_s2, cs2, cache_type="user")
+        pool_p = lru_p._page_pool
+        assert len(pool_p) == 4, f"expected 4 unique 4K pages (vs 8 unshared), got {len(pool_p)}"
+        fetched_p, rest_p = lru_p.fetch_nearest_cache("m", t_s1 + [777])
+        assert rest_p == [777] and mx.array_equal(fetched_p[0][0].keys, ref_k1).item()
+        del csys, cs1, cs2, fetched_p, ref_k1
+        gc.disable()
+        try:
+            lru_p.trim_to(n_sequences=0)
+            assert len(pool_p) == 0, f"Paged pool leaked {len(pool_p)} pages with gc.disable()"
+        finally:
+            gc.enable()
     finally:
-        gc.enable()
+        if prev_zcp is None:
+            os.environ.pop("FASTQWEN4_ZERO_COPY_PAGED", None)
+        else:
+            os.environ["FASTQWEN4_ZERO_COPY_PAGED"] = prev_zcp
 
     # v10 DeltaNet-only BranchCheckpoint across unaligned >10K rollback + NEON LZFSE/LZ4 disk roundtrip
     live_b = mk_paged_sample(4099, 9)  # unaligned offset (4099 % 4 == 3)
@@ -811,6 +819,219 @@ def test_compact_idx_and_smart_lru() -> None:
     print("  PASS")
 
 
+def test_v11_kernels_and_features() -> None:
+    print("[8/8] v11 kernels & features (q4_lm_head_top2, dn_tree, dn_mb, paged QSA/Flash, SharedPageArena, DiskKVCacheStore, moe_prefill_q6, attn_pre_v11)...")
+    import gc
+    import tempfile
+    import mlx.nn as nn
+    from mlx_lm.models.cache import CacheList, KVCache
+    from qwen4_mlx import fastqwen4 as F, prompt_checkpoints as PC, tree_spec
+    from qwen4_mlx.kernels import (
+        attn_kernel as AK,
+        dn_kernel as DK,
+        moe_kernel as MK,
+        sample_kernel as SK,
+    )
+
+    # 1. q4_lm_head_top2 / q4_lm_head_argmax bit-exactness
+    mx.random.seed(11)
+    lin4 = nn.Linear(2048, 248320, bias=False)
+    lin4.weight = (mx.random.normal((248320, 2048)) * 0.05).astype(mx.float16)
+    ql4 = nn.QuantizedLinear.from_linear(lin4, group_size=64, bits=4)
+    x4 = mx.random.normal((1, 1, 2048)).astype(mx.float16)
+    mx.eval(ql4.parameters(), x4)
+    assert SK.supported_q4_lm_head(ql4, x4)
+    lg4 = ql4(x4)[0, 0]
+    t1_ref = int(mx.argmax(lg4).item())
+    t2_ref = int(mx.argmax(mx.where(mx.arange(248320) == t1_ref, -mx.inf, lg4)).item())
+    t1_k = int(SK.q4_lm_head_argmax(ql4, x4).item())
+    t2_ids, t2_vals = SK.q4_lm_head_top2(ql4, x4)
+    mx.eval(t2_ids, t2_vals)
+    assert t1_k == t1_ref and int(t2_ids[0].item()) == t1_ref and int(t2_ids[1].item()) == t2_ref, (
+        f"q4_lm_head_top2 mismatch: got {t1_k}/{t2_ids.tolist()} vs ref {(t1_ref, t2_ref)}"
+    )
+    del lin4, ql4, lg4
+
+    # 2. Hybrid DeltaNet tree verification kernel (dn_tree_v11) vs sequential per-branch recurrence
+    class _DummyDN:
+        def __init__(self):
+            self.n_k, self.n_v, self.dk, self.dv = 16, 32, 128, 128
+            self.key_dim, self.value_dim = 2048, 4096
+            self.conv_dim, self.conv_kernel_size = 8192, 4
+            self.A_log = (mx.random.normal((32,)) * 0.2 - 1.0).astype(mx.float32)
+            self.dt_bias = (mx.random.normal((32,)) * 0.2).astype(mx.float32)
+            self.conv1d = nn.Conv1d(8192, 8192, 4, groups=8192, bias=False)
+            self.conv1d.weight = (mx.random.normal((8192, 4, 1)) * 0.2).astype(mx.float16)
+            self.norm = type("N", (), {"weight": (1.0 + 0.1 * mx.random.normal((128,))).astype(mx.float16), "eps": 1e-6, "activation": "silu"})()
+            _ip = nn.Linear(2048, 12352, bias=False)
+            _ip.weight = (_ip.weight * 0.5).astype(mx.float16)
+            _op = nn.Linear(4096, 2048, bias=False)
+            _op.weight = (_op.weight * 0.5).astype(mx.float16)
+            self.in_proj_fused = nn.QuantizedLinear.from_linear(_ip, group_size=64, bits=8)
+            self.out_proj = nn.QuantizedLinear.from_linear(_op, group_size=64, bits=8)
+            self._splits = [8192, 12288, 12320]
+            mx.eval(self.A_log, self.dt_bias, self.conv1d.weight, self.norm.weight,
+                    self.in_proj_fused.parameters(), self.out_proj.parameters())
+
+    d_dn = _DummyDN()
+    assert DK.supported_v4(d_dn)
+    parents = [-1, 0, 0, 1]
+    x_tr = (mx.random.normal((1, len(parents), 2048)) * 0.1).astype(mx.float16)
+    cs0 = (mx.random.normal((1, 3, 8192)) * 0.1).astype(mx.float16)
+    ss0 = (mx.random.normal((1, 32, 128, 128)) * 0.05).astype(mx.float32)
+    mx.eval(x_tr, cs0, ss0)
+    y_tr, _, all_ss = DK.dn_tree_v11(d_dn, x_tr, cs0, ss0, mx.array(parents, mx.int32))
+    mx.eval(y_tr, all_ss)
+    y0, c0, s0 = DK.dn_decode_v4(d_dn, x_tr[:, 0:1], cs0, ss0)
+    y1, c1, s1 = DK.dn_decode_v4(d_dn, x_tr[:, 1:2], c0, s0)
+    y3, c3, s3 = DK.dn_decode_v4(d_dn, x_tr[:, 3:4], c1, s1)
+    y2, c2, s2 = DK.dn_decode_v4(d_dn, x_tr[:, 2:3], c0, s0)
+    mx.eval(y0, y1, y2, y3, s1, s2, s3)
+    for ni, yref, sref in ((0, y0, s0), (1, y1, s1), (2, y2, s2), (3, y3, s3)):
+        dy = float(mx.max(mx.abs(y_tr[:, ni : ni + 1].astype(mx.float32) - yref.astype(mx.float32))))
+        ds = float(mx.max(mx.abs(all_ss[ni : ni + 1] - sref)))
+        assert dy < 5e-3 and ds < 5e-3, f"dn_tree_v11 node {ni} diff y={dy} s={ds}"
+
+    # 3. Multi-agent B=4 DeltaNet batch decode (dn_decode_mb_v11) vs 4x independent dn_decode_v4
+    x_mb = (mx.random.normal((1, 4, 2048)) * 0.1).astype(mx.float16)
+    cs_mb = (mx.random.normal((4, 3, 8192)) * 0.1).astype(mx.float16)
+    ss_mb = (mx.random.normal((4, 32, 128, 128)) * 0.05).astype(mx.float32)
+    mx.eval(x_mb, cs_mb, ss_mb)
+    y_mb, ncs_mb, nss_mb = DK.dn_decode_mb_v11(d_dn, x_mb, cs_mb, ss_mb)
+    mx.eval(y_mb, ncs_mb, nss_mb)
+    for b in range(4):
+        yb, cb, sb = DK.dn_decode_v4(d_dn, x_mb[:, b : b + 1], cs_mb[b : b + 1], ss_mb[b : b + 1])
+        mx.eval(yb, cb, sb)
+        assert float(mx.max(mx.abs(y_mb[:, b : b + 1].astype(mx.float32) - yb.astype(mx.float32)))) < 5e-3
+        assert float(mx.max(mx.abs(nss_mb[b : b + 1] - sb))) < 5e-3
+    del d_dn
+
+    # 4. Zero-copy paged QSA topk + paged FlashDecode + SharedPageArena + DiskKVCacheStore
+    mx.random.seed(23)
+    kv_len = 8200  # 2 full 4096-tok pages + 8 tail tokens
+    k_full = (mx.random.normal((1, 2, kv_len, 256)) * 0.2).astype(mx.float16)
+    v_full = (mx.random.normal((1, 2, kv_len, 256)) * 0.2).astype(mx.float16)
+    iv_full = (mx.random.normal((1, 1, kv_len // 4, 128)) * 0.2).astype(mx.float16)
+    q_dec = (mx.random.normal((1, 16, 1, 256)) * 0.2).astype(mx.float16)
+    g_dec = (mx.random.normal((1, 1, 4096)) * 0.2).astype(mx.float16)
+    iq_dec = (mx.random.normal((1, 4, 1, 128)) * 0.2).astype(mx.float32)
+    mx.eval(k_full, v_full, iv_full, q_dec, g_dec, iq_dec)
+    arena = PC.SharedPageArena(page_toks=4096, compress_ratio=4)
+    p0, _ = arena.intern_page(("m", 0, b"p0"), k_full[:, :, 0:4096, :], v_full[:, :, 0:4096, :], iv_full[:, :, 0:1024, :])
+    p1, _ = arena.intern_page(("m", 1, b"p1"), k_full[:, :, 4096:8192, :], v_full[:, :, 4096:8192, :], iv_full[:, :, 1024:2048, :])
+    pt = mx.array([p0.slot, p1.slot], mx.int32)
+    kt = mx.contiguous(k_full[:, :, 8192:kv_len, :])
+    vt = mx.contiguous(v_full[:, :, 8192:kv_len, :])
+    ivt = mx.contiguous(iv_full[:, :, 2048 : kv_len // 4, :])
+    mx.eval(pt, kt, vt, ivt)
+    top_c = AK.qsa_topk(iq_dec, iv_full, kv_len // 4, 512, 4, idx_stride=1)
+    top_p = AK.qsa_topk_paged(iq_dec, arena.arena_idx, pt, kv_len // 4, 2048, ivt, 512)
+    out_c = AK.indexed_flash_decode(q_dec, k_full, v_full, g_dec, top_c, kv_len, 4)
+    out_p = AK.indexed_flash_decode_paged(q_dec, arena.arena_k, arena.arena_v, pt, g_dec, top_p, kv_len, 8192, kt, vt, 4)
+    mx.eval(top_c, top_p, out_c, out_p)
+    assert mx.array_equal(top_c, top_p).item(), "qsa_topk_paged mismatch vs contiguous!"
+    assert float(mx.max(mx.abs(out_c.astype(mx.float32) - out_p.astype(mx.float32)))) == 0.0, "indexed_flash_decode_paged diff!"
+    del p0, p1
+    gc.disable()
+    try:
+        assert arena.live_pages == 0, f"SharedPageArena leaked {arena.live_pages} pages with gc.disable()"
+    finally:
+        gc.enable()
+
+    with tempfile.TemporaryDirectory() as td_nvme:
+        ds = PC.DiskKVCacheStore(td_nvme, max_gb=1.0)
+        kv_s = KVCache()
+        kv_s.keys = mx.contiguous(k_full[:, :, :4096, :])
+        kv_s.values = mx.contiguous(v_full[:, :, :4096, :])
+        kv_s.offset = 4096
+        ix_s = F.CompactIdxCache(4)
+        ix_s.values = mx.contiguous(iv_full[:, :, :1024, :])
+        ix_s.keys = mx.zeros((1, 1, 64, 128), mx.float16)
+        ix_s._raw_len = 0
+        ix_s.offset = 4096
+        mx.eval(kv_s.keys, kv_s.values, ix_s.values, ix_s.keys)
+        toks_d = list(range(10, 4106))
+        ds.put_sync("m", toks_d, [CacheList(kv_s, ix_s)], cache_type="system")
+        loaded_c, loaded_n = ds.find_longest_prefix("m", toks_d + [999], [4096])
+        assert loaded_n == 4096 and loaded_c is not None
+        assert mx.array_equal(loaded_c[0][0].keys, kv_s.keys).item()
+
+    # 5. Bit-exact fused attn_pre_v11 across off = 0..262140
+    class _DummyIdx:
+        def __init__(self):
+            self.n_heads, self.head_dim = 4, 128
+            self.q_layernorm = nn.RMSNorm(128, eps=1e-6)
+            self.q_layernorm.weight = (1.0 + 0.2 * mx.random.normal((128,))).astype(mx.float16)
+            self.rope = nn.RoPE(64, traditional=False, base=10000000.0, scale=1.0)
+
+    class _DummyAttn:
+        def __init__(self):
+            self.n_heads, self.n_kv_heads, self.head_dim = 16, 2, 256
+            self.q_norm = nn.RMSNorm(256, eps=1e-6)
+            self.q_norm.weight = (1.0 + 0.2 * mx.random.normal((256,))).astype(mx.float16)
+            self.k_norm = nn.RMSNorm(256, eps=1e-6)
+            self.k_norm.weight = (1.0 + 0.2 * mx.random.normal((256,))).astype(mx.float16)
+            self.rope = nn.RoPE(64, traditional=False, base=10000000.0, scale=1.0)
+            self.indexer = _DummyIdx()
+            self._splits = [8192, 8704, 9216]
+
+    da = _DummyAttn()
+    assert AK.supported_attn_pre_v11(da)
+    qkvi = (mx.random.normal((1, 1, 9856)) * 2.0).astype(mx.float16)
+    for off in (0, 1, 123, 8192, 262140):
+        oa = mx.array(off, mx.int32)
+        q, k, v, iqk = mx.split(qkvi, da._splits, axis=-1)
+        q, gate = mx.split(q.reshape(1, 1, 16, -1), 2, axis=-1)
+        gate = gate.reshape(1, 1, -1)
+        q = da.rope(da.q_norm(q).transpose(0, 2, 1, 3), offset=oa)
+        k = da.rope(da.k_norm(k.reshape(1, 1, 2, -1)).transpose(0, 2, 1, 3), offset=oa)
+        v = v.reshape(1, 1, 2, -1).transpose(0, 2, 1, 3)
+        iq = da.indexer.rope(da.indexer.q_layernorm(iqk[..., :512].reshape(1, 1, 4, 128)).transpose(0, 2, 1, 3), offset=oa).astype(mx.float32)
+        rk = iqk[..., 512:].reshape(1, 1, 1, 128)
+        got = AK.attn_pre_v11(da, qkvi, oa)
+        mx.eval(q, k, v, gate, iq, rk, *got)
+        for a, b in zip((q, k, v, gate, iq, rk), got):
+            assert float(mx.max(mx.abs(a.astype(mx.float32) - b.astype(mx.float32)))) <= 2e-3
+
+    # 6. Fused counting-sort prefill MoE kernels (_k_prefill_route/_prefix/_scatter/_unsort_wsum)
+    S_p, D_p, k_p, E_p = 131, 2048, 8, 256
+    lg_p = mx.random.normal((S_p, E_p + 1), dtype=mx.float32)
+    idx_f, w_f, sg_f, ecnt = MK._k_prefill_route(
+        inputs=[lg_p, MK._batch_meta(S_p, 0, 0, 0, 0)],
+        template=[("E", E_p), ("TOPK", k_p)],
+        grid=(((S_p + 7) // 8) * 256, 1, 1), threadgroup=(256, 1, 1),
+        output_shapes=[(S_p * k_p,), (S_p * k_p,), (S_p,), (E_p,)],
+        output_dtypes=[mx.int32, mx.float32, mx.float32, mx.uint32],
+        init_value=0,
+    )
+    (e_off,) = MK._k_prefill_prefix(inputs=[ecnt], grid=(256, 1, 1), threadgroup=(256, 1, 1),
+                                    output_shapes=[(E_p,)], output_dtypes=[mx.uint32])
+    N_p = S_p * k_p
+    tok_o, idx_s, inv_o, _ = MK._k_prefill_scatter(
+        inputs=[idx_f, e_off, MK._batch_meta(N_p, 0, 0, 0, 0)],
+        template=[("TOPK", k_p)],
+        grid=(((N_p + 255) // 256) * 256, 1, 1), threadgroup=(256, 1, 1),
+        output_shapes=[(N_p,), (N_p,), (N_p,), (E_p,)],
+        output_dtypes=[mx.int32, mx.int32, mx.int32, mx.uint32],
+        init_value=0,
+    )
+    y_s = mx.random.normal((N_p, D_p)).astype(mx.float16)
+    y_sh = mx.random.normal((1, S_p, D_p)).astype(mx.float16)
+    (out_p_moe,) = MK._k_prefill_unsort_wsum(
+        inputs=[y_s.reshape(-1), inv_o, w_f, sg_f, y_sh.reshape(-1)],
+        template=[("TOPK", k_p), ("D", D_p)],
+        grid=((D_p // 256) * 256, S_p, 1), threadgroup=(256, 1, 1),
+        output_shapes=[(1, S_p, D_p)], output_dtypes=[mx.float16],
+    )
+    y_ref_u = y_s[inv_o].reshape(1, S_p, k_p, D_p)
+    out_ref_moe = ((y_ref_u.astype(mx.float32) * w_f.reshape(1, S_p, k_p, 1)).sum(axis=-2)
+                   + mx.sigmoid(sg_f.reshape(1, S_p, 1)) * y_sh.astype(mx.float32)).astype(mx.float16)
+    mx.eval(ecnt, out_p_moe, out_ref_moe)
+    assert int(ecnt.sum().item()) == N_p
+    assert float(mx.max(mx.abs(out_p_moe.astype(mx.float32) - out_ref_moe.astype(mx.float32)))) <= 4e-3
+    print("  PASS")
+
+
 def main() -> None:
     mx.set_cache_limit(int(os.environ.get("FASTQWEN4_CACHE_LIMIT_GB", "8")) * 1024**3)
     test_native_core()
@@ -820,7 +1041,8 @@ def main() -> None:
     test_attn_kernels()
     test_v8_batched_kernels()
     test_compact_idx_and_smart_lru()
-    print("ALL 7 STANDALONE APPLE SILICON MLX + C++20 TESTS PASSED!")
+    test_v11_kernels_and_features()
+    print("ALL 8 STANDALONE APPLE SILICON MLX + C++20 TESTS PASSED!")
 
 
 if __name__ == "__main__":

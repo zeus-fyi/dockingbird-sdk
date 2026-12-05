@@ -670,3 +670,313 @@ def dn_batch_v9(d, x: mx.array, conv_state: mx.array | None, ssm_state: mx.array
             "qn": qn4, "kn": kn4, "vv": vv4, "g": g3, "bt": bt3,
         }
     return out, conv_out, st
+
+
+# ---------------- v11 Hybrid DeltaNet Tree Verification (2 <= S <= 16, arbitrary parent[S]) ----------------
+# Evaluates any rooted speculative draft tree (parents[0] == -1, 0 <= parents[t] < t) in ONE pass:
+#   - _kprep_tree gathers the 3 conv1d ancestors via parent pointers (negative -> conv_state[p + 3]);
+#   - _k_all_states_tree keeps state hot in registers on linear edges (parent[t] == t - 1) and
+#     reloads from SLC-resident states[parent[t]] on branch edges (parent[t] != t - 1).
+# Does NOT mutate cache states; caller commits the exact accepted path in O(1) via commit_dn_tree.
+_SRC_PREP_TREE = r"""
+    constexpr int KD = Hk * Dk;
+    constexpr int CD = 2 * KD + Hv * Dv;
+    constexpr int CD4 = CD / 4;
+    constexpr int P = CD + Hv * Dv + 2 * Hv;
+    constexpr int P4 = P / 4;
+    uint tg = threadgroup_position_in_grid.x;
+    int t = (int)threadgroup_position_in_grid.y;
+    uint lane = thread_index_in_simdgroup;
+    int c4;
+    if (tg < Hk) c4 = (int)(tg * (Dk / 4) + lane);
+    else if (tg < 2 * Hk) c4 = (int)(KD / 4 + (tg - Hk) * (Dk / 4) + lane);
+    else c4 = (int)(2 * KD / 4 + (tg - 2 * Hk) * (Dv / 4) + lane);
+
+    const device half4* cw4 = (const device half4*)conv_w;
+    const device half4* cs4 = (const device half4*)conv_state;
+    const device half4* p4 = (const device half4*)proj;
+
+    int p2 = parents[t];
+    int p1 = (p2 >= 0) ? parents[p2] : (p2 - 1);
+    int p0 = (p1 >= 0) ? parents[p1] : (p1 - 1);
+    half4 s0 = (p0 < 0) ? cs4[(p0 + 3) * CD4 + c4] : p4[(size_t)p0 * P4 + c4];
+    half4 s1 = (p1 < 0) ? cs4[(p1 + 3) * CD4 + c4] : p4[(size_t)p1 * P4 + c4];
+    half4 s2 = (p2 < 0) ? cs4[(p2 + 3) * CD4 + c4] : p4[(size_t)p2 * P4 + c4];
+    half4 s3 = p4[(size_t)t * P4 + c4];
+
+    float4 acc = float4(cw4[0 * CD4 + c4]) * float4(s0)
+               + float4(cw4[1 * CD4 + c4]) * float4(s1)
+               + float4(cw4[2 * CD4 + c4]) * float4(s2)
+               + float4(cw4[3 * CD4 + c4]) * float4(s3);
+    half4 hh = half4(acc);
+    float4 hf = float4(hh);
+    half4 sv = half4(hf / (1.0f + metal::exp(-hf)));
+
+    if (tg < 2 * Hk) {
+        float4 sf = float4(sv);
+        float tot = simd_sum(dot(sf, sf));
+        float inv = metal::precise::rsqrt(tot / float(Dk) + rms_eps[0]);
+        half4 nrm = half4(sf * inv);
+        if (tg < Hk) {
+            ((device half4*)qn)[((size_t)t * Hk + tg) * (Dk / 4) + lane] = scale_q[0] * nrm;
+        } else {
+            ((device half4*)kn)[((size_t)t * Hk + (tg - Hk)) * (Dk / 4) + lane] = scale_k[0] * nrm;
+        }
+    } else {
+        uint hv = tg - 2 * Hk;
+        ((device half4*)vv)[((size_t)t * Hv + hv) * (Dv / 4) + lane] = sv;
+        if (lane == 0) {
+            size_t row_off = (size_t)t * P + CD + Hv * Dv;
+            float b_ = float(proj[row_off + hv]);
+            float a_ = float(proj[row_off + Hv + hv]);
+            float x_ = a_ + dt_bias[hv];
+            float e_ = metal::exp(-metal::abs(x_));
+            float sp = metal::max(x_, 0.0f) + ((e_ < 1e-4f) ? e_ * (1.0f - 0.5f * e_) : metal::log(1.0f + e_));
+            g_out[(size_t)t * Hv + hv] = metal::exp(-metal::exp(A_log[hv]) * sp);
+            beta_out[(size_t)t * Hv + hv] = half(1.0f / (1.0f + metal::exp(-b_)));
+        }
+    }
+"""
+
+_SRC_ALL_STATES_TREE = r"""
+    constexpr int lanes_per_row = 4;
+    constexpr int rows_per_simdgroup = 32 / lanes_per_row;
+    constexpr int values_per_lane = Dk / lanes_per_row;
+    constexpr int partials_per_lane = values_per_lane / 4;
+    auto hv_idx = thread_position_in_grid.z;
+    auto hk_idx = hv_idx / (Hv / Hk);
+    auto lane = thread_index_in_simdgroup;
+    auto row_in_simdgroup = lane / lanes_per_row;
+    auto lane_in_row = lane & (lanes_per_row - 1);
+    auto dv_idx = thread_position_in_grid.y * rows_per_simdgroup + row_in_simdgroup;
+    size_t st_elem = (size_t)(hv_idx * Dv + dv_idx) * Dk + lane_in_row * values_per_lane;
+    constexpr size_t ST_STRIDE = (size_t)Hv * Dv * Dk;
+
+    const device float* i_state = state_in + st_elem;
+    float state[values_per_lane];
+    for (int i = 0; i < values_per_lane; ++i) state[i] = i_state[i];
+
+    int T = meta[0];
+    auto q_ = q + hk_idx * Dk + lane_in_row * values_per_lane;
+    auto k_ = k + hk_idx * Dk + lane_in_row * values_per_lane;
+    auto v_ = v + hv_idx * Dv;
+    auto y_ = y + hv_idx * Dv;
+    auto g_ = g;
+    auto beta_ = beta;
+    for (int t = 0; t < T; ++t) {
+        int par = parents[t];
+        if (t > 0 && par != t - 1) {
+            const device float* src = (par < 0) ? i_state : (states + (size_t)par * ST_STRIDE + st_elem);
+            for (int i = 0; i < values_per_lane; ++i) state[i] = src[i];
+        }
+        float gt = static_cast<float>(g_[hv_idx]);
+        float part[partials_per_lane];
+        for (int pb = 0; pb < partials_per_lane; ++pb) {
+            float acc = 0.0f;
+            for (int i = 0; i < 4; ++i) {
+                int e = pb * 4 + i;
+                state[e] = state[e] * gt;
+                acc += state[e] * static_cast<float>(k_[e]);
+            }
+            part[pb] = acc;
+        }
+        float kv_mem = ((part[0] + part[1]) + (part[2] + part[3])) + ((part[4] + part[5]) + (part[6] + part[7]));
+        kv_mem += simd_shuffle_xor(kv_mem, 1);
+        kv_mem += simd_shuffle_xor(kv_mem, 2);
+        auto delta = (static_cast<float>(v_[dv_idx]) - kv_mem) * static_cast<float>(beta_[hv_idx]);
+        for (int pb = 0; pb < partials_per_lane; ++pb) {
+            float acc = 0.0f;
+            for (int i = 0; i < 4; ++i) {
+                int e = pb * 4 + i;
+                state[e] = state[e] + static_cast<float>(k_[e]) * delta;
+                acc += state[e] * static_cast<float>(q_[e]);
+            }
+            part[pb] = acc;
+        }
+        float out = ((part[0] + part[1]) + (part[2] + part[3])) + ((part[4] + part[5]) + (part[6] + part[7]));
+        out += simd_shuffle_xor(out, 1);
+        out += simd_shuffle_xor(out, 2);
+        if (lane_in_row == 0) y_[dv_idx] = static_cast<InT>(out);
+        device float* dst = states + (size_t)t * ST_STRIDE + st_elem;
+        for (int i = 0; i < values_per_lane; ++i) dst[i] = state[i];
+        q_ += Hk * Dk; k_ += Hk * Dk; v_ += Hv * Dv; y_ += Hv * Dv; g_ += Hv; beta_ += Hv;
+    }
+"""
+
+_kprep_tree = mx.fast.metal_kernel(
+    name="gdn_prep_tree_v11",
+    input_names=["proj", "conv_state", "conv_w", "A_log", "dt_bias", "rms_eps", "scale_q", "scale_k", "parents"],
+    output_names=["qn", "kn", "vv", "g_out", "beta_out"],
+    source=_SRC_PREP_TREE,
+)
+_k_all_states_tree = mx.fast.metal_kernel(
+    name="gdn_all_states_tree_v11",
+    input_names=["q", "k", "v", "g", "beta", "state_in", "parents", "meta"],
+    output_names=["y", "states"],
+    source=_SRC_ALL_STATES_TREE,
+)
+
+
+def dn_tree_v11(d, x: mx.array, conv_state: mx.array, ssm_state: mx.array, parents: mx.array):
+    """Evaluate DeltaNet over a rooted speculative tree (`parents[0] == -1, 0 <= parents[t] < t`).
+    Returns `(out [1, S, D], proj [1, S, P], states [S, Hv, Dv, Dk])` without mutating cache."""
+    if not hasattr(d, "_dn_v4_consts"):
+        prepare_v4(d)
+    eps_qk, sq, sk, cw_T, eps_n, act_sig = d._dn_v4_consts
+    S = int(x.shape[1])
+    CD = d.conv_dim
+    Hk, Hv, Dk, Dv = d.n_k, d.n_v, d.dk, d.dv
+    proj = d.in_proj_fused(x)
+    p2 = proj.reshape(S, -1)
+    qn, kn, vv, g, bt = _kprep_tree(
+        inputs=[p2, conv_state.reshape(3, CD), cw_T, d.A_log, d.dt_bias, eps_qk, sq, sk, parents],
+        template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv)],
+        grid=((2 * Hk + Hv) * 32, S, 1), threadgroup=(32, 1, 1),
+        output_shapes=[(S, Hk, Dk), (S, Hk, Dk), (S, Hv, Dv), (S, Hv), (S, Hv)],
+        output_dtypes=[mx.float16, mx.float16, mx.float16, mx.float32, mx.float16],
+    )
+    y, states = _k_all_states_tree(
+        inputs=[qn, kn, vv, g, bt, ssm_state, parents, _meta_s(S)],
+        template=[("InT", qn.dtype), ("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv)],
+        grid=(32, Dv // 8, Hv), threadgroup=(32, 2, 1),
+        output_shapes=[(1, S, Hv, Dv), (S, Hv, Dv, Dk)],
+        output_dtypes=[qn.dtype, mx.float32],
+    )
+    (yn,) = _k_norm_gated_batch(
+        inputs=[y.reshape(-1), p2, d.norm.weight, eps_n],
+        template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv), ("ACT_SIG", act_sig)],
+        grid=(Hv * 32, S, 1), threadgroup=(32, 1, 1),
+        output_shapes=[(1, S, Hv * Dv)],
+        output_dtypes=[mx.float16],
+    )
+    return d.out_proj(yn), proj, states
+
+
+# ---------------- v11 Multi-Agent Batched DeltaNet Decode (2 <= B <= 8, S = 1) ----------------
+# Shares 8-bit in_proj_fused and out_proj weights ONCE across all B concurrent agent streams,
+# while stepping all B independent conv_state / ssm_state buffers in parallel in 2 Metal kernels!
+_SRC_PREP_MB_V11 = r"""
+    constexpr int KD = Hk * Dk;
+    constexpr int CD = 2 * KD + Hv * Dv;
+    constexpr int CD4 = CD / 4;
+    constexpr int P = CD + Hv * Dv + 2 * Hv;
+    constexpr int P4 = P / 4;
+    uint tg = threadgroup_position_in_grid.x;
+    uint b = threadgroup_position_in_grid.y;
+    uint lane = thread_index_in_simdgroup;
+    int c4;
+    if (tg < Hk) c4 = (int)(tg * (Dk / 4) + lane);
+    else if (tg < 2 * Hk) c4 = (int)(KD / 4 + (tg - Hk) * (Dk / 4) + lane);
+    else c4 = (int)(2 * KD / 4 + (tg - 2 * Hk) * (Dv / 4) + lane);
+
+    const device half4* cw4 = (const device half4*)conv_w;
+    const device half4* cs4 = (const device half4*)conv_state + (size_t)b * 3 * CD4;
+    const device half4* p4 = (const device half4*)proj + (size_t)b * P4;
+    device half4* co4 = (device half4*)conv_out + (size_t)b * 3 * CD4;
+
+    half4 s0 = cs4[0 * CD4 + c4], s1 = cs4[1 * CD4 + c4], s2 = cs4[2 * CD4 + c4], pcur = p4[c4];
+    co4[0 * CD4 + c4] = s1; co4[1 * CD4 + c4] = s2; co4[2 * CD4 + c4] = pcur;
+
+    float4 acc = float4(cw4[0 * CD4 + c4]) * float4(s0)
+               + float4(cw4[1 * CD4 + c4]) * float4(s1)
+               + float4(cw4[2 * CD4 + c4]) * float4(s2)
+               + float4(cw4[3 * CD4 + c4]) * float4(pcur);
+    half4 hh = half4(acc);
+    float4 hf = float4(hh);
+    half4 sv = half4(hf / (1.0f + metal::exp(-hf)));
+
+    if (tg < 2 * Hk) {
+        float4 sf = float4(sv);
+        float tot = simd_sum(dot(sf, sf));
+        float inv = metal::precise::rsqrt(tot / float(Dk) + rms_eps[0]);
+        half4 nrm = half4(sf * inv);
+        if (tg < Hk) {
+            ((device half4*)qn)[((size_t)b * Hk + tg) * (Dk / 4) + lane] = scale_q[0] * nrm;
+        } else {
+            ((device half4*)kn)[((size_t)b * Hk + (tg - Hk)) * (Dk / 4) + lane] = scale_k[0] * nrm;
+        }
+    } else {
+        uint hv = tg - 2 * Hk;
+        ((device half4*)vv)[((size_t)b * Hv + hv) * (Dv / 4) + lane] = sv;
+        if (lane == 0) {
+            size_t row_off = (size_t)b * P + CD + Hv * Dv;
+            float b_ = float(proj[row_off + hv]);
+            float a_ = float(proj[row_off + Hv + hv]);
+            float x_ = a_ + dt_bias[hv];
+            float e_ = metal::exp(-metal::abs(x_));
+            float sp = metal::max(x_, 0.0f) + ((e_ < 1e-4f) ? e_ * (1.0f - 0.5f * e_) : metal::log(1.0f + e_));
+            g_out[(size_t)b * Hv + hv] = metal::exp(-metal::exp(A_log[hv]) * sp);
+            beta_out[(size_t)b * Hv + hv] = half(1.0f / (1.0f + metal::exp(-b_)));
+        }
+    }
+"""
+
+_SRC_F4_MB_V11 = r"""
+    uint z = thread_position_in_grid.z;
+    uint b = z / (uint)Hv;
+    uint hv = z % (uint)Hv;
+    uint hk = hv / (uint)(Hv / Hk);
+    uint dv = thread_position_in_grid.y;
+    uint lane = thread_index_in_simdgroup;
+    size_t idx4 = (((size_t)b * Hv + hv) * Dv + dv) * (Dk / 4) + lane;
+    float4 s = ((const device float4*)state_in)[idx4];
+    float4 kv = float4(((const device half4*)(k + ((size_t)b * Hk + hk) * Dk))[lane]);
+    float4 qv = float4(((const device half4*)(q + ((size_t)b * Hk + hk) * Dk))[lane]);
+    float gt = g[(size_t)b * Hv + hv];
+    s *= gt;
+    float kv_mem = simd_sum(dot(s, kv));
+    float delta = (float(v[((size_t)b * Hv + hv) * Dv + dv]) - kv_mem) * float(beta[(size_t)b * Hv + hv]);
+    s += kv * delta;
+    ((device float4*)state_out)[idx4] = s;
+    float out = simd_sum(dot(s, qv));
+    if (lane == 0) y[((size_t)b * Hv + hv) * Dv + dv] = half(out);
+"""
+
+_kprep_mb_v11 = mx.fast.metal_kernel(
+    name="gdn_prep_mb_v11",
+    input_names=["proj", "conv_state", "conv_w", "A_log", "dt_bias", "rms_eps", "scale_q", "scale_k"],
+    output_names=["qn", "kn", "vv", "g_out", "beta_out", "conv_out"],
+    source=_SRC_PREP_MB_V11,
+)
+_k_f4_mb_v11 = mx.fast.metal_kernel(
+    name="gdn_f4_mb_v11",
+    input_names=["q", "k", "v", "g", "beta", "state_in"],
+    output_names=["y", "state_out"],
+    source=_SRC_F4_MB_V11,
+)
+
+
+def dn_decode_mb_v11(d, x: mx.array, conv_state: mx.array, ssm_state: mx.array):
+    """Multi-agent batched DeltaNet decode (2 <= B <= 8, S = 1).
+    `x`: [1, B, D] fp16; `conv_state`: [B, 3, CD] fp16; `ssm_state`: [B, Hv, Dv, Dk] fp32.
+    Returns `(out [1, B, D], new_conv [B, 3, CD], new_ssm [B, Hv, Dv, Dk])`."""
+    if not hasattr(d, "_dn_v4_consts"):
+        prepare_v4(d)
+    eps_qk, sq, sk, cw_T, eps_n, act_sig = d._dn_v4_consts
+    B = int(x.shape[1])
+    CD = d.conv_dim
+    Hk, Hv, Dk, Dv = d.n_k, d.n_v, d.dk, d.dv
+    proj = d.in_proj_fused(x)  # [1, B, P] — loads 8-bit in_proj ONCE for all B agents!
+    p2 = proj.reshape(B, -1)
+    qn, kn, vv, g, bt, conv_out = _kprep_mb_v11(
+        inputs=[p2, conv_state.reshape(B, 3, CD), cw_T, d.A_log, d.dt_bias, eps_qk, sq, sk],
+        template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv)],
+        grid=((2 * Hk + Hv) * 32, B, 1), threadgroup=(32, 1, 1),
+        output_shapes=[(B, Hk, Dk), (B, Hk, Dk), (B, Hv, Dv), (B, Hv), (B, Hv), (B, 3, CD)],
+        output_dtypes=[mx.float16, mx.float16, mx.float16, mx.float32, mx.float16, conv_state.dtype],
+    )
+    y, st = _k_f4_mb_v11(
+        inputs=[qn.reshape(-1), kn.reshape(-1), vv.reshape(-1), g.reshape(-1), bt.reshape(-1), ssm_state],
+        template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv)],
+        grid=(32, Dv, B * Hv), threadgroup=(32, 8, 1),
+        output_shapes=[(B, Hv, Dv), (B, Hv, Dv, Dk)],
+        output_dtypes=[mx.float16, mx.float32],
+    )
+    (yn,) = _k_norm_gated_batch(
+        inputs=[y.reshape(-1), p2, d.norm.weight, eps_n],
+        template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv), ("ACT_SIG", act_sig)],
+        grid=(Hv * 32, B, 1), threadgroup=(32, 1, 1),
+        output_shapes=[(1, B, Hv * Dv)],
+        output_dtypes=[mx.float16],
+    )
+    return d.out_proj(yn), conv_out, st

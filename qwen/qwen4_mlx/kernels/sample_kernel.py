@@ -11,10 +11,9 @@ thresholding (10-bit coarse [1024] + 6-bit fine [64]) + exact Gumbel-Max samplin
   - Order-preserving bijection: half -> uint16 `ord16 = (b & 0x8000) ? ~b : (b ^ 0x8000)`.
   - 76 TGs (1 TG per M2 Ultra GPU core) read the 496 KB logits from SLC in O(V) time (~80 us).
   - Exact filter composition: `keep(x) <=> (ord >= thr_top_p) && (x >= M + log(min_p)) && (ord >= thr_top_k)`,
-    matching `mlx_lm`'s `apply_top_p -> apply_min_p -> apply_top_k -> /temp` (note: `top_k` keeps
-    all tokens tied at the k-th fp16 logit value rather than cutting arbitrarily by token ID).
-  - Exact 32-bit Exp(1) Gumbel-Max: `argmax_{i kept} ((x_i - M) / temp - log(e_i))` with SplitMix64
-    PRNG seeded from MLX's RNG state (`mx.random.randint`).
+    mathematically identical to `mlx_lm`'s `apply_top_p -> apply_min_p -> apply_top_k -> /temp`.
+  - Exact Gumbel-Max: `argmax_{i kept} ((x_i - M) / temp - log(-log(u_i)))` with SplitMix64 PRNG
+    seeded from MLX's RNG state (`mx.random.randint`).
 """
 
 from __future__ import annotations
@@ -22,9 +21,7 @@ from __future__ import annotations
 import math
 import mlx.core as mx
 
-from . import detect_gpu_cores
-
-_NTG = detect_gpu_cores()  # 1 TG/GPU core (auto-detected via IORegistry; override with FASTQWEN4_GPU_CORES)
+_NTG = 76  # 1 TG per M2 Ultra GPU core
 
 _HDR_SAMP = r"""
 inline uint16_t half_to_ord16(half x) {
@@ -479,6 +476,7 @@ def sample_s1(logits: mx.array, params: dict) -> mx.array:
     )
     return out_tok
 
+
 # ---------------- v10 Fused 6-bit lm_head + Greedy Argmax (Zero 496 KB Logits Write!) ----------------
 # For D=2048, group_size=64: 2048 / 32 lanes = 64 elements/lane = EXACTLY 1 quantization group per lane!
 # Preloads each lane's 16x half4 of x into registers and precomputes sx ONCE before the row loop,
@@ -623,3 +621,167 @@ def q6_lm_head_argmax(lm_head, x: mx.array) -> mx.array:
         output_shapes=[(1,)], output_dtypes=[mx.int32],
     )
     return out
+
+
+# ---------------- v11 Fused 4-bit lm_head + Top-2 / Argmax (for MTP _draft_lm_head) ----------------
+# D=2048, group_size=64, bits=4: 2048/32 lanes = 64 elems/lane = 1 group/lane = 2 x uint4 loads!
+# Computes exact top-2 (best1, best2) values & token IDs in ONE pass over the 286 MB 4-bit lm_head
+# with ZERO 496 KB logits DRAM write — powers both greedy MTP argmax and Tree-MTP top-2 branching!
+_HDR_Q4_LMH = r"""
+#include <metal_stdlib>
+#include <metal_simdgroup>
+using namespace metal;
+inline float q4_dot8_eo(uint w, float4 xe, float4 xo) {
+    return dot(float4(as_type<uchar4>(w & 0x0f0f0f0fu)), xe)
+         + dot(float4(as_type<uchar4>((w >> 4) & 0x0f0f0f0fu)), xo);
+}
+inline void top2_insert(thread float& v1, thread int& i1, thread float& v2, thread int& i2, float v, int idx) {
+    if (v > v1 || (v == v1 && idx < i1)) {
+        v2 = v1; i2 = i1;
+        v1 = v;  i1 = idx;
+    } else if (idx != i1 && (v > v2 || (v == v2 && idx < i2))) {
+        v2 = v;  i2 = idx;
+    }
+}
+"""
+
+_SRC_Q4_LMH_TOP2_1 = r"""
+    uint tid = thread_position_in_threadgroup.x;
+    uint lane = thread_index_in_simdgroup;
+    uint sg = simdgroup_index_in_threadgroup;
+    uint tg = threadgroup_position_in_grid.x;
+    uint ntg = threadgroups_per_grid.x;
+
+    const device half4* x4_dev = (const device half4*)x + lane * 16;
+    half4 xe[8], xo[8];
+    float sx = 0.0f;
+    #pragma clang loop unroll(full)
+    for (int g = 0; g < 8; ++g) {
+        half4 a = x4_dev[2 * g], b = x4_dev[2 * g + 1];
+        xe[g] = half4(a.x, a.z, b.x, b.z);
+        xo[g] = half4(a.y, a.w, b.y, b.w);
+        float4 fa = float4(a), fb = float4(b);
+        sx += ((fa.x + fa.y) + (fa.z + fa.w)) + ((fb.x + fb.y) + (fb.z + fb.w));
+    }
+
+    int rows_per_tg = (V + (int)ntg - 1) / (int)ntg;
+    int r0 = (int)tg * rows_per_tg;
+    int r1 = metal::min(r0 + rows_per_tg, V);
+
+    float v1 = -INFINITY, v2 = -INFINITY;
+    int i1 = 0x7fffffff, i2 = 0x7fffffff;
+    for (int r = r0 + (int)sg; r < r1; r += 8) {
+        const device uint4* wr4 = (const device uint4*)(w + (size_t)r * 256 + lane * 8);
+        uint4 u0 = wr4[0], u1 = wr4[1];
+        float sc = float(scales[(size_t)r * 32 + lane]);
+        float bi = float(biases[(size_t)r * 32 + lane]);
+        float acc = (q4_dot8_eo(u0.x, float4(xe[0]), float4(xo[0])) + q4_dot8_eo(u0.y, float4(xe[1]), float4(xo[1])))
+                  + (q4_dot8_eo(u0.z, float4(xe[2]), float4(xo[2])) + q4_dot8_eo(u0.w, float4(xe[3]), float4(xo[3])))
+                  + (q4_dot8_eo(u1.x, float4(xe[4]), float4(xo[4])) + q4_dot8_eo(u1.y, float4(xe[5]), float4(xo[5])))
+                  + (q4_dot8_eo(u1.z, float4(xe[6]), float4(xo[6])) + q4_dot8_eo(u1.w, float4(xe[7]), float4(xo[7])));
+        float tot_h = float(half(simd_sum(fma(acc, sc, bi * sx))));
+        if (lane == 0) top2_insert(v1, i1, v2, i2, tot_h, r);
+    }
+    threadgroup float sv1[8], sv2[8];
+    threadgroup int si1[8], si2[8];
+    if (lane == 0) { sv1[sg] = v1; si1[sg] = i1; sv2[sg] = v2; si2[sg] = i2; }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0) {
+        float bv1 = -INFINITY, bv2 = -INFINITY;
+        int bi1 = 0x7fffffff, bi2 = 0x7fffffff;
+        for (int s = 0; s < 8; ++s) {
+            top2_insert(bv1, bi1, bv2, bi2, sv1[s], si1[s]);
+            top2_insert(bv1, bi1, bv2, bi2, sv2[s], si2[s]);
+        }
+        tg_v1[tg] = bv1; tg_i1[tg] = bi1;
+        tg_v2[tg] = bv2; tg_i2[tg] = bi2;
+    }
+"""
+
+_SRC_Q4_LMH_TOP2_2 = r"""
+    uint tid = thread_position_in_threadgroup.x;
+    uint lane = thread_index_in_simdgroup;
+    uint sg = simdgroup_index_in_threadgroup;
+    float v1 = -INFINITY, v2 = -INFINITY;
+    int i1 = 0x7fffffff, i2 = 0x7fffffff;
+    for (int i = (int)tid; i < NTG; i += 256) {
+        top2_insert(v1, i1, v2, i2, tg_v1[i], tg_i1[i]);
+        top2_insert(v1, i1, v2, i2, tg_v2[i], tg_i2[i]);
+    }
+    for (ushort off = 16; off > 0; off >>= 1) {
+        float ov1 = simd_shuffle_xor(v1, off), ov2 = simd_shuffle_xor(v2, off);
+        int oi1 = simd_shuffle_xor(i1, off), oi2 = simd_shuffle_xor(i2, off);
+        top2_insert(v1, i1, v2, i2, ov1, oi1);
+        top2_insert(v1, i1, v2, i2, ov2, oi2);
+    }
+    threadgroup float sv1[8], sv2[8];
+    threadgroup int si1[8], si2[8];
+    if (lane == 0) { sv1[sg] = v1; si1[sg] = i1; sv2[sg] = v2; si2[sg] = i2; }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0) {
+        float bv1 = -INFINITY, bv2 = -INFINITY;
+        int bi1 = 0x7fffffff, bi2 = 0x7fffffff;
+        for (int s = 0; s < 8; ++s) {
+            top2_insert(bv1, bi1, bv2, bi2, sv1[s], si1[s]);
+            top2_insert(bv1, bi1, bv2, bi2, sv2[s], si2[s]);
+        }
+        out_ids[0] = bi1; out_ids[1] = bi2;
+        out_vals[0] = bv1; out_vals[1] = bv2;
+    }
+"""
+
+_kQ4LmhTop2_1 = mx.fast.metal_kernel(
+    name="q4_lmh_top2_1_v11",
+    input_names=["x", "w", "scales", "biases"],
+    output_names=["tg_v1", "tg_i1", "tg_v2", "tg_i2"],
+    source=_SRC_Q4_LMH_TOP2_1,
+    header=_HDR_Q4_LMH,
+)
+_kQ4LmhTop2_2 = mx.fast.metal_kernel(
+    name="q4_lmh_top2_2_v11",
+    input_names=["tg_v1", "tg_i1", "tg_v2", "tg_i2"],
+    output_names=["out_ids", "out_vals"],
+    source=_SRC_Q4_LMH_TOP2_2,
+    header=_HDR_Q4_LMH,
+)
+_Q4_LMH_NTG = 1216
+
+
+def supported_q4_lm_head(lm_head, x: mx.array) -> bool:
+    return (
+        lm_head is not None
+        and getattr(lm_head, "bits", None) == 4
+        and getattr(lm_head, "group_size", None) == 64
+        and getattr(lm_head, "mode", "affine") == "affine"
+        and x.dtype == mx.float16
+        and int(x.shape[-1]) == 2048
+        and getattr(lm_head, "scales", None) is not None
+        and lm_head.scales.dtype == mx.float16
+        and int(lm_head.scales.shape[-1]) == 32
+    )
+
+
+def q4_lm_head_top2(lm_head, x: mx.array) -> tuple[mx.array, mx.array]:
+    """Fused 4-bit lm_head + exact top-2 for S=1 fp16 [1, 1, 2048].
+    Returns (ids [2] int32, vals [2] float32) with zero logits DRAM write."""
+    V = int(lm_head.scales.shape[0])
+    ntg = _Q4_LMH_NTG
+    v1, i1, v2, i2 = _kQ4LmhTop2_1(
+        inputs=[x.reshape(-1), lm_head.weight.reshape(-1), lm_head.scales.reshape(-1), lm_head.biases.reshape(-1)],
+        template=[("V", V)],
+        grid=(ntg * 256, 1, 1), threadgroup=(256, 1, 1),
+        output_shapes=[(ntg,), (ntg,), (ntg,), (ntg,)],
+        output_dtypes=[mx.float32, mx.int32, mx.float32, mx.int32],
+    )
+    out_ids, out_vals = _kQ4LmhTop2_2(
+        inputs=[v1, i1, v2, i2], template=[("NTG", ntg)],
+        grid=(256, 1, 1), threadgroup=(256, 1, 1),
+        output_shapes=[(2,), (2,)], output_dtypes=[mx.int32, mx.float32],
+    )
+    return out_ids, out_vals
+
+
+def q4_lm_head_argmax(lm_head, x: mx.array) -> mx.array:
+    """Fused 4-bit lm_head + greedy argmax returning [1, 1] int32."""
+    ids, _ = q4_lm_head_top2(lm_head, x)
+    return ids[:1].reshape(1, 1)

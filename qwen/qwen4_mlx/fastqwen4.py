@@ -55,9 +55,9 @@ def _load_native_checked():
 
 _NATIVE = _load_native_checked()
 
-# Batch mode (`FASTQWEN4_BATCH=1`) uses BatchKVCache.merge/left-padding which is incompatible
-# with single-stream KV-tail and block-end pooling; disable fast decode safely in batch mode.
-DISABLE_FAST_DECODE = os.environ.get("FASTQWEN4_BATCH", "0") == "1"
+# Optional override to force unmodified eager decode (v11 FASTQWEN4_BATCH=1 now supports
+# both CompactIdxCache.merge and B=2..8 Metal batch_decode, while nr.decode_ready guards left_padding).
+DISABLE_FAST_DECODE = os.environ.get("FASTQWEN4_DISABLE_FAST_DECODE", "0") == "1"
 
 # ---------------------------------------------------------------------------------- fp16
 
@@ -236,6 +236,9 @@ def _moe_call(self, x):
     if (x.ndim == 3 and x.shape[0] == 1 and 2 <= x.shape[1] <= 64 and x.dtype == mx.float16
             and _MK_BATCH is not None and _MK_BATCH.supported_batch_q6(self, x.shape[1])):
         return _MK_BATCH.moe_batch_q6(self, x)
+    if (x.ndim == 3 and x.shape[0] == 1 and x.shape[1] > 64 and x.dtype == mx.float16
+            and _MK_BATCH is not None and _MK_BATCH.supported_prefill_q6(self, x.shape[1])):
+        return _MK_BATCH.moe_prefill_q6(self, x, _fused_swiglu)
     rw = self.router_fused.weight
     logits_all = mx.matmul(x.astype(mx.float32),
                            (rw if rw.dtype == mx.float32 else rw.astype(mx.float32)).T)
@@ -259,8 +262,9 @@ class _PreQK:
 
 def _attn_call(self, x, mask=None, cache=None):
     B, S, _ = x.shape
+    is_live_paged = bool(cache is not None and getattr(cache, "_is_live_paged", False))
     kv_cache, idx_cache = (cache[0], cache[1]) if cache is not None else (None, None)
-    offset = kv_cache.offset if kv_cache is not None else 0
+    offset = cache.offset if is_live_paged else (kv_cache.offset if kv_cache is not None else 0)
     q, k, v, iqk = mx.split(self.qkvi_proj(x), self._splits, axis=-1)
     q, gate = mx.split(q.reshape(B, S, self.n_heads, -1), 2, axis=-1)
     gate = gate.reshape(B, S, -1)
@@ -269,9 +273,13 @@ def _attn_call(self, x, mask=None, cache=None):
     v = v.reshape(B, S, self.n_kv_heads, -1).transpose(0, 2, 1, 3)
     q, k = self.rope(q, offset=offset), self.rope(k, offset=offset)
     if kv_cache is not None:
+        if (not is_live_paged and S >= 512 and kv_cache.keys is not None
+                and (kv_cache.offset + S) > kv_cache.keys.shape[2]):
+            # Geometric KV growth up to 32K tokens (<=320 MiB max slack / 10L): cuts 256K
+            # full-KV mx.concatenate copies by ~12x (128 -> 11)!
+            kv_cache.step = min(32768, max(int(kv_cache.step), max(2048, (kv_cache.offset // 2) & ~255)))
         k, v = kv_cache.update_and_fetch(k, v)
-    # v9 fast sparse prefill/verify path: register-direct block-indexed FP16 simdgroup_matrix
-    # QSA FlashPrefill + fused sigmoid(gate) (zero tok/valid/where/transpose/sigmoid buffers!).
+    # v9/v11 fast sparse prefill/verify path (supports both contiguous & zero-copy LivePagedCacheList!)
     idxr = self.indexer
     if (B == 1 and S >= 2 and x.dtype == mx.float16 and kv_cache is not None
             and idx_cache is not None and self.sparse_attention and not self.training
@@ -283,6 +291,22 @@ def _attn_call(self, x, mask=None, cache=None):
         split = idxr.n_heads * idxr.head_dim
         iq = iqk[..., :split].reshape(1, S, idxr.n_heads, idxr.head_dim)
         raw_k = iqk[..., split:].reshape(1, S, idxr.head_dim)
+        if is_live_paged:
+            idx_cache.update_from_prefill(raw_k, idxr, base_blocks=cache.base_blocks)
+            kv_len = cache.offset
+            n_blocks = kv_len // r
+            iq = idxr.rope(idxr.q_layernorm(iq).transpose(0, 2, 1, 3), offset=offset)
+            n_complete = ((offset + 1 + mx.arange(S)) // r)[None]
+            _, ids_b = _AK_BATCH.qsa_prefill_topk_paged(
+                iq, cache.arena.arena_idx, cache.page_table, idx_cache.values,
+                n_blocks, cache.base_blocks, n_complete, 512,
+            )
+            gated = _AK_BATCH.qsa_flash_prefill_paged(
+                q, cache.arena.arena_k, cache.arena.arena_v, cache.page_table,
+                kv_cache.keys, kv_cache.values, cache.base_len, gate, ids_b, n_complete, offset, r,
+                wn=(8 if S <= 128 else 4),
+            )
+            return self.o_proj(gated)
         if isinstance(idx_cache, CompactIdxCache):
             kv_len = idx_cache.update_from_prefill(raw_k, idxr)
             idx_stride = 1
@@ -778,7 +802,7 @@ class CompactIdxCache(_mlx_cache.KVCache):
             self.keys[..., :m, :] = raw_tail
         self._raw_len = m
 
-    def update_from_prefill(self, raw_k_3d: mx.array, indexer) -> int:
+    def update_from_prefill(self, raw_k_3d: mx.array, indexer, *, base_blocks: int = 0) -> int:
         """Append raw_k [B, S, D], pool only newly completed R-token blocks via block_rope
         (4x less compute than stock sliding-window pooling), and return new token count."""
         B, S, D = raw_k_3d.shape
@@ -799,7 +823,7 @@ class CompactIdxCache(_mlx_cache.KVCache):
         if add_nb > 0:
             blks = comb[:, : add_nb * r, :].reshape(B, add_nb, r, D)
             pooled = blks.astype(mx.float32).mean(axis=2).astype(raw_k_3d.dtype)
-            block_keys = indexer.block_rope(indexer.k_layernorm(pooled), offset=old_nb)
+            block_keys = indexer.block_rope(indexer.k_layernorm(pooled), offset=base_blocks + old_nb)
             self._ensure_val_cap(new_nb, D, block_keys.dtype, B=B)
             self.values[..., old_nb : new_nb, :] = block_keys[:, None]
         if S >= self._RING_KEEP:
@@ -893,9 +917,30 @@ class CompactIdxCache(_mlx_cache.KVCache):
 
     @classmethod
     def merge(cls, caches):
-        raise NotImplementedError(
-            "CompactIdxCache is single-stream only; set FASTQWEN4_BATCH=1 for batched serving."
-        )
+        """Expand single-stream CompactIdxCaches into a standard BatchKVCache so
+        mlx_lm.generate.BatchGenerator and multi-agent B=2..8 batching work seamlessly."""
+        from mlx_lm.models.cache import BatchKVCache, KVCache
+        expanded = []
+        for c in caches:
+            kv = KVCache()
+            off = int(c.offset)
+            kv.offset = off
+            if off > 0 and c.keys is not None:
+                r = int(c.compress_ratio)
+                D = int(c.keys.shape[-1])
+                dtype = c.keys.dtype
+                nb = off // r
+                k_full = mx.zeros((1, 1, off, D), dtype)
+                v_full = mx.zeros((1, 1, off, D), dtype)
+                rem = min(int(c._raw_len), off)
+                if rem > 0:
+                    k_full[:, :, off - rem : off, :] = c.keys[:, :, c._raw_len - rem : c._raw_len, :]
+                if nb > 0 and c.values is not None:
+                    pos = mx.arange(nb, dtype=mx.int32) * r + (r - 1)
+                    v_full[:, :, pos, :] = c.values[:, :, :nb, :]
+                kv.keys, kv.values = k_full, v_full
+            expanded.append(kv)
+        return BatchKVCache.merge(expanded)
 
 
 # Register in mlx_lm.models.cache so CacheList.state.setter and load_prompt_cache resolve it.
@@ -1354,6 +1399,8 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
             "mx_depends": mx.depends,
             "qsa_topk": AK.qsa_topk,
             "indexed_flash_decode": AK.indexed_flash_decode,
+            "qsa_topk_paged": AK.qsa_topk_paged,
+            "indexed_flash_decode_paged": AK.indexed_flash_decode_paged,
             "flush_all_tails": _flush_all_tails,
             "ensure_tail": _ensure_tail,
             "l_inject": L._inject,
@@ -1378,13 +1425,14 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
         if cache is None:
             cache = [None] * len(self.layers)
         attn_cache = cache[self.first_attention]
+        is_paged_run = bool(attn_cache is not None and getattr(attn_cache, "_is_live_paged", False))
         mask = create_attention_mask(
-            h, cache=attn_cache[0] if attn_cache is not None else None
+            h, cache=attn_cache[0] if (attn_cache is not None and not is_paged_run) else None
         )
         conv_mask = create_ssm_mask(h, cache=cache[self.first_linear])
         h = mx.tile(h, (1, 1, self.hc))
         S = ids.shape[1]
-        use_cb = (S in _CANON_VERIFY_S and conv_mask is None and cache[0] is not None
+        use_cb = (not is_paged_run and S in _CANON_VERIFY_S and conv_mask is None and cache[0] is not None
                   and _decode_ready(self, cache))
         off_arr = mx.array(attn_cache[0].offset, mx.int32) if (use_cb and attn_cache is not None) else None
         px = pinj = None
@@ -1488,7 +1536,7 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
     def call(self, ids, cache=None, input_embeddings=None):
         global LAST_MULTI_HIDDEN
         if (not DISABLE_FAST_DECODE and input_embeddings is None and cache is not None
-                and ids.shape[1] == 1 and hasattr(self, "_zx")):
+                and ids.shape[1] == 1 and ids.shape[0] == 1 and hasattr(self, "_zx")):
             nr = getattr(self, "_native_runner", None)
             if nr is not None:
                 if nr.decode_ready(cache):
@@ -1501,10 +1549,17 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
                 return _fast2_forward(self, ids, cache)
         _flush_all_tails(cache)
         if (v4 and not DISABLE_FAST_DECODE and input_embeddings is None
+                and ids.ndim == 2 and 2 <= ids.shape[0] <= 8 and ids.shape[1] == 1):
+            from . import batch_decode as _BD
+            if _BD.supported_mb(self, ids, cache):
+                return _BD.batched_decode_forward(self, ids, cache)
+        if (v4 and not DISABLE_FAST_DECODE and input_embeddings is None
                 and ids.ndim == 2 and ids.shape[0] == 1 and 2 <= ids.shape[1] <= 4096):
             S = ids.shape[1]
             nr = getattr(self, "_native_runner", None)
-            if (S in _CANON_VERIFY_S and cache is not None and nr is not None
+            fa_c0 = cache[self.first_attention] if cache is not None else None
+            is_live_paged = getattr(fa_c0, "_is_live_paged", False)
+            if (not is_live_paged and S in _CANON_VERIFY_S and cache is not None and nr is not None
                     and getattr(self, "_has_cb_verify", False) and nr.decode_ready(cache)):
                 if CAPTURE_HIDDEN:
                     out, h_m = nr.verify_forward(ids, cache, S, CAPTURE, True)
@@ -1598,22 +1653,29 @@ def _make_fast2(layer, HK, MK, DK, AK, *, v4: bool = False):
     attn = layer.self_attn
     idxr = attn.indexer
     idx_split = idxr.n_heads * idxr.head_dim
+    use_attn_pre_v11 = AK.supported_attn_pre_v11(attn)
 
-    def pre_attn(hp, px, pinj, off_arr):
-        x, inject, h = HK.hc_mix(gra, hp, px, pinj)
-        q, k, v, iqk = mx.split(attn.qkvi_proj(x), attn._splits, axis=-1)
-        q, gate = mx.split(q.reshape(1, 1, attn.n_heads, -1), 2, axis=-1)
-        gate = gate.reshape(1, 1, -1)
-        q = attn.rope(attn.q_norm(q).transpose(0, 2, 1, 3), offset=off_arr)
-        k = attn.rope(attn.k_norm(k.reshape(1, 1, attn.n_kv_heads, -1)).transpose(0, 2, 1, 3),
-                      offset=off_arr)
-        v = v.reshape(1, 1, attn.n_kv_heads, -1).transpose(0, 2, 1, 3)
-        iq = idxr.rope(
-            idxr.q_layernorm(iqk[..., :idx_split].reshape(1, 1, idxr.n_heads, idxr.head_dim)).transpose(0, 2, 1, 3),
-            offset=off_arr,
-        ).astype(mx.float32)
-        raw_k = iqk[..., idx_split:].reshape(1, 1, 1, idxr.head_dim)
-        return h, inject, q, k, v, gate, iq, raw_k
+    if use_attn_pre_v11:
+        def pre_attn(hp, px, pinj, off_arr):
+            x, inject, h = HK.hc_mix(gra, hp, px, pinj)
+            q, k, v, gate, iq, raw_k = AK.attn_pre_v11(attn, attn.qkvi_proj(x), off_arr)
+            return h, inject, q, k, v, gate, iq, raw_k
+    else:
+        def pre_attn(hp, px, pinj, off_arr):
+            x, inject, h = HK.hc_mix(gra, hp, px, pinj)
+            q, k, v, iqk = mx.split(attn.qkvi_proj(x), attn._splits, axis=-1)
+            q, gate = mx.split(q.reshape(1, 1, attn.n_heads, -1), 2, axis=-1)
+            gate = gate.reshape(1, 1, -1)
+            q = attn.rope(attn.q_norm(q).transpose(0, 2, 1, 3), offset=off_arr)
+            k = attn.rope(attn.k_norm(k.reshape(1, 1, attn.n_kv_heads, -1)).transpose(0, 2, 1, 3),
+                          offset=off_arr)
+            v = v.reshape(1, 1, attn.n_kv_heads, -1).transpose(0, 2, 1, 3)
+            iq = idxr.rope(
+                idxr.q_layernorm(iqk[..., :idx_split].reshape(1, 1, idxr.n_heads, idxr.head_dim)).transpose(0, 2, 1, 3),
+                offset=off_arr,
+            ).astype(mx.float32)
+            raw_k = iqk[..., idx_split:].reshape(1, 1, 1, idxr.head_dim)
+            return h, inject, q, k, v, gate, iq, raw_k
 
     def pool_block(rows4, off_blk):
         pooled = rows4.astype(mx.float32).mean(axis=2).astype(rows4.dtype)  # [1, 1, 128]
@@ -1644,12 +1706,13 @@ def _fast2_forward(inner, ids, cache):
     h = mx.tile(inner.embed_tokens(ids), (1, 1, inner.hc))
     px, pinj = inner._zx, inner._zi
     # All attention layers share the same cache offset
-    off = fa_c[0].offset
+    fa_is_paged = getattr(fa_c, "_is_live_paged", False)
+    off = fa_c.offset if fa_is_paged else fa_c[0].offset
     off_arr = mx.array(off, mx.int32)
     n_new = off + 1
     need_blk = (n_new % 4 == 0)
     off_blk = mx.array(n_new - 4, mx.int32) if need_blk else None
-    use_tail = getattr(inner, "_use_kv_tail", False) and off >= _TAIL_MIN_CTX
+    use_tail = (not fa_is_paged) and getattr(inner, "_use_kv_tail", False) and off >= _TAIL_MIN_CTX
     for li, (layer, c) in enumerate(zip(inner.layers, cache)):
         if layer.ple is not None:
             if li in ple_prefetched:
@@ -1670,7 +1733,17 @@ def _fast2_forward(inner, ids, cache):
             kv_cache, idx_cache = c[0], c[1]
             h, inject, q, k, v, gate, iq, raw_k = pre_attn(h, px, pinj, off_arr)
             R = attn.indexer.compress_ratio
-            if use_tail and attn.sparse_attention:
+            if fa_is_paged:
+                kv_cache.update_and_fetch(k, v)
+                idx_cache.step_s1(raw_k, pool_block, off_blk)
+                kv_len = c.offset
+                nb = kv_len // R
+                top = AK.qsa_topk_paged(iq, c.arena.arena_idx, c.page_table, nb, c.base_blocks, idx_cache.values, attn.indexer.block_topk)
+                gated = AK.indexed_flash_decode_paged(
+                    q, c.arena.arena_k, c.arena.arena_v, c.page_table, gate, top,
+                    kv_len, c.base_len, kv_cache.keys, kv_cache.values, R,
+                )
+            elif use_tail and attn.sparse_attention:
                 tail = _ensure_tail(c, kv_cache, idx_cache, R)
                 pos = tail.length
                 tail.kv_k[..., pos : pos + 1, :] = k

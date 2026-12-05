@@ -68,6 +68,14 @@ struct Interns {
     PyObject* s_kw_base_len = nullptr;
     PyObject* s_compact_idx = nullptr;
     PyObject* s_step_s1 = nullptr;
+    PyObject* s_is_live_paged = nullptr;
+    PyObject* s_arena = nullptr;
+    PyObject* s_arena_k = nullptr;
+    PyObject* s_arena_v = nullptr;
+    PyObject* s_arena_idx = nullptr;
+    PyObject* s_page_table = nullptr;
+    PyObject* s_base_len = nullptr;
+    PyObject* s_base_blocks = nullptr;
     PyObject* py_one = nullptr;
     PyObject* kwnames_qsa = nullptr;
     PyObject* kwnames_qsa_s = nullptr;
@@ -96,6 +104,14 @@ struct Interns {
         if (!(s_kw_base_len = mk("base_len"))) return false;
         if (!(s_compact_idx = mk("_is_compact_idx"))) return false;
         if (!(s_step_s1 = mk("step_s1"))) return false;
+        if (!(s_is_live_paged = mk("_is_live_paged"))) return false;
+        if (!(s_arena = mk("arena"))) return false;
+        if (!(s_arena_k = mk("arena_k"))) return false;
+        if (!(s_arena_v = mk("arena_v"))) return false;
+        if (!(s_arena_idx = mk("arena_idx"))) return false;
+        if (!(s_page_table = mk("page_table"))) return false;
+        if (!(s_base_len = mk("base_len"))) return false;
+        if (!(s_base_blocks = mk("base_blocks"))) return false;
         if (!(py_one = PyLong_FromLong(1))) return false;
         if (!(kwnames_qsa = PyTuple_Pack(2, s_kw_idx_vals_tail, s_kw_base_blocks))) return false;
         if (!(kwnames_qsa_s = PyTuple_Pack(1, s_kw_idx_stride))) return false;
@@ -1023,6 +1039,9 @@ struct KVTailObj {
     PyObject* idx_v;
     PyObject* kv_cache;
     PyObject* idx_cache;
+    Py_ssize_t cached_bl;
+    PyObject* py_base_len;
+    PyObject* py_base_blocks;
 };
 
 static int kvtail_traverse(KVTailObj* self, visitproc visit, void* arg) {
@@ -1032,6 +1051,8 @@ static int kvtail_traverse(KVTailObj* self, visitproc visit, void* arg) {
     Py_VISIT(self->idx_v);
     Py_VISIT(self->kv_cache);
     Py_VISIT(self->idx_cache);
+    Py_VISIT(self->py_base_len);
+    Py_VISIT(self->py_base_blocks);
     return 0;
 }
 
@@ -1042,6 +1063,9 @@ static int kvtail_clear(KVTailObj* self) {
     Py_CLEAR(self->idx_v);
     Py_CLEAR(self->kv_cache);
     Py_CLEAR(self->idx_cache);
+    Py_CLEAR(self->py_base_len);
+    Py_CLEAR(self->py_base_blocks);
+    self->cached_bl = -1;
     return 0;
 }
 
@@ -1065,6 +1089,9 @@ static int kvtail_init(KVTailObj* self, PyObject* args, PyObject* /*kwds*/) {
     Py_XSETREF(self->idx_v, Py_XNewRef(iv));
     Py_XSETREF(self->kv_cache, Py_XNewRef(kc));
     Py_XSETREF(self->idx_cache, Py_XNewRef(ic));
+    self->cached_bl = -1;
+    Py_CLEAR(self->py_base_len);
+    Py_CLEAR(self->py_base_blocks);
     return 0;
 }
 
@@ -1173,6 +1200,8 @@ struct DecodeRunnerObj {
     PyObject* mx_depends;
     PyObject* qsa_topk;
     PyObject* indexed_flash_decode;
+    PyObject* qsa_topk_paged;
+    PyObject* indexed_flash_decode_paged;
     PyObject* flush_all_tails;
     PyObject* ensure_tail;
     PyObject* l_inject;
@@ -1196,6 +1225,7 @@ static int runner_traverse(DecodeRunnerObj* self, visitproc visit, void* arg) {
     Py_VISIT(self->final_fast); Py_VISIT(self->hc_mixer); Py_VISIT(self->zx); Py_VISIT(self->zi);
     Py_VISIT(self->mx_array); Py_VISIT(self->mx_int32); Py_VISIT(self->mx_depends);
     Py_VISIT(self->qsa_topk); Py_VISIT(self->indexed_flash_decode);
+    Py_VISIT(self->qsa_topk_paged); Py_VISIT(self->indexed_flash_decode_paged);
     Py_VISIT(self->flush_all_tails); Py_VISIT(self->ensure_tail); Py_VISIT(self->l_inject);
     return 0;
 }
@@ -1230,6 +1260,7 @@ static int runner_clear(DecodeRunnerObj* self) {
     Py_CLEAR(self->final_fast); Py_CLEAR(self->hc_mixer); Py_CLEAR(self->zx); Py_CLEAR(self->zi);
     Py_CLEAR(self->mx_array); Py_CLEAR(self->mx_int32); Py_CLEAR(self->mx_depends);
     Py_CLEAR(self->qsa_topk); Py_CLEAR(self->indexed_flash_decode);
+    Py_CLEAR(self->qsa_topk_paged); Py_CLEAR(self->indexed_flash_decode_paged);
     Py_CLEAR(self->flush_all_tails); Py_CLEAR(self->ensure_tail); Py_CLEAR(self->l_inject);
     return 0;
 }
@@ -1317,6 +1348,12 @@ static int runner_init(DecodeRunnerObj* self, PyObject* args, PyObject* /*kwds*/
     self->mx_depends = get_dict_req("mx_depends");
     self->qsa_topk = get_dict_req("qsa_topk");
     self->indexed_flash_decode = get_dict_req("indexed_flash_decode");
+    {
+        PyObject* qp = PyDict_GetItemString(globals_dict, "qsa_topk_paged");
+        if (qp && qp != Py_None) { Py_INCREF(qp); self->qsa_topk_paged = qp; }
+        PyObject* fp = PyDict_GetItemString(globals_dict, "indexed_flash_decode_paged");
+        if (fp && fp != Py_None) { Py_INCREF(fp); self->indexed_flash_decode_paged = fp; }
+    }
     self->flush_all_tails = get_dict_req("flush_all_tails");
     self->ensure_tail = get_dict_req("ensure_tail");
     self->l_inject = get_dict_req("l_inject");
@@ -1387,6 +1424,14 @@ static inline bool has_non_none_attr(PyObject* obj, PyObject* name) {
     PyObject* v = PyObject_GetAttr(obj, name);
     if (!v) { PyErr_Clear(); return false; }
     bool res = (v != Py_None);
+    Py_DECREF(v);
+    return res;
+}
+
+static inline bool has_true_attr(PyObject* obj, PyObject* name) {
+    PyObject* v = PyObject_GetAttr(obj, name);
+    if (!v) { PyErr_Clear(); return false; }
+    bool res = (PyObject_IsTrue(v) == 1);
     Py_DECREF(v);
     return res;
 }
@@ -1534,18 +1579,28 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
     PyRef pinj = PyRef::borrow(self->zi);
 
     // 4. Shared attention offset scalars
+    bool fa_is_paged = (self->qsa_topk_paged != nullptr &&
+                        self->indexed_flash_decode_paged != nullptr &&
+                        has_true_attr(fa_c, G.s_is_live_paged));
     Py_ssize_t off = 0;
     {
-        PyRef fa_caches(PyObject_GetAttr(fa_c, G.s_caches));
-        PyObject *kv0 = nullptr, *idx0 = nullptr;
-        if (!fa_caches || !seq_get2(fa_caches.p, &kv0, &idx0)) {
-            if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "CacheList.caches must have >= 2 entries");
-            return nullptr;
+        if (fa_is_paged) {
+            PyRef off_py(PyObject_GetAttr(fa_c, G.s_offset));
+            if (!off_py) return nullptr;
+            off = PyLong_AsSsize_t(off_py.p);
+            if (off == -1 && PyErr_Occurred()) return nullptr;
+        } else {
+            PyRef fa_caches(PyObject_GetAttr(fa_c, G.s_caches));
+            PyObject *kv0 = nullptr, *idx0 = nullptr;
+            if (!fa_caches || !seq_get2(fa_caches.p, &kv0, &idx0)) {
+                if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "CacheList.caches must have >= 2 entries");
+                return nullptr;
+            }
+            PyRef off_py(PyObject_GetAttr(kv0, G.s_offset));
+            if (!off_py) return nullptr;
+            off = PyLong_AsSsize_t(off_py.p);
+            if (off == -1 && PyErr_Occurred()) return nullptr;
         }
-        PyRef off_py(PyObject_GetAttr(kv0, G.s_offset));
-        if (!off_py) return nullptr;
-        off = PyLong_AsSsize_t(off_py.p);
-        if (off == -1 && PyErr_Occurred()) return nullptr;
     }
     PyRef off_py(PyLong_FromSsize_t(off));
     PyRef off_arr;
@@ -1563,7 +1618,7 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
         off_blk.reset(PyObject_Vectorcall(self->mx_array, a_args, 2, nullptr));
         if (!off_blk) return nullptr;
     }
-    bool use_tail = tail_enabled && (off >= self->tail_min_ctx);
+    bool use_tail = (!fa_is_paged) && tail_enabled && (off >= self->tail_min_ctx);
 
     // 5. Tight C++ 40-layer loop
     for (int li = 0; li < self->n_layers; ++li) {
@@ -1635,7 +1690,46 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
             PyObject* raw_k = PyTuple_GET_ITEM(pa_out.p, 7);
 
             PyRef gated;
-            if (use_tail && sl.sparse_attention) {
+            if (fa_is_paged) {
+                // v11 Zero-Copy Native Paged KV path directly in C++20 DecodeRunner!
+                PyRef kv_uf(PyObject_GetAttr(kv_cache, G.s_update_and_fetch));
+                if (!kv_uf) return nullptr;
+                PyObject* kv_a[2] = {k, v};
+                PyRef r1(PyObject_Vectorcall(kv_uf.p, kv_a, 2, nullptr));
+                if (!r1) return nullptr;
+
+                PyRef step_fn(PyObject_GetAttr(idx_cache, G.s_step_s1));
+                if (!step_fn) return nullptr;
+                PyObject* st_a[3] = {raw_k, sl.pool_block, need_blk ? off_blk.p : Py_None};
+                PyRef r2(PyObject_Vectorcall(step_fn.p, st_a, 3, nullptr));
+                if (!r2) return nullptr;
+
+                PyRef arena(PyObject_GetAttr(c, G.s_arena));
+                PyRef pt(PyObject_GetAttr(c, G.s_page_table));
+                PyRef base_len_py(PyObject_GetAttr(c, G.s_base_len));
+                PyRef base_blks_py(PyObject_GetAttr(c, G.s_base_blocks));
+                PyRef kv_len_py(PyObject_GetAttr(c, G.s_offset));
+                if (!arena || !pt || !base_len_py || !base_blks_py || !kv_len_py) return nullptr;
+                PyRef ak(PyObject_GetAttr(arena.p, G.s_arena_k));
+                PyRef av(PyObject_GetAttr(arena.p, G.s_arena_v));
+                PyRef aidx(PyObject_GetAttr(arena.p, G.s_arena_idx));
+                PyRef t_k(PyObject_GetAttr(kv_cache, G.s_keys));
+                PyRef t_v(PyObject_GetAttr(kv_cache, G.s_values));
+                PyRef t_iv(PyObject_GetAttr(idx_cache, G.s_values));
+                if (!ak || !av || !aidx || !t_k || !t_v || !t_iv) return nullptr;
+
+                Py_ssize_t kv_len = PyLong_AsSsize_t(kv_len_py.p);
+                if (kv_len == -1 && PyErr_Occurred()) return nullptr;
+                PyRef nb_py(PyLong_FromSsize_t(kv_len / sl.R));
+                PyObject* top_args[7] = {iq, aidx.p, pt.p, nb_py.p, base_blks_py.p, t_iv.p, sl.py_block_topk};
+                PyRef top(PyObject_Vectorcall(self->qsa_topk_paged, top_args, 7, nullptr));
+                if (!top) return nullptr;
+
+                PyObject* fl_args[11] = {q, ak.p, av.p, pt.p, gate, top.p, kv_len_py.p,
+                                         base_len_py.p, t_k.p, t_v.p, sl.py_R};
+                gated.reset(PyObject_Vectorcall(self->indexed_flash_decode_paged, fl_args, 11, nullptr));
+                if (!gated) return nullptr;
+            } else if (use_tail && sl.sparse_attention) {
                 // Fast C-level KVTail check (hits 99.6% of steps without calling Python _ensure_tail!)
                 PyRef tail_ref(PyObject_GetAttr(c, G.s_kv_tail));
                 if (!tail_ref) PyErr_Clear();
@@ -1690,16 +1784,20 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
                 if (!idx_vals || !kv_keys || !kv_vals) return nullptr;
 
                 PyRef nb_py(PyLong_FromSsize_t(kv_len / sl.R));
-                PyRef bb_py(PyLong_FromSsize_t(tail->base_len / sl.R));
+                if (tail->cached_bl != tail->base_len || !tail->py_base_len || !tail->py_base_blocks) {
+                    Py_XSETREF(tail->py_base_len, PyLong_FromSsize_t(tail->base_len));
+                    Py_XSETREF(tail->py_base_blocks, PyLong_FromSsize_t(tail->base_len / sl.R));
+                    if (!tail->py_base_len || !tail->py_base_blocks) return nullptr;
+                    tail->cached_bl = tail->base_len;
+                }
                 PyObject* stride_py = tail->compact_idx ? G.py_one : sl.py_R;
                 PyObject* top_args[8] = {iq, idx_vals.p, nb_py.p, sl.py_block_topk, sl.py_R,
-                                         tail->idx_v, bb_py.p, stride_py};
+                                         tail->idx_v, tail->py_base_blocks, stride_py};
                 PyRef top(PyObject_Vectorcall(self->qsa_topk, top_args, 5, G.kwnames_qsa_tail_s));
                 if (!top) return nullptr;
 
-                PyRef bl_py(PyLong_FromSsize_t(tail->base_len));
                 PyObject* fl_args[10] = {q, kv_keys.p, kv_vals.p, gate, top.p, kv_len_py.p, sl.py_R,
-                                         tail->kv_k, tail->kv_v, bl_py.p};
+                                         tail->kv_k, tail->kv_v, tail->py_base_len};
                 gated.reset(PyObject_Vectorcall(self->indexed_flash_decode, fl_args, 7, G.kwnames_flash));
                 if (!gated) return nullptr;
             } else {
