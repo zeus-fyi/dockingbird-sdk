@@ -19968,9 +19968,9 @@ Or:
 
 ```text
 The service file has a key Dockingbird doesn't know. Its keys are program,
-checkout, commit, timeout_s, argv, uses, a [call] table with python, module
-and function, and an [arguments.NAME] table for each argument, with type,
-minimum, maximum, choices and max_chars.
+checkout, commit, timeout_s, parallel, argv, uses, a [call] table with
+python, module and function, and an [arguments.NAME] table for each
+argument, with type, minimum, maximum, choices and max_chars.
 Fix it in the service file, then run this again.
 ```
 
@@ -20003,6 +20003,14 @@ Or:
 ```text
 The service file's timeout_s must be the program's time limit in whole
 seconds, from one up to {count}.
+Fix it in the service file, then run this again.
+```
+
+Or:
+
+```text
+The service file's parallel must be how many of its requests may run at
+once, a whole number from one up to {count}.
 Fix it in the service file, then run this again.
 ```
 
@@ -20129,10 +20137,17 @@ Exit status: 0 (done).
 
 ### SERVE_READY
 
-When: `dockingbird serve NAME` serves the program you connected with `dockingbird connect NAME --service FILE`. Each request an agent makes runs here, as you, one at a time, with only the words the service file declares, while this terminal stays open. Press Ctrl-C to stop: a request then waits until you serve it again, and `dockingbird status` says so. With `--once` it runs the request waiting now, if there is one, and stops.
+When: `dockingbird serve NAME` serves the program you connected with `dockingbird connect NAME --service FILE`. Each request an agent makes runs here, as you, one at a time (up to as many at once as the service file's `parallel` names, which the line then says), with only the words the service file declares, while this terminal stays open. Press Ctrl-C to stop: a request then waits until you serve it again, and `dockingbird status` says so. With `--once` it runs the request waiting now, if there is one, and stops.
 
 ```text
 Serving {name}: agents' requests to it run here, as you, one at a time.
+Ctrl-C stops it.
+```
+
+Or:
+
+```text
+Serving {name}: agents' requests to it run here, as you, up to {count} at a time.
 Ctrl-C stops it.
 ```
 

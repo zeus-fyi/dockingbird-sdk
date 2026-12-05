@@ -149,6 +149,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 
 - [Operator guide](docs/operator-guide.md): The long form of the Dockingbird docs, one section per topic, from install and sync to the fleet, configs, files and egress.
 - [Stable releases](docs/stable-notes/README.md): What a stable Dockingbird release is and where each promoted version's notes live.
+- [Stable release v0.15.72](docs/stable-notes/v0.15.72.md): Customer release notes for Dockingbird stable version v0.15.72.
 - [Stable release v0.15.71](docs/stable-notes/v0.15.71.md): Customer release notes for Dockingbird stable version v0.15.71.
 - [Stable release v0.15.60](docs/stable-notes/v0.15.60.md): Customer release notes for Dockingbird stable version v0.15.60.
 - [Next release, draft](docs/release-notes/next.md): The draft notes of the next Dockingbird release, written as its changes land.
