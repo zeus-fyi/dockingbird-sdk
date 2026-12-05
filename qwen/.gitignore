@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.so
+*.dylib
+*.o
+*.safetensors
+*.npy
+*.npz
+logs/
+bench/
+fable_work/
+Qwen4-*/
+qwen4_reference_tokenizer/
+.DS_Store
