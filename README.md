@@ -78,11 +78,11 @@ Dockingbird needs four tools and a license key. [Prerequisites](docs/getting-sta
 - Docker Desktop, which includes the buildx plugin. Docker Engine on Linux needs Docker's `docker-buildx-plugin` package.
 - [uv](https://docs.astral.sh/uv/). On a Mac, `brew install uv` installs it.
 - git at `/usr/bin/git`.
-- A license key from your purchase email, or no key and a trial.
+- A license key after you sign up with email.
 
 ## Install
 
-On a Mac, copy the key from your purchase email, then run this line.
+On a Mac, copy the key from your sign up email, then run this line.
 It hands the key to uv as the index's password, so the key never reaches your shell history or a command line.
 
 ```bash
