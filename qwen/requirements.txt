@@ -1,0 +1,12 @@
+# Apple Silicon (macOS >= 14.0 arm64, Python >= 3.11) runtime dependencies
+# for Qwen4-35B-A3B MLX kernels.
+#
+# Note: Qwen4 MoE (`qwen4_moe` -> `qwen4_exp`) support comes from mlx-lm PR #2140
+# (https://github.com/ml-explore/mlx-lm/pull/2140), pinned by full 40-char SHA so
+# both `pip` and `uv` can fetch it reliably while PR #2140 is open. Re-pin to a
+# released mlx-lm version once PR #2140 merges.
+mlx>=0.32.5
+mlx-lm @ git+https://github.com/ml-explore/mlx-lm.git@7b35ab57159442082a64f0a8282ea61b4940cd17
+numpy>=2.0.0
+huggingface_hub>=0.26.0
+tiktoken>=0.8.0

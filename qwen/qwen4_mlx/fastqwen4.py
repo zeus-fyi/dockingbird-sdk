@@ -1,0 +1,1077 @@
+"""Inference speedups for Qwen4-35B-A3B (mlx-lm `qwen4_exp`) on Apple Silicon.
+
+Portions of the layer-glue methods adapt `mlx_lm.models.qwen4_exp.layers`
+(Copyright (c) 2026 Apple Inc., MIT License; see `qwen/NOTICE`).
+
+All changes are applied after `mlx_lm.load` and keep the checkpoint format untouched:
+
+  fp16     cast every bf16 tensor (quant scales/biases, norms) to float16, the M1/M2-native
+           half type; A_log/dt_bias and the router go to float32 (they are used in fp32).
+  fuse     merge 8-bit projections that read the same input into one quantized matmul
+           (exact: affine quantization is per output row): DeltaNet qkv|z|b|a,
+           attention q|k|v|indexer, shared-expert gate|up; router|shared_expert_gate.
+  compile  mx.compile the decode step (S == 1) of each layer: the whole DeltaNet layer
+           (state in, state out), and the pre/post-attention parts of attention layers.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import os
+import warnings
+from functools import partial
+from pathlib import Path
+
+import mlx.core as mx
+import mlx.nn as nn
+
+from mlx_lm.layers.recurrent import gated_delta_update, normalize_qk
+from mlx_lm.models.qwen4_exp import layers as L
+
+
+def _load_native_checked():
+    if os.environ.get("FASTQWEN4_NATIVE", "1") == "0":
+        return None
+    try:
+        from . import _qwen4_native as mod  # type: ignore
+    except Exception:
+        return None
+    src = Path(__file__).resolve().parent / "native" / "qwen4_native.cpp"
+    built_sha = getattr(mod, "SRC_SHA", None)
+    if src.exists() and built_sha:
+        cur_sha = hashlib.sha256(src.read_bytes()).hexdigest()[:16]
+        if cur_sha != built_sha:
+            warnings.warn(
+                f"_qwen4_native binary is stale (built={built_sha}, src={cur_sha}); "
+                "rebuild with `python qwen4_mlx/native/build.py`. Falling back to Python path.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return None
+    return mod
+
+
+_NATIVE = _load_native_checked()
+
+# Batch mode (`FASTQWEN4_BATCH=1`) uses BatchKVCache.merge/left-padding which is incompatible
+# with single-stream KV-tail and block-end pooling; disable fast decode safely in batch mode.
+DISABLE_FAST_DECODE = os.environ.get("FASTQWEN4_BATCH", "0") == "1"
+
+# ---------------------------------------------------------------------------------- fp16
+
+
+def to_fp16(model: nn.Module) -> None:
+    fp32_names = ("A_log", "dt_bias")
+
+    def cast(path, x):
+        if not isinstance(x, mx.array) or x.dtype != mx.bfloat16:
+            return x
+        leaf = path.rsplit(".", 1)[-1]
+        if leaf in fp32_names or path.endswith("mlp.gate.weight"):
+            return x.astype(mx.float32)
+        return x.astype(mx.float16)
+
+    from mlx.utils import tree_flatten, tree_unflatten
+
+    flat = [(k, cast(k, v)) for k, v in tree_flatten(model.parameters())]
+    model.update(tree_unflatten(flat))
+    mx.eval(model.parameters())
+
+
+# ---------------------------------------------------------------------------------- fuse
+
+
+def _cat_qlinear(mods: list[nn.QuantizedLinear]) -> nn.QuantizedLinear:
+    m0 = mods[0]
+    assert all(isinstance(m, nn.QuantizedLinear) for m in mods)
+    assert all((m.bits, m.group_size, m.mode) == (m0.bits, m0.group_size, m0.mode) for m in mods)
+    assert all("bias" not in m for m in mods)
+    out = nn.QuantizedLinear.__new__(nn.QuantizedLinear)
+    nn.Module.__init__(out)
+    out.group_size, out.bits, out.mode = m0.group_size, m0.bits, m0.mode
+    out.weight = mx.concatenate([m.weight for m in mods], axis=0)
+    out.scales = mx.concatenate([m.scales for m in mods], axis=0)
+    if m0.get("biases") is not None:
+        out.biases = mx.concatenate([m.biases for m in mods], axis=0)
+    out.freeze()
+    return out
+
+
+def _out_dim(m) -> int:
+    return m.scales.shape[0] if isinstance(m, nn.QuantizedLinear) else m.weight.shape[0]
+
+
+def fuse(model: nn.Module, *, router_fp16: bool = False) -> None:
+    for layer in model.layers:
+        if layer.layer_type == "linear_attention":
+            d = layer.linear_attn
+            parts = [d.in_proj_qkv, d.in_proj_z, d.in_proj_b, d.in_proj_a]
+            object.__setattr__(d, "_splits", _splits(parts))
+            d.in_proj_fused = _cat_qlinear(parts)
+            del d.in_proj_qkv, d.in_proj_z, d.in_proj_b, d.in_proj_a
+        else:
+            a = layer.self_attn
+            parts = [a.q_proj, a.k_proj, a.v_proj, a.indexer.index_qk_proj]
+            object.__setattr__(a, "_splits", _splits(parts))
+            a.qkvi_proj = _cat_qlinear(parts)
+            del a.q_proj, a.k_proj, a.v_proj
+            del a.indexer.index_qk_proj
+        moe = layer.mlp
+        se = moe.shared_expert
+        object.__setattr__(se, "_split", _out_dim(se.gate_proj))
+        se.gate_up_proj = _cat_qlinear([se.gate_proj, se.up_proj])
+        del se.gate_proj, se.up_proj
+        # Router (256) + shared expert gate (1), both unquantized (origin bf16 -> fp16 exact).
+        g, sg = moe.gate, moe.shared_expert_gate
+        assert not isinstance(g, nn.QuantizedLinear) and not isinstance(sg, nn.QuantizedLinear)
+        rdtype = mx.float16 if router_fp16 else mx.float32
+        moe.router_fused = nn.Linear(g.weight.shape[1], g.weight.shape[0] + 1, bias=False)
+        moe.router_fused.weight = mx.concatenate(
+            [g.weight.astype(rdtype), sg.weight.astype(rdtype)], axis=0)
+        del moe.gate, moe.shared_expert_gate
+    mx.eval(model.parameters())
+    _patch_fused_calls()
+
+
+def _splits(parts) -> list[int]:
+    out, acc = [], 0
+    for p in parts[:-1]:
+        acc += _out_dim(p)
+        out.append(acc)
+    return out
+
+
+# Set by speculative.py during a verification forward: maps id(cache) -> captured
+# per-token conv inputs and recurrent states so the cache can be rolled back exactly.
+CAPTURE = None
+
+
+def _deltanet_call(self, x, mask=None, cache=None):
+    B, S, _ = x.shape
+    proj = self.in_proj_fused(x)
+    mixed_qkv, z, b, a = mx.split(proj, self._splits, axis=-1)
+    z = z.reshape(B, S, self.n_v, self.dv)
+    conv_state = (
+        cache[0] if (cache is not None and cache[0] is not None)
+        else mx.zeros((B, self.conv_kernel_size - 1, self.conv_dim), dtype=x.dtype)
+    )
+    if mask is not None:
+        mixed_qkv = mx.where(mask[..., None], mixed_qkv, 0)
+    conv_input = mx.concatenate([conv_state, mixed_qkv], axis=1)
+    if cache is not None:
+        cache[0] = L._keep_last(conv_input, n=self.conv_kernel_size - 1, lengths=cache.lengths)
+    conv_out = nn.silu(self.conv1d(conv_input))
+    q, k, v = mx.split(conv_out, [self.key_dim, 2 * self.key_dim], axis=-1)
+    q = q.reshape(B, S, self.n_k, self.dk)
+    k = k.reshape(B, S, self.n_k, self.dk)
+    v = v.reshape(B, S, self.n_v, self.dv)
+    q, k = normalize_qk(q, k, inv_scale=self.dk**-0.5, eps=1e-6)
+    state = cache[1] if cache is not None else None
+    if CAPTURE is not None and cache is not None and mask is None and B == 1:
+        from . import speculative
+
+        out, states = speculative.gated_delta_all_states(
+            q, k, v, a=a, b=b, A_log=self.A_log, dt_bias=self.dt_bias, state=state)
+        CAPTURE[id(cache)] = {"conv_full": conv_input, "states": states,
+                              "K": self.conv_kernel_size}
+        state = states[-1][None]
+    else:
+        out, state = gated_delta_update(q, k, v, a=a, b=b, A_log=self.A_log, dt_bias=self.dt_bias,
+                                        state=state, mask=mask, use_kernel=True)
+    if cache is not None:
+        cache[1] = state
+        cache.advance(S)
+    return self.out_proj(self.norm(out, gate=z).reshape(B, S, -1))
+
+
+def _shared_mlp_call(self, x):
+    gu = self.gate_up_proj(x)
+    return self.down_proj(_fused_swiglu(gu[..., : self._split], gu[..., self._split :]))
+
+
+def _moe_call(self, x):
+    rw = self.router_fused.weight
+    logits_all = mx.matmul(x.astype(mx.float32),
+                           (rw if rw.dtype == mx.float32 else rw.astype(mx.float32)).T)
+    logits, sg = logits_all[..., :-1], logits_all[..., -1:]
+    idx = mx.argpartition(-logits, self.top_k - 1, axis=-1)[..., : self.top_k]
+    w = mx.softmax(mx.take_along_axis(logits, idx, axis=-1), axis=-1)
+    out = (self.switch_mlp(x, idx) * w[..., None]).sum(axis=-2).astype(x.dtype)
+    return out + mx.sigmoid(sg).astype(x.dtype) * self.shared_expert(x)
+
+
+class _PreQK:
+    """Stands in for indexer.index_qk_proj: returns the slice computed by the fused proj."""
+
+    def __init__(self):
+        self.value = None
+
+    def __call__(self, x):
+        v, self.value = self.value, None
+        return v
+
+
+def _attn_call(self, x, mask=None, cache=None):
+    B, S, _ = x.shape
+    kv_cache, idx_cache = (cache[0], cache[1]) if cache is not None else (None, None)
+    offset = kv_cache.offset if kv_cache is not None else 0
+    q, k, v, iqk = mx.split(self.qkvi_proj(x), self._splits, axis=-1)
+    q, gate = mx.split(q.reshape(B, S, self.n_heads, -1), 2, axis=-1)
+    gate = gate.reshape(B, S, -1)
+    q = self.q_norm(q).transpose(0, 2, 1, 3)
+    k = self.k_norm(k.reshape(B, S, self.n_kv_heads, -1)).transpose(0, 2, 1, 3)
+    v = v.reshape(B, S, self.n_kv_heads, -1).transpose(0, 2, 1, 3)
+    q, k = self.rope(q, offset=offset), self.rope(k, offset=offset)
+    if kv_cache is not None:
+        k, v = kv_cache.update_and_fetch(k, v)
+    self.indexer._pre.value = iqk
+    selection = self.indexer(x, idx_cache)
+    kv_len = k.shape[2]
+    sparse = (selection is not None and self.sparse_attention and not self.training
+              and (S == 1 or (B == 1 and kv_len >= self._min_context(q, k, v))))
+    if sparse:
+        keys, values = (kv_cache.keys, kv_cache.values) if kv_cache is not None else (k, v)
+        out = self._sparse_attention(q, keys, values, *selection)
+    else:
+        if selection is not None:
+            mask = L._key_mask(*selection, kv_len)
+        elif kv_cache is not None:
+            kv_cache.keys = mx.depends(kv_cache.keys, (idx_cache.keys, idx_cache.values))
+        from mlx_lm.layers.attention import scaled_dot_product_attention
+        out = scaled_dot_product_attention(q, k, v, cache=kv_cache, scale=self.scale, mask=mask)
+    out = out.transpose(0, 2, 1, 3).reshape(B, S, -1)
+    return self.o_proj(out * mx.sigmoid(gate))
+
+
+@partial(mx.compile, shapeless=True)
+def _fused_inject_4d(hyper, x, inject):
+    return hyper + x * inject
+
+
+def _fused_inject(hyper, x, inject):
+    B, S, D = x.shape
+    return _fused_inject_4d(hyper.reshape(B, S, -1, D), x[:, :, None, :], inject[:, :, :, None]).reshape(B, S, -1)
+
+
+@partial(mx.compile, shapeless=True)
+def _fused_swiglu(g, u):
+    return nn.silu(g) * u
+
+
+@partial(mx.compile, shapeless=True)
+def _fused_gr_mix_4d(up, normed):
+    return (mx.sigmoid(up) * normed).mean(axis=-2)
+
+
+@partial(mx.compile, shapeless=True)
+def _fused_gr_down_act(d_main, d_tail, inv_hc):
+    return nn.silu(d_main * inv_hc), 2.0 * mx.sigmoid(d_tail * inv_hc)
+
+
+@partial(mx.compile, shapeless=True)
+def _fused_rms_gated_sigmoid(x, w, gate, eps: float):
+    out = mx.fast.rms_norm(x, w, eps=eps)
+    return (out * mx.sigmoid(gate.astype(mx.float32))).astype(x.dtype)
+
+
+@partial(mx.compile, shapeless=True)
+def _fused_rms_gated_silu(x, w, gate, eps: float):
+    out = mx.fast.rms_norm(x, w, eps=eps)
+    return (out * nn.silu(gate.astype(mx.float32))).astype(x.dtype)
+
+
+def _gr_call_fast(self, hyper):
+    normed = self.hc_norm(hyper)
+    down = self.input_mix_weight_down(normed)
+    inv_hc = mx.array(1.0 / self.hc, dtype=down.dtype)
+    n4 = normed.reshape(*normed.shape[:-1], self.hc, self.d)
+    if not self.use_combine:
+        w = nn.silu(down * inv_hc)
+        up = self.input_mix_weight_up(w)
+        return _fused_gr_mix_4d(up.reshape(*up.shape[:-1], self.hc, self.d), n4)
+    w, inject = _fused_gr_down_act(down[..., : self.lowrank], down[..., self.lowrank :], inv_hc)
+    up = self.input_mix_weight_up(w)
+    if getattr(self, "_up_reordered", False):
+        up4 = up.reshape(*up.shape[:-1], self.d, self.hc).swapaxes(-1, -2)
+    else:
+        up4 = up.reshape(*up.shape[:-1], self.hc, self.d)
+    mixed = _fused_gr_mix_4d(up4, n4)
+    return mixed, inject
+
+
+def _rms_gated_call_fast(self, x, gate):
+    if self.activation == "sigmoid":
+        return _fused_rms_gated_sigmoid(x, self.weight, gate, self.eps)
+    return _fused_rms_gated_silu(x, self.weight, gate, self.eps)
+
+
+_ORIG_INDEXER_CALL = L.QSAIndexer.__call__
+
+
+def _patch_fused_calls():
+    from .kernels import attn_kernel as AK
+
+    L.GatedDeltaNet.__call__ = _deltanet_call
+    L.MLP.__call__ = _shared_mlp_call
+    L.SparseMoeBlock.__call__ = _moe_call
+    L.Attention.__call__ = _attn_call
+    L.GatedResidual.__call__ = _gr_call_fast
+    L.RMSNormGated.__call__ = _rms_gated_call_fast
+    L._inject = _fused_inject
+
+    def indexer_call(self, x, cache=None):
+        if not hasattr(self, "_pre"):
+            raise RuntimeError("fused indexer without _pre")
+        B, S, _ = x.shape
+        if (cache is not None and B == 1 and S >= 2 and x.dtype == mx.float16
+                and getattr(cache, "left_padding", None) is None
+                and self.n_heads == 4 and self.head_dim == 128 and self.block_topk == 512):
+            r = self.compress_ratio
+            qk = self.index_qk_proj(x)
+            split = self.n_heads * self.head_dim
+            q = qk[..., :split].reshape(1, S, self.n_heads, self.head_dim)
+            raw_k = qk[..., split:].reshape(1, S, self.head_dim)
+            offset = cache.offset
+            raw_k = self._update_cache(raw_k, cache, None)
+            kv_len = raw_k.shape[1]
+            if kv_len <= self.token_budget:
+                return None
+            n_blocks = kv_len // r
+            q = self.rope(self.q_layernorm(q).transpose(0, 2, 1, 3), offset=offset)
+            n_complete = ((offset + 1 + mx.arange(S)) // r)[None]
+            best, ids = AK.qsa_prefill_topk(q, cache.values, n_blocks, n_complete, self.block_topk, r)
+            ids = mx.concatenate([ids, n_complete[..., None]], axis=-1)
+            tok = (ids[..., None] * r + mx.arange(r)).reshape(1, S, -1)
+            picked = mx.concatenate([best > -mx.inf, mx.ones((1, S, 1), mx.bool_)], axis=-1)
+            valid = mx.repeat(picked, r, axis=-1) & (tok <= mx.arange(kv_len - S, kv_len)[:, None])
+            return mx.minimum(tok, kv_len - 1), mx.stop_gradient(valid)
+        return _ORIG_INDEXER_CALL(self, x, cache)
+
+    L.QSAIndexer.__call__ = indexer_call
+
+
+def _install_pre(model):
+    for layer in model.layers:
+        if layer.layer_type != "linear_attention":
+            pre = _PreQK()
+            # Plain attribute (not a Module/array): not a parameter.
+            object.__setattr__(layer.self_attn.indexer, "_pre", pre)
+            object.__setattr__(layer.self_attn.indexer, "index_qk_proj", pre)
+
+
+# ------------------------------------------------------------------------- experts q8
+
+
+def _repack_to8(w, s, b, bits, gs):
+    """Lossless: the same integer codes, scales and biases, in an 8-bit container.
+    MLX's 8-bit (q)mv/gather kernels are much faster than its 6-bit ones on M2."""
+    wf = mx.dequantize(w, s, b, group_size=gs, bits=bits).astype(mx.float32)
+    shp = wf.shape
+    wf = wf.reshape(*shp[:-1], shp[-1] // gs, gs)
+    sf, bf = s.astype(mx.float32)[..., None], b.astype(mx.float32)[..., None]
+    q = mx.where(sf == 0, 0, mx.round((wf - bf) / mx.where(sf == 0, 1, sf)))
+    q = mx.clip(q, 0, 2**bits - 1).astype(mx.uint8).reshape(shp)
+    return q.view(mx.uint32)
+
+
+def _check_same(w, s, b, bits, gs, w8):
+    d0 = mx.dequantize(w[:1], s[:1], b[:1], group_size=gs, bits=bits)
+    d1 = mx.dequantize(w8[:1], s[:1], b[:1], group_size=gs, bits=8)
+    assert mx.array_equal(d0, d1).item(), "q8 repack not exact"
+
+
+def fuse_routed_gate_up(model: nn.Module) -> None:
+    """Fuse routed experts' gate_proj and up_proj in their native quantization (e.g., 6-bit)
+    without repacking to 8-bit. Saves 7.5 GiB RAM, ~10s load time, and speeds up decode,
+    speculative verify (S=16), and prefill (S=2048)."""
+    for layer in model.layers:
+        sw = layer.mlp.switch_mlp
+        if not hasattr(sw, "up_proj"):
+            continue
+        g, u = sw.gate_proj, sw.up_proj
+        assert (g.bits, g.group_size) == (u.bits, u.group_size)
+        g.weight = mx.concatenate([g.weight, u.weight], axis=1)
+        g.scales = mx.concatenate([g.scales, u.scales], axis=1)
+        g.biases = mx.concatenate([g.biases, u.biases], axis=1)
+        object.__setattr__(sw, "_hidden", u.scales.shape[1])
+        del sw.up_proj
+        mx.eval(g.parameters())
+    from mlx_lm.layers.moe import SwitchGLU
+    SwitchGLU.__call__ = _switch_glu_fused
+    mx.clear_cache()
+
+
+def experts_q8(model: nn.Module, *, fuse_gate_up: bool = True, lm_head: bool = False) -> None:
+    """Repack 6-bit routed experts (and the 6-bit lm_head) into 8-bit containers, exactly;
+    optionally merge each expert's gate and up projections into one gather matmul."""
+    for layer in model.layers:
+        sw = layer.mlp.switch_mlp
+        for name in ("gate_proj", "up_proj", "down_proj"):
+            p = getattr(sw, name)
+            if p.bits == 8:
+                continue
+            # one expert slice at a time keeps the fp32 temporaries small
+            w8 = mx.concatenate([
+                _repack_to8(p.weight[e:e + 32], p.scales[e:e + 32], p.biases[e:e + 32],
+                            p.bits, p.group_size)
+                for e in range(0, p.weight.shape[0], 32)])
+            mx.eval(w8)
+            _check_same(p.weight, p.scales, p.biases, p.bits, p.group_size, w8)
+            p.weight, p.bits = w8, 8
+            mx.clear_cache()
+        if fuse_gate_up:
+            g, u = sw.gate_proj, sw.up_proj
+            assert (g.bits, g.group_size) == (u.bits, u.group_size)
+            g.weight = mx.concatenate([g.weight, u.weight], axis=1)
+            g.scales = mx.concatenate([g.scales, u.scales], axis=1)
+            g.biases = mx.concatenate([g.biases, u.biases], axis=1)
+            object.__setattr__(sw, "_hidden", u.scales.shape[1])
+            del sw.up_proj
+            mx.eval(g.parameters())
+    if lm_head and isinstance(getattr(model, "lm_head", None), nn.QuantizedLinear):
+        p = model.lm_head
+        if p.bits != 8:
+            w8 = _repack_to8(p.weight, p.scales, p.biases, p.bits, p.group_size)
+            mx.eval(w8)
+            _check_same(p.weight, p.scales, p.biases, p.bits, p.group_size, w8)
+            p.weight, p.bits = w8, 8
+    if fuse_gate_up:
+        from mlx_lm.layers.moe import SwitchGLU
+        SwitchGLU.__call__ = _switch_glu_fused
+    mx.clear_cache()
+
+
+def _switch_glu_fused(self, x, indices):
+    from mlx_lm.layers.moe import _gather_sort, _scatter_unsort
+    x = mx.expand_dims(x, (-2, -3))
+    indices = mx.stop_gradient(indices)
+    do_sort = indices.size >= 64
+    idx, inv_order = indices, None
+    if do_sort:
+        x, idx, inv_order = _gather_sort(x, indices)
+    gu = self.gate_proj(x, idx, sorted_indices=do_sort)
+    x = self.down_proj(_fused_swiglu(gu[..., : self._hidden], gu[..., self._hidden :]),
+                       idx, sorted_indices=do_sort)
+    if do_sort:
+        x = _scatter_unsort(x, inv_order, indices.shape)
+    return x.squeeze(-2)
+
+
+def merge_shared_expert(model: nn.Module) -> None:
+    """Append the (8-bit) shared expert to the (8-bit-container) routed experts as expert
+    E, so one gather matmul pair runs the 8 routed + shared expert; its sigmoid gate
+    becomes its weight in the same fp32 weighted sum."""
+    for layer in model.layers:
+        moe, sw = layer.mlp, layer.mlp.switch_mlp
+        se = moe.shared_expert
+        gu, dn = sw.gate_proj, sw.down_proj
+        sgu, sdn = se.gate_up_proj, se.down_proj
+        assert gu.bits == sgu.bits == dn.bits == sdn.bits == 8
+        assert gu.group_size == sgu.group_size and dn.group_size == sdn.group_size
+        assert gu.weight.shape[1:] == sgu.weight.shape and dn.weight.shape[1:] == sdn.weight.shape
+        for dst, src in ((gu, sgu), (dn, sdn)):
+            dst.weight = mx.concatenate([dst.weight, src.weight[None]], axis=0)
+            dst.scales = mx.concatenate([dst.scales, src.scales[None]], axis=0)
+            dst.biases = mx.concatenate([dst.biases, src.biases[None]], axis=0)
+        object.__setattr__(moe, "_shared_idx", gu.weight.shape[0] - 1)
+        del moe.shared_expert
+        mx.eval(gu.parameters(), dn.parameters())
+        mx.clear_cache()
+    L.SparseMoeBlock.__call__ = _moe_merged_call
+
+
+def _moe_merged_call(self, x):
+    logits_all = self.router_fused(x.astype(mx.float32))
+    logits, sg = logits_all[..., :-1], logits_all[..., -1:]
+    idx = mx.argpartition(-logits, self.top_k - 1, axis=-1)[..., : self.top_k]
+    w = mx.softmax(mx.take_along_axis(logits, idx, axis=-1), axis=-1)
+    shared = mx.full((*idx.shape[:-1], 1), self._shared_idx, dtype=idx.dtype)
+    idx = mx.concatenate([idx, shared], axis=-1)
+    w = mx.concatenate([w, mx.sigmoid(sg)], axis=-1)
+    return (self.switch_mlp(x, idx) * w[..., None]).sum(axis=-2).astype(x.dtype)
+
+
+# ------------------------------------------------------------------------------- compile
+
+
+def compile_decode(model: nn.Module, use_kernel: bool = False) -> None:
+    """Compile each layer's S == 1 step. Prefill and batched/padded decode use the
+    eager path unchanged."""
+    for layer in model.layers:
+        object.__setattr__(layer, "_fast", _make_fast_layer(layer, use_kernel))
+    L.DecoderLayer.__call__ = _layer_call
+
+
+def _make_fast_layer(layer, use_kernel=False):
+    hc_a, hc_m, moe = layer.attn_hyper_connection, layer.mlp_hyper_connection, layer.mlp
+    if use_kernel:
+        from .kernels import hcmix_kernel as K
+        _a, _m = hc_a, hc_m
+        hc_a = lambda h: K.hc_mix(_a, h)  # noqa: E731
+        hc_m = lambda h: K.hc_mix(_m, h)  # noqa: E731
+
+    def tail(h, x, inject):
+        h = L._inject(h, x, inject)
+        x, inject = hc_m(h)
+        return L._inject(h, moe(x), inject)
+
+    if layer.layer_type == "linear_attention":
+        d = layer.linear_attn
+
+        def step(h, conv_state, ssm_state):
+            x, inject = hc_a(h)
+            B, S = 1, 1
+            mixed_qkv, z, b, a = mx.split(d.in_proj_fused(x), d._splits, axis=-1)
+            z = z.reshape(B, S, d.n_v, d.dv)
+            conv_input = mx.concatenate([conv_state, mixed_qkv], axis=1)
+            new_conv = conv_input[:, 1:]
+            conv_out = nn.silu(d.conv1d(conv_input))
+            q, k, v = mx.split(conv_out, [d.key_dim, 2 * d.key_dim], axis=-1)
+            q = q.reshape(B, S, d.n_k, d.dk)
+            k = k.reshape(B, S, d.n_k, d.dk)
+            v = v.reshape(B, S, d.n_v, d.dv)
+            q, k = normalize_qk(q, k, inv_scale=d.dk**-0.5, eps=1e-6)
+            out, new_state = gated_delta_update(q, k, v, a=a, b=b, A_log=d.A_log,
+                                                dt_bias=d.dt_bias, state=ssm_state,
+                                                mask=None, use_kernel=True)
+            x = d.out_proj(d.norm(out, gate=z).reshape(B, S, -1))
+            return tail(h, x, inject), new_conv, new_state
+
+        return mx.compile(step)
+
+    attn = layer.self_attn
+    pre = mx.compile(lambda h: hc_a(h))
+    post = mx.compile(tail)
+    return pre, post
+
+
+def _layer_call(self, h, *, mask, conv_mask, cache, ids):
+    fast = getattr(self, "_fast", None)
+    decode = (fast is not None and h.shape[1] == 1 and conv_mask is None
+              and cache is not None)
+    if self.ple is not None:
+        h = h + self.ple(h, ids, cache, mask=conv_mask)
+    if not decode:
+        x, inject = self.attn_hyper_connection(h)
+        if self.layer_type == "linear_attention":
+            x = self.linear_attn(x, conv_mask, cache)
+        else:
+            x = self.self_attn(x, mask, cache)
+        h = L._inject(h, x, inject)
+        x, inject = self.mlp_hyper_connection(h)
+        return L._inject(h, self.mlp(x), inject)
+
+    if self.layer_type == "linear_attention":
+        if cache[1] is None or getattr(cache, "lengths", None) is not None:
+            return _eager(self, h, mask, conv_mask, cache)
+        h, cache[0], cache[1] = fast(h, cache[0], cache[1])
+        cache.advance(1)
+        return h
+    pre, post = fast
+    x, inject = pre(h)
+    x = self.self_attn(x, mask, cache)
+    return post(h, x, inject)
+
+
+def _eager(self, h, mask, conv_mask, cache):
+    x, inject = self.attn_hyper_connection(h)
+    x = self.linear_attn(x, conv_mask, cache)
+    h = L._inject(h, x, inject)
+    x, inject = self.mlp_hyper_connection(h)
+    return L._inject(h, self.mlp(x), inject)
+
+
+# --------------------------------------------------------------------------------- apply
+
+
+# ---------------- Zero-CoW Immutable-Base + 256-Token Tail Buffer ----------------
+# During async_eval pipelining (mlx_lm.generate / mlx_lm.server), mutating kv_cache.keys/values
+# and idx_cache.values while step i-1 is still reading them forces MLX copy-on-write on the
+# entire KV+indexer cache (~8 GiB copied per token at 256K!). Keeping the base cache immutable
+# and appending decode tokens into a tiny 256-token tail (~640 KB/layer) eliminates 99.9% of
+# CoW traffic while auto-flushing transparently on overflow, prefill/verify, trim(), or .state.
+_TAIL_MIN_CTX = 4096
+_TAIL_CAP = 256
+_KV_TAIL_HOOKED = False
+
+
+class _PyKVTail:
+    __slots__ = ("base_len", "length", "kv_k", "kv_v", "idx_k", "idx_v", "kv_cache", "idx_cache")
+
+    def __init__(self, base_len, length, kv_k, kv_v, idx_k, idx_v, kv_cache, idx_cache):
+        self.base_len = base_len
+        self.length = length
+        self.kv_k = kv_k
+        self.kv_v = kv_v
+        self.idx_k = idx_k
+        self.idx_v = idx_v
+        self.kv_cache = kv_cache
+        self.idx_cache = idx_cache
+
+
+_KVTail = _NATIVE.KVTail if (_NATIVE is not None and os.environ.get("FASTQWEN4_NATIVE", "1") != "0") else _PyKVTail
+
+
+def reserve_kv(cache, n_rows: int, step: int = 4096) -> None:
+    """Pre-allocate attention KV and indexer buffers to >= n_rows in one growth step, and
+    increase KVCache.step so subsequent decode/prefill growth happens every 4096 rows instead
+    of every 256 rows (avoids repeated 6.7 GiB KV copies at 256K context)."""
+    if cache is None:
+        return
+    from mlx_lm.models.cache import CacheList, KVCache
+    for c in cache:
+        if not isinstance(c, CacheList):
+            continue
+        arrs = []
+        for kv in (c[0], c[1]):
+            if type(kv) is not KVCache:
+                continue
+            kv.step = max(int(getattr(kv, "step", 256)), int(step))
+            if kv.keys is None:
+                continue
+            pad = int(n_rows) - int(kv.keys.shape[2])
+            if pad > 0:
+                for name in ("keys", "values"):
+                    a = getattr(kv, name)
+                    z = mx.zeros((a.shape[0], a.shape[1], pad, a.shape[3]), a.dtype)
+                    setattr(kv, name, mx.concatenate([a, z], axis=2))
+                arrs.extend((kv.keys, kv.values))
+        if arrs:
+            # Evaluate per layer so old and new buffers are never alive across all 10 layers at once.
+            mx.eval(arrs)
+
+
+def _flush_tail(c, *, sync: bool = True) -> list:
+    tail = getattr(c, "_kv_tail", None)
+    if tail is None:
+        return []
+    c._kv_tail = None
+    n = tail.length
+    if n <= 0:
+        return []
+    if sync:
+        mx.synchronize()
+    kv, idx = tail.kv_cache, tail.idx_cache
+    kv.offset = tail.base_len
+    kv.update_and_fetch(tail.kv_k[..., :n, :], tail.kv_v[..., :n, :])
+    idx.offset = tail.base_len
+    idx.update_and_fetch(tail.idx_k[..., :n, :], tail.idx_v[..., :n, :])
+    return [kv.keys, kv.values, idx.keys, idx.values]
+
+
+def _flush_all_tails(cache) -> None:
+    if cache is None:
+        return
+    has_any = any(getattr(c, "_kv_tail", None) is not None for c in cache)
+    if not has_any:
+        return
+    mx.synchronize()
+    for c in cache:
+        # Flush & eval per layer so a KV growth copy never holds 10 old + 10 new layers at once.
+        arrs = _flush_tail(c, sync=False)
+        if arrs:
+            mx.eval(arrs)
+
+
+def _install_kv_tail_hooks() -> None:
+    global _KV_TAIL_HOOKED
+    if _KV_TAIL_HOOKED:
+        return
+    from mlx_lm.models.cache import CacheList
+
+    # Hook CacheList.state and CacheList.trim directly (zero back-reference from KVCache
+    # to CacheList -> cycle-free so dropped caches release KV memory immediately via refcount!).
+    orig_cl_get = CacheList.state.fget
+    orig_cl_set = CacheList.state.fset
+    orig_cl_trim = CacheList.trim
+
+    def _flush_now(self):
+        if getattr(self, "_kv_tail", None) is not None:
+            arrs = _flush_tail(self, sync=True)
+            if arrs:
+                mx.eval(arrs)
+
+    def cl_state_get(self):
+        _flush_now(self)
+        return orig_cl_get(self)
+
+    def cl_state_set(self, v):
+        self._kv_tail = None
+        return orig_cl_set(self, v)
+
+    def cl_trim(self, n):
+        _flush_now(self)
+        return orig_cl_trim(self, n)
+
+    CacheList.state = property(cl_state_get, cl_state_set)
+    CacheList.trim = cl_trim
+    _KV_TAIL_HOOKED = True
+
+
+def _ensure_tail(c, kv_cache, idx_cache, R: int) -> _KVTail:
+    tail = getattr(c, "_kv_tail", None)
+    if tail is not None:
+        n = kv_cache.offset - tail.base_len
+        if tail.kv_cache is kv_cache and 0 <= n <= tail.length:
+            if n < _TAIL_CAP:
+                tail.length = n
+                return tail
+            arrs = _flush_tail(c, sync=True)
+            if arrs:
+                mx.eval(arrs)
+        elif tail.kv_cache is kv_cache and n > tail.length:
+            raise RuntimeError(f"KVTail offset mismatch: offset={kv_cache.offset}, base={tail.base_len}, len={tail.length}")
+        else:
+            c._kv_tail = None
+    off = kv_cache.offset
+    rem = off % R
+    base_len = off - rem
+    kv_k = mx.zeros((1, kv_cache.keys.shape[1], _TAIL_CAP, kv_cache.keys.shape[3]), kv_cache.keys.dtype)
+    kv_v = mx.zeros((1, kv_cache.values.shape[1], _TAIL_CAP, kv_cache.values.shape[3]), kv_cache.values.dtype)
+    idx_k = mx.zeros((1, idx_cache.keys.shape[1], _TAIL_CAP, idx_cache.keys.shape[3]), idx_cache.keys.dtype)
+    idx_v = mx.zeros((1, idx_cache.values.shape[1], _TAIL_CAP, idx_cache.values.shape[3]), idx_cache.values.dtype)
+    if rem > 0:
+        kv_k[..., :rem, :] = kv_cache.keys[..., base_len:off, :]
+        kv_v[..., :rem, :] = kv_cache.values[..., base_len:off, :]
+        idx_k[..., :rem, :] = idx_cache.keys[..., base_len:off, :]
+        idx_v[..., :rem, :] = idx_cache.values[..., base_len:off, :]
+    tail = _KVTail(base_len, rem, kv_k, kv_v, idx_k, idx_v, kv_cache, idx_cache)
+    c._kv_tail = tail
+    return tail
+
+
+def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
+    """Decode (S == 1) through custom Metal kernels: fused MoE (3 dispatches; native 6-bit
+    + fp16 router + prefetch in v4), split low-register hyper-connection mixer with residual
+    inject folded in, 4-dispatch DeltaNet (v4) / coalesced float4 recurrence (v3), and
+    compiled+fused sparse/dense Attention+QSAIndexer."""
+    from mlx.utils import tree_flatten
+    from mlx_lm.models.qwen4_exp.model import Qwen4ExpModel
+    from .kernels import attn_kernel as AK
+    from .kernels import dn_kernel as DK
+    from .kernels import hcmix_kernel as HK
+    from .kernels import moe_kernel as MK
+    from .kernels import ple_kernel as PK
+
+    # Guard: custom Metal fp16 decode kernels read half/half4 pointers directly; reject bf16 weights.
+    if any(isinstance(v, mx.array) and v.dtype == mx.bfloat16 for _, v in tree_flatten(model.parameters())):
+        raise ValueError(
+            "Custom Metal fp16 decode kernels require fp16=True (or a scripts/convert_fp16.py checkpoint); "
+            "found bfloat16 parameters."
+        )
+    # Guard: fast decode pools 4-row QSA blocks (need_blk = n_new % 4 == 0, slice_4).
+    for layer in model.layers:
+        if layer.layer_type != "linear_attention" and int(layer.self_attn.indexer.compress_ratio) != 4:
+            raise ValueError(
+                f"fast decode supports indexer_compress_ratio == 4 only "
+                f"(got {layer.self_attn.indexer.compress_ratio})"
+            )
+
+    _install_kv_tail_hooks()
+    inner = model.model
+    if v4:
+        for layer in model.layers:
+            HK.reorder_up_weights(layer.attn_hyper_connection)
+            HK.reorder_up_weights(layer.mlp_hyper_connection)
+            if layer.layer_type == "linear_attention" and DK.supported_v4(layer.linear_attn):
+                DK.prepare_v4(layer.linear_attn)
+            if layer.ple is not None and PK.prepare(layer.ple):
+                _ple = layer.ple
+                # Keep embed_kv uncoupled from Layer 0 so Metal overlaps it with Layer 0!
+                object.__setattr__(layer, "_ple_embed_kv", lambda ids, c3, _p=_ple: PK.ple_embed_kv(_p, ids, c3))
+                object.__setattr__(layer, "_ple_tail", lambda hp, px, pinj, kv, c2, _p=_ple: PK.ple_tail(_p, hp, px, pinj, kv, c2, use_inj=True))
+        mx.eval(model.parameters())
+        mx.clear_cache()
+    for layer in model.layers:
+        assert MK.supported_q6(layer.mlp) or MK.supported(layer.mlp), (
+            "fused MoE needs q6_moe + fuse or q8_experts + fuse + merge_shared"
+        )
+        object.__setattr__(layer, "_fast2", _make_fast2(layer, HK, MK, DK, AK, v4=v4))
+    D, hc = inner.layers[0].attn_hyper_connection.d, inner.hc
+    object.__setattr__(inner, "_zx", mx.zeros((1, 1, D), mx.float16))
+    object.__setattr__(inner, "_zi", mx.zeros((1, 1, hc), mx.float16))
+    object.__setattr__(inner, "_use_kv_tail", bool(v4))
+    object.__setattr__(inner, "_final_fast", mx.compile(
+        lambda h, px, pinj: inner.hyper_connection_mixer(_fused_inject(h, px, pinj))))
+    ple_layers = [
+        li for li, layer in enumerate(inner.layers)
+        if getattr(layer, "_ple_embed_kv", None) is not None
+    ]
+    object.__setattr__(inner, "_ple_layers", ple_layers)
+
+    # Build native C++20 DecodeRunner (flat L1-resident LayerSlot table + direct Vectorcall).
+    native_runner = None
+    if _NATIVE is not None and os.environ.get("FASTQWEN4_NATIVE", "1") != "0":
+        slots = []
+        for layer in inner.layers:
+            is_lin = (layer.layer_type == "linear_attention")
+            d_slot = {
+                "is_linear": is_lin,
+                "has_ple": layer.ple is not None,
+                "sparse_attention": (not is_lin) and bool(layer.self_attn.sparse_attention),
+                "R": 1 if is_lin else int(layer.self_attn.indexer.compress_ratio),
+                "block_topk": 0 if is_lin else int(layer.self_attn.indexer.block_topk),
+                "token_budget": 0 if is_lin else int(layer.self_attn.indexer.token_budget),
+                "ple_embed_kv": getattr(layer, "_ple_embed_kv", None),
+                "ple_tail": getattr(layer, "_ple_tail", None),
+                "ple_module": layer.ple,
+            }
+            if is_lin:
+                d_slot["fast2"] = layer._fast2
+            else:
+                pre_a, pool_b, post_a, _ = layer._fast2
+                d_slot["pre_attn"] = pre_a
+                d_slot["pool_block"] = pool_b
+                d_slot["post_attn"] = post_a
+            slots.append(d_slot)
+        globals_dict = {
+            "embed_tokens": inner.embed_tokens,
+            "tile_fn": mx.tile,
+            "final_fast": inner._final_fast,
+            "zx": inner._zx,
+            "zi": inner._zi,
+            "mx_array": mx.array,
+            "mx_int32": mx.int32,
+            "mx_depends": mx.depends,
+            "qsa_topk": AK.qsa_topk,
+            "indexed_flash_decode": AK.indexed_flash_decode,
+            "flush_all_tails": _flush_all_tails,
+            "ensure_tail": _ensure_tail,
+            "l_inject": L._inject,
+        }
+        native_runner = _NATIVE.DecodeRunner(
+            slots, globals_dict,
+            int(inner.first_attention), int(inner.hc),
+            int(_TAIL_MIN_CTX), int(_TAIL_CAP), int(bool(v4)),
+        )
+    object.__setattr__(inner, "_native_runner", native_runner)
+
+    orig_call = Qwen4ExpModel.__call__
+
+    def call(self, ids, cache=None, input_embeddings=None):
+        if (not DISABLE_FAST_DECODE and input_embeddings is None and cache is not None
+                and ids.shape[1] == 1 and hasattr(self, "_zx")):
+            nr = getattr(self, "_native_runner", None)
+            if nr is not None:
+                if nr.decode_ready(cache):
+                    return nr.forward(ids, cache, CAPTURE is None, getattr(self, "_use_kv_tail", False))
+            elif _decode_ready(self, cache):
+                return _fast2_forward(self, ids, cache)
+        _flush_all_tails(cache)
+        return orig_call(self, ids, cache, input_embeddings)
+
+    Qwen4ExpModel.__call__ = call
+
+
+def _decode_ready(inner, cache) -> bool:
+    for layer, c in zip(inner.layers, cache):
+        if layer.layer_type == "linear_attention":
+            if c[1] is None or getattr(c, "lengths", None) is not None \
+                    or getattr(c, "left_padding", None) is not None:
+                return False
+        else:
+            kv, idx = c[0], c[1]
+            if getattr(kv, "left_padding", None) is not None or hasattr(kv, "bits") \
+                    or getattr(idx, "left_padding", None) is not None:
+                return False
+    return True
+
+
+def _make_fast2(layer, HK, MK, DK, AK, *, v4: bool = False):
+    gra, grm, moe = layer.attn_hyper_connection, layer.mlp_hyper_connection, layer.mlp
+    moe_fn = MK.moe_decode_q6 if MK.supported_q6(moe) else MK.moe_decode
+
+    def tail(h, x, inj):
+        xm, injm, h2 = HK.hc_mix(grm, h, x, inj)
+        return h2, moe_fn(moe, xm), injm
+
+    if layer.layer_type == "linear_attention":
+        d = layer.linear_attn
+        if v4 and DK.supported_v4(d):
+            def step(hp, px, pinj, conv_state, ssm_state):
+                x, inject, h = HK.hc_mix(gra, hp, px, pinj)
+                x, new_conv, new_state = DK.dn_decode_v4(d, x, conv_state, ssm_state)
+                h2, xo, injo = tail(h, x, inject)
+                return h2, xo, injo, new_conv, new_state
+
+            return mx.compile(step)
+
+        use_f4 = DK.supported(d)
+
+        def step(hp, px, pinj, conv_state, ssm_state):
+            x, inject, h = HK.hc_mix(gra, hp, px, pinj)
+            B, S = 1, 1
+            mixed_qkv, z, b, a = mx.split(d.in_proj_fused(x), d._splits, axis=-1)
+            z = z.reshape(B, S, d.n_v, d.dv)
+            conv_input = mx.concatenate([conv_state, mixed_qkv], axis=1)
+            new_conv = conv_input[:, 1:]
+            conv_out = nn.silu(d.conv1d(conv_input))
+            q, k, v = mx.split(conv_out, [d.key_dim, 2 * d.key_dim], axis=-1)
+            q = q.reshape(B, S, d.n_k, d.dk)
+            k = k.reshape(B, S, d.n_k, d.dk)
+            v = v.reshape(B, S, d.n_v, d.dv)
+            q, k = normalize_qk(q, k, inv_scale=d.dk**-0.5, eps=1e-6)
+            if use_f4:
+                out, new_state = DK.gdn_decode_f4(q, k, v, a=a, b=b, A_log=d.A_log,
+                                                  dt_bias=d.dt_bias, state=ssm_state)
+            else:
+                out, new_state = gated_delta_update(q, k, v, a=a, b=b, A_log=d.A_log,
+                                                    dt_bias=d.dt_bias, state=ssm_state,
+                                                    mask=None, use_kernel=True)
+            x = d.out_proj(d.norm(out, gate=z).reshape(B, S, -1))
+            h2, xo, injo = tail(h, x, inject)
+            return h2, xo, injo, new_conv, new_state
+
+        return mx.compile(step)
+
+    attn = layer.self_attn
+    idxr = attn.indexer
+    idx_split = idxr.n_heads * idxr.head_dim
+
+    def pre_attn(hp, px, pinj, off_arr):
+        x, inject, h = HK.hc_mix(gra, hp, px, pinj)
+        q, k, v, iqk = mx.split(attn.qkvi_proj(x), attn._splits, axis=-1)
+        q, gate = mx.split(q.reshape(1, 1, attn.n_heads, -1), 2, axis=-1)
+        gate = gate.reshape(1, 1, -1)
+        q = attn.rope(attn.q_norm(q).transpose(0, 2, 1, 3), offset=off_arr)
+        k = attn.rope(attn.k_norm(k.reshape(1, 1, attn.n_kv_heads, -1)).transpose(0, 2, 1, 3),
+                      offset=off_arr)
+        v = v.reshape(1, 1, attn.n_kv_heads, -1).transpose(0, 2, 1, 3)
+        iq = idxr.rope(
+            idxr.q_layernorm(iqk[..., :idx_split].reshape(1, 1, idxr.n_heads, idxr.head_dim)).transpose(0, 2, 1, 3),
+            offset=off_arr,
+        ).astype(mx.float32)
+        raw_k = iqk[..., idx_split:].reshape(1, 1, 1, idxr.head_dim)
+        return h, inject, q, k, v, gate, iq, raw_k
+
+    def pool_block(rows4, off_blk):
+        pooled = rows4.astype(mx.float32).mean(axis=2).astype(rows4.dtype)  # [1, 1, 128]
+        return idxr.rope(idxr.k_layernorm(pooled), offset=off_blk)[:, None]  # [1, 1, 1, 128]
+
+    def post_attn(h, gated, inject):
+        x = attn.o_proj(gated)
+        return tail(h, x, inject)
+
+    return (mx.compile(pre_attn), mx.compile(pool_block), mx.compile(post_attn), AK)
+
+
+def _fast2_forward(inner, ids, cache):
+    # If any active KV tail is full (256 tokens), flush all 10 attention tails in one batch.
+    fa_c = cache[inner.first_attention]
+    fa_tail = getattr(fa_c, "_kv_tail", None)
+    if fa_tail is not None and fa_tail.length >= _TAIL_CAP:
+        _flush_all_tails(cache)
+
+    # Prefetch PLE n-gram lookups + kv_proj BEFORE Layer 0 so Metal overlaps them with Layer 0!
+    ple_prefetched = {}
+    if CAPTURE is None:
+        for li in getattr(inner, "_ple_layers", ()):
+            c = cache[li]
+            if c[2] is not None and c[3] is not None:
+                ple_prefetched[li] = inner.layers[li]._ple_embed_kv(ids, c[3])
+
+    h = mx.tile(inner.embed_tokens(ids), (1, 1, inner.hc))
+    px, pinj = inner._zx, inner._zi
+    # All attention layers share the same cache offset
+    off = fa_c[0].offset
+    off_arr = mx.array(off, mx.int32)
+    n_new = off + 1
+    need_blk = (n_new % 4 == 0)
+    off_blk = mx.array(n_new - 4, mx.int32) if need_blk else None
+    use_tail = getattr(inner, "_use_kv_tail", False) and off >= _TAIL_MIN_CTX
+    for li, (layer, c) in enumerate(zip(inner.layers, cache)):
+        if layer.ple is not None:
+            if li in ple_prefetched:
+                kv_p, new_c3 = ple_prefetched[li]
+                h, c[2] = layer._ple_tail(h, px, pinj, kv_p, c[2])
+                c[3] = new_c3
+                px, pinj = inner._zx, inner._zi
+            else:
+                h = L._inject(h, px, pinj)
+                px, pinj = inner._zx, inner._zi
+                h = h + layer.ple(h, ids, c, mask=None)
+        if layer.layer_type == "linear_attention":
+            h, px, pinj, c[0], c[1] = layer._fast2(h, px, pinj, c[0], c[1])
+            c.advance(1)
+        else:
+            pre_attn, pool_block, post_attn, AK = layer._fast2
+            attn = layer.self_attn
+            kv_cache, idx_cache = c[0], c[1]
+            h, inject, q, k, v, gate, iq, raw_k = pre_attn(h, px, pinj, off_arr)
+            R = attn.indexer.compress_ratio
+            if use_tail and attn.sparse_attention:
+                tail = _ensure_tail(c, kv_cache, idx_cache, R)
+                pos = tail.length
+                tail.kv_k[..., pos : pos + 1, :] = k
+                tail.kv_v[..., pos : pos + 1, :] = v
+                tail.idx_k[..., pos : pos + 1, :] = raw_k
+                tail.length = pos + 1
+                kv_len = tail.base_len + tail.length
+                kv_cache.offset = kv_len
+                idx_cache.offset = kv_len
+                if need_blk:
+                    tail.idx_v[..., pos : pos + 1, :] = pool_block(
+                        tail.idx_k[..., pos - 3 : pos + 1, :], off_blk
+                    )
+                nb = kv_len // R
+                top = AK.qsa_topk(iq, idx_cache.values, nb, attn.indexer.block_topk, R,
+                                  idx_vals_tail=tail.idx_v, base_blocks=tail.base_len // R)
+                gated = AK.indexed_flash_decode(q, kv_cache.keys, kv_cache.values, gate, top,
+                                                kv_len, R, keys_tail=tail.kv_k,
+                                                values_tail=tail.kv_v, base_len=tail.base_len)
+            else:
+                kv_cache.update_and_fetch(k, v)
+                idx_cache.update_and_fetch(raw_k, raw_k)
+                if need_blk:
+                    idx_cache.values[..., n_new - 1 : n_new, :] = pool_block(
+                        idx_cache.keys[..., n_new - 4 : n_new, :], off_blk
+                    )
+                kv_len = kv_cache.offset
+                if kv_len > attn.indexer.token_budget and attn.sparse_attention:
+                    nb = kv_len // R
+                    top = AK.qsa_topk(iq, idx_cache.values, nb, attn.indexer.block_topk, R)
+                    gated = AK.indexed_flash_decode(q, kv_cache.keys, kv_cache.values, gate, top,
+                                                    kv_len, R)
+                else:
+                    kv_cache.keys = mx.depends(kv_cache.keys, (idx_cache.keys, idx_cache.values))
+                    gated = AK.indexed_flash_decode(q, kv_cache.keys, kv_cache.values, gate, None,
+                                                    kv_len, R)
+            h, px, pinj = post_attn(h, gated, inject)
+    return inner._final_fast(h, px, pinj)
+
+
+# --------------------------------------------------------------------------------- apply
+
+
+def optimize(model: nn.Module, *, fp16: bool = True, fuse_proj: bool = True,
+             compile_step: bool = True, q8_experts: bool = False,
+             hc_kernel: bool = False, merge_shared: bool = False,
+             kernels_v2: bool = False, q6_moe: bool = False,
+             kernels_v4: bool = False) -> nn.Module:
+    if fp16:
+        to_fp16(model)
+    if q6_moe:
+        fuse_routed_gate_up(model)
+    elif q8_experts:
+        experts_q8(model)
+    if fuse_proj:
+        fuse(model, router_fp16=(q6_moe or kernels_v4))
+        _install_pre(model)
+    if merge_shared and not q6_moe:
+        if not (q8_experts and fuse_proj):
+            raise ValueError("merge_shared needs q8_experts and fuse_proj")
+        merge_shared_expert(model)
+    if compile_step and not (kernels_v2 or kernels_v4):
+        if not fuse_proj:
+            raise ValueError("compile_decode expects fused projections")
+        compile_decode(model, use_kernel=hc_kernel)
+    if kernels_v4:
+        if not (q6_moe and fuse_proj):
+            raise ValueError("kernels_v4 needs q6_moe and fuse_proj")
+        compile_decode_v2(model, v4=True)
+    elif kernels_v2:
+        if not (q8_experts and fuse_proj and merge_shared):
+            raise ValueError("kernels_v2 needs q8_experts, fuse_proj and merge_shared")
+        compile_decode_v2(model, v4=False)
+    return model
