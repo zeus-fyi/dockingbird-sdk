@@ -3,7 +3,14 @@ from __future__ import annotations
 
 from . import fastqwen4, mtp, pcore_opt, prompt_checkpoints, qwen4_chat, speculative
 from .fastqwen4 import optimize, reserve_kv, to_fp16
-from .pcore_opt import FastPromptLookup, make_rng, neon_accept, pin_pcores
+from .pcore_opt import (
+    FastPromptLookup,
+    make_rng,
+    neon_accept,
+    neon_kv_compress,
+    neon_kv_decompress,
+    pin_pcores,
+)
 
 __all__ = [
     "FastPromptLookup",
@@ -11,6 +18,8 @@ __all__ = [
     "make_rng",
     "mtp",
     "neon_accept",
+    "neon_kv_compress",
+    "neon_kv_decompress",
     "optimize",
     "pcore_opt",
     "pin_pcores",

@@ -99,6 +99,31 @@ def make_rng():
     return np.random.default_rng(seeds)
 
 
+def neon_kv_compress(arr) -> bytes:
+    """Zero-copy PEP 3118 ARM64 NEON vuzpq_u8 + Apple LZFSE/LZ4 compression of an mx.array/buffer."""
+    import mlx.core as mx
+    if isinstance(arr, mx.array):
+        arr = mx.contiguous(arr)
+        mx.eval(arr)
+        is_fp16 = (arr.dtype == mx.float16)
+    else:
+        is_fp16 = getattr(arr, "dtype", None) == np.float16
+    if _NATIVE is not None and hasattr(_NATIVE, "neon_kv_compress"):
+        return _NATIVE.neon_kv_compress(arr, is_fp16)
+    import zlib
+    return b"Q4ZL" + zlib.compress(memoryview(np.asarray(arr)).tobytes(), level=1)
+
+
+def neon_kv_decompress(data: bytes) -> bytes:
+    """Decompress a buffer produced by `neon_kv_compress` back to raw C-contiguous bytes."""
+    if data[:4] == b"Q4ZL":
+        import zlib
+        return zlib.decompress(data[4:])
+    if _NATIVE is not None and hasattr(_NATIVE, "neon_kv_decompress"):
+        return _NATIVE.neon_kv_decompress(data)
+    raise RuntimeError("Q4KV decompression requires _qwen4_native C++20 extension")
+
+
 # --------------------------------------------------------------- Native ARM64 C library
 
 _C_SOURCE = r"""

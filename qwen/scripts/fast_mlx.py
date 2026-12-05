@@ -15,6 +15,7 @@ Environment toggles:
   FASTQWEN4_MTP_K_MIN/MAX   Adaptive MTP draft horizon bounds (default: 1..2).
   FASTQWEN4_MTP_GATE        EMA break-even acceptance gate (default: 0.78; 0 disables backoff).
   FASTQWEN4_CHECKPOINTS=0   Disable server multi-turn prompt-cache checkpointing.
+  FASTQWEN4_PAGED_CACHE=0   Disable 4K shared-prefix paged KV deduplication in LRUPromptCache.
   FASTQWEN4_REF_ENCODER=0   Disable optional Qwen4 reference tiktoken chat encoder.
   FASTQWEN4_BATCH=1         Keep mlx_lm batched server mode (disables single-stream fast decode).
   FASTQWEN4_CACHE_LIMIT_GB  Cap MLX freed-buffer cache in GiB (default: 8).
@@ -87,13 +88,14 @@ def _fast_load(*args, **kwargs):
         except Exception as exc:
             print(f"[fast_mlx] warning: failed to load MTP head: {exc}", file=sys.stderr)
         print(
-            "[fast_mlx] fastqwen4 optimizations applied (v9: C++20/NEON/GCD _qwen4_native + "
-            "DecodeRunner.forward/verify_forward, native 6-bit MoE small-S/batched/hot-SMM S<=64, "
-            "fused batched DeltaNet, split + small-S/folded-inject HCMIX, "
-            "2-dispatch qsa_topk + 4-head-fused QSA indexer + register-direct FlashPrefill, "
-            "CompactIdxCache + Zero-CoW KVTail + 4-layer prefill boundary, "
+            "[fast_mlx] fastqwen4 optimizations applied (v10: C++20/NEON/GCD _qwen4_native + "
+            "DecodeRunner.forward/verify_forward + NEON vuzpq_u8/LZFSE KV disk persistence, "
+            "native 6-bit MoE small-S/batched/hot-SMM S<=64, fused batched + 32-tok TG-tiled DeltaNet, "
+            "split + small-S/folded-inject HCMIX, 1-TG 2K-16K + 2-dispatch qsa_topk + 8-GQA NSPLIT=64 "
+            "FlashDecode + 6 KB 4-head QSA SMM + TG-Q FlashPrefill, CompactIdxCache + Zero-CoW KVTail + "
+            "4-layer prefill boundary + 4K shared-prefix paged KV + DeltaNet-only branch checkpoints, "
             f"P5 + S=16->64 PromptLookup + native 1-layer MTP [{mtp_status}], "
-            "smart hybrid LRU checkpoints, exact radix Metal sampler)",
+            "fused q6 lm_head argmax + exact radix Metal sampler)",
             file=sys.stderr,
         )
         ref = ROOT / "qwen4_reference_tokenizer"

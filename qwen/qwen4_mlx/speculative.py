@@ -469,18 +469,40 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
         if pos > 0:
             mx.clear_cache()
 
+        _inner_m = getattr(model, "model", None)
+        _lm_head = getattr(model, "lm_head", None)
+        _can_fused_am = (
+            params is None
+            and sample_kernel is not None
+            and _inner_m is not None
+            and _lm_head is not None
+            and not getattr(getattr(getattr(model, "args", None), "text", None), "tie_word_embeddings", False)
+            and hasattr(sample_kernel, "supported_q6_lm_head")
+        )
+
         def step(tok, capture_h: bool = False):
             if capture_h:
                 fastqwen4.CAPTURE_HIDDEN = True
                 fastqwen4.LAST_MULTI_HIDDEN = None
             try:
-                logits = model(tok.reshape(1, 1), cache=cache)[:, -1, :]
+                if _can_fused_am:
+                    h_out = _inner_m(tok.reshape(1, 1), cache=cache)
+                else:
+                    logits = model(tok.reshape(1, 1), cache=cache)[:, -1, :]
             finally:
                 if capture_h:
                     fastqwen4.CAPTURE_HIDDEN = False
             h_last = fastqwen4.LAST_MULTI_HIDDEN if capture_h else None
             if capture_h:
                 fastqwen4.LAST_MULTI_HIDDEN = None
+            if _can_fused_am:
+                if sample_kernel.supported_q6_lm_head(_lm_head, h_out):
+                    y_tok = sample_kernel.q6_lm_head_argmax(_lm_head, h_out)
+                    # Keep logits & logprobs 100% lazy (zero GPU work unless consumer reads response.logprobs).
+                    logits_lazy = _lm_head(h_out)[:, -1, :]
+                    lp_lazy = logits_lazy - mx.logsumexp(logits_lazy, keepdims=True)
+                    return y_tok, lp_lazy.squeeze(0), h_last
+                logits = _lm_head(h_out)[:, -1, :]
             lp_lazy = logits - mx.logsumexp(logits, keepdims=True)
             if params is None:
                 # Greedy: argmax(logits) == argmax(logits - logsumexp(logits)); keep lp lazy

@@ -247,21 +247,71 @@ def test_sample_kernel() -> None:
     s_out = [SK.sample_s1(mx.array(raw), prod) for _ in range(64)]
     mx.eval(s_out)
     assert all(int(t.item()) in (100, 101, 102) for t in s_out)
-    print("  PASS (0/20,000 pure-temp tail errors, 64/64 filtered in-support)")
+
+    # v10 fused 6-bit lm_head + greedy argmax parity vs mx.argmax(quantized_matmul)
+    V_sm, D_sm = 4096, 2048
+    mx.random.seed(11)
+    wf_lm = (mx.random.normal((V_sm, D_sm)) * 0.05).astype(mx.float16)
+    qw_lm, qs_lm, qb_lm = mx.quantize(wf_lm, group_size=64, bits=6)
+    class _FakeLMH:
+        bits, group_size, mode = 6, 64, "affine"
+        weight, scales, biases = qw_lm, qs_lm.astype(mx.float16), qb_lm.astype(mx.float16)
+    lmh = _FakeLMH()
+    x_lm = (mx.random.normal((1, 1, D_sm)) * 0.5).astype(mx.float16)
+    assert SK.supported_q6_lm_head(lmh, x_lm)
+    tok_f = SK.q6_lm_head_argmax(lmh, x_lm)
+    tok_r = mx.argmax(mx.quantized_matmul(x_lm, lmh.weight, lmh.scales, lmh.biases, transpose=True, group_size=64, bits=6), axis=-1)
+    mx.eval(tok_f, tok_r)
+    assert int(tok_f.item()) == int(tok_r.item()), f"q6_lm_head_argmax mismatch: {int(tok_f.item())} vs {int(tok_r.item())}"
+    print("  PASS (0/20,000 pure-temp tail errors, 64/64 filtered, q6_lm_head_argmax exact)")
 
 
 def test_attn_kernels() -> None:
     print("[5/7] Capless deterministic qsa_topk + unaligned packed_half4 qsa_prefill_topk (stride 4 & 1)...")
     rng = np.random.default_rng(7)
 
-    # Fast path determinism & ascending order (8,192 blocks)
+    # Fast path determinism & ascending order (2K..16K single-TG 1-dispatch + >16K 2-dispatch)
     q_rand = mx.array(rng.normal(0, 0.3, (1, 4, 1, 128)).astype(np.float32))
     iv_rand = mx.array(rng.normal(0, 0.3, (1, 1, 8192 * 4, 128)).astype(np.float16))
-    outs_f = [AK.qsa_topk(q_rand, iv_rand, 8192, 512, 4) for _ in range(10)]
-    mx.eval(outs_f)
-    arr0 = np.asarray(outs_f[0])
-    assert len(np.unique(arr0)) == 512 and np.all(arr0[:-1] < arr0[1:])
-    assert all(np.array_equal(arr0, np.asarray(o)) for o in outs_f[1:])
+    for nb_chk in (513, 2048, 4096, 8192):
+        sc_chk = AK.qsa_score(q_rand, iv_rand, nb_chk, 4)
+        outs_f = [AK.qsa_topk(q_rand, iv_rand, nb_chk, 512, 4) for _ in range(4)]
+        mx.eval(sc_chk, outs_f)
+        arr0 = np.asarray(outs_f[0])
+        assert len(np.unique(arr0)) == 512 and np.all(arr0[:-1] < arr0[1:]), f"qsa_topk nb={nb_chk} order"
+        assert all(np.array_equal(arr0, np.asarray(o)) for o in outs_f[1:]), f"qsa_topk nb={nb_chk} det"
+        s_np_chk = np.asarray(sc_chk)
+        assert float(np.max(np.abs(np.sort(s_np_chk)[-512:] - np.sort(s_np_chk[arr0])))) == 0.0
+
+    # Single-TG 2K-16K all-tie deterministic lowest-index tie-breaking (nb=2048)
+    q_t2 = mx.ones((1, 4, 1, 128), mx.float32) * 0.25
+    iv_t2 = mx.ones((1, 1, 2048, 128), mx.float16) * 0.5
+    top_t2 = AK.qsa_topk(q_t2, iv_t2, 2048, 512, 4, idx_stride=1)
+    mx.eval(top_t2)
+    assert np.array_equal(np.asarray(top_t2), np.arange(512, dtype=np.int32)), "1TG all-tie order wrong"
+
+    # v10 8-GQA unified-TG NSPLIT=64 indexed_flash_decode parity (dense kv_len=1,512 + sparse KVTail 8195)
+    for kv_d in (1, 512):
+        qd = mx.array(rng.normal(0, 0.3, (1, 16, 1, 256)).astype(np.float16))
+        kd = mx.array(rng.normal(0, 0.3, (1, 2, kv_d + 16, 256)).astype(np.float16))
+        vd = mx.array(rng.normal(0, 0.3, (1, 2, kv_d + 16, 256)).astype(np.float16))
+        gd = mx.array(rng.normal(0, 0.5, (1, 1, 4096)).astype(np.float16))
+        od = AK.indexed_flash_decode(qd, kd, vd, gd, None, kv_d, 4)
+        rd = mx.fast.scaled_dot_product_attention(qd, kd[:, :, :kv_d], vd[:, :, :kv_d], scale=256**-0.5).transpose(0, 2, 1, 3).reshape(1, 1, 4096) * mx.sigmoid(gd)
+        mx.eval(od, rd)
+        assert float(mx.abs(od - rd).max().item()) < 1e-3, f"8GQA dense kv_len={kv_d}"
+    kb_s = mx.array(rng.normal(0, 0.3, (1, 2, 8000, 256)).astype(np.float16))
+    vb_s = mx.array(rng.normal(0, 0.3, (1, 2, 8000, 256)).astype(np.float16))
+    kt_s = mx.array(rng.normal(0, 0.3, (1, 2, 256, 256)).astype(np.float16))
+    vt_s = mx.array(rng.normal(0, 0.3, (1, 2, 256, 256)).astype(np.float16))
+    top_s = mx.array(np.sort(rng.choice(2048, size=512, replace=False)).astype(np.int32))
+    os_sp = AK.indexed_flash_decode(qd, kb_s, vb_s, gd, top_s, 8195, 4, keys_tail=kt_s, values_tail=vt_s, base_len=8000)
+    kall_s = mx.concatenate([kb_s, kt_s[:, :, :195]], axis=2)
+    vall_s = mx.concatenate([vb_s, vt_s[:, :, :195]], axis=2)
+    tpos_s = mx.concatenate([(top_s[:, None] * 4 + mx.arange(4)[None, :]).reshape(-1), mx.arange(8192, 8195)], axis=0)
+    rs_sp = mx.fast.scaled_dot_product_attention(qd, mx.take(kall_s, tpos_s, axis=2), mx.take(vall_s, tpos_s, axis=2), scale=256**-0.5).transpose(0, 2, 1, 3).reshape(1, 1, 4096) * mx.sigmoid(gd)
+    mx.eval(os_sp, rs_sp)
+    assert float(mx.abs(os_sp - rs_sp).max().item()) < 1e-3, "8GQA sparse KVTail mismatch"
 
     # Slow capless radix path: 65,536 clustered blocks all in one bin (>> TIE_CAP=2048)
     q1 = mx.ones((1, 4, 1, 128), mx.float32) * 0.25
@@ -539,7 +589,7 @@ def test_v8_batched_kernels() -> None:
     mx.eval(dn.parameters())
     DK.prepare_v4(dn)
 
-    for S_dn in (2, 4, 16):
+    for S_dn in (2, 4, 16, 32, 64):
         x_dn = (mx.random.normal((1, S_dn, 2048)) * 0.3).astype(mx.float16)
         cs0 = (mx.random.normal((1, 3, dn.conv_dim)) * 0.2).astype(mx.float16)
         st0 = (mx.random.normal((1, 32, 128, 128)) * 0.05).astype(mx.float32)
@@ -683,6 +733,81 @@ def test_compact_idx_and_smart_lru() -> None:
     lru.insert_cache("m", u2, prompt_checkpoints.compact_cache(mk_cache(len(u2)), copy_cache=False), cache_type="user")
     st = lru.stats_by_type()
     assert freed > 0 and st["system"]["n_sequences"] == 1 and st["user"]["n_sequences"] == 1 and st["assistant"]["n_sequences"] == 0
+
+    # v10 Shared-Prefix 4K Paged KV deduplication + WeakValueDictionary gc.disable() release
+    lru_p = srv.LRUPromptCache(max_size=10)
+    def mk_paged_sample(tok_len, seed=1):
+        mx.random.seed(seed)
+        kv = KVCache()
+        kv.keys = (mx.random.normal((1, 2, tok_len + 256, 256)) * 0.3).astype(mx.float16)
+        kv.values = (mx.random.normal((1, 2, tok_len + 256, 256)) * 0.3).astype(mx.float16)
+        kv.offset = tok_len
+        ix = F.CompactIdxCache(4)
+        ix.values = (mx.random.normal((1, 1, tok_len // 4 + 64, 128)) * 0.3).astype(mx.float16)
+        ix.keys = (mx.random.normal((1, 1, 64, 128)) * 0.3).astype(mx.float16)
+        ix._raw_len = 64
+        ix.offset = tok_len
+        ac = ArraysCache(2)
+        ac[0] = (mx.random.normal((1, 3, 64)) * 0.2).astype(mx.float16)
+        ac[1] = (mx.random.normal((1, 32, 128, 128)) * 0.05).astype(mx.float32)
+        mx.eval(kv.keys, kv.values, ix.values, ix.keys, ac[0], ac[1])
+        return [CacheList(kv, ix), ac]
+
+    t_sys = list(range(1, 8193))                # 8K shared system prefix (2 pages)
+    t_s1 = t_sys + list(range(20000, 24096))    # 12K session A (+1 page)
+    t_s2 = t_sys + list(range(40000, 44096))    # 12K session B (+1 page)
+    csys = mk_paged_sample(len(t_sys), 1)
+    cs1 = mk_paged_sample(len(t_s1), 2)
+    cs2 = mk_paged_sample(len(t_s2), 3)
+    cs1[0][0].keys[:, :, :8192, :] = csys[0][0].keys[:, :, :8192, :]
+    cs1[0][0].values[:, :, :8192, :] = csys[0][0].values[:, :, :8192, :]
+    cs1[0][1].values[:, :, :2048, :] = csys[0][1].values[:, :, :2048, :]
+    cs2[0][0].keys[:, :, :8192, :] = csys[0][0].keys[:, :, :8192, :]
+    cs2[0][0].values[:, :, :8192, :] = csys[0][0].values[:, :, :8192, :]
+    cs2[0][1].values[:, :, :2048, :] = csys[0][1].values[:, :, :2048, :]
+    ref_k1 = mx.contiguous(cs1[0][0].keys[..., :len(t_s1), :])
+    mx.eval(cs1[0][0].keys, cs1[0][0].values, cs1[0][1].values, cs2[0][0].keys, cs2[0][0].values, cs2[0][1].values, ref_k1)
+    lru_p.insert_cache("m", t_sys, csys, cache_type="system")
+    lru_p.insert_cache("m", t_s1, cs1, cache_type="user")
+    lru_p.insert_cache("m", t_s2, cs2, cache_type="user")
+    pool_p = lru_p._page_pool
+    assert len(pool_p) == 4, f"expected 4 unique 4K pages (vs 8 unshared), got {len(pool_p)}"
+    fetched_p, rest_p = lru_p.fetch_nearest_cache("m", t_s1 + [777])
+    assert rest_p == [777] and mx.array_equal(fetched_p[0][0].keys, ref_k1).item()
+    del csys, cs1, cs2, fetched_p, ref_k1
+    gc.disable()
+    try:
+        lru_p.trim_to(n_sequences=0)
+        assert len(pool_p) == 0, f"Paged pool leaked {len(pool_p)} pages with gc.disable()"
+    finally:
+        gc.enable()
+
+    # v10 DeltaNet-only BranchCheckpoint across unaligned >10K rollback + NEON LZFSE/LZ4 disk roundtrip
+    live_b = mk_paged_sample(4099, 9)  # unaligned offset (4099 % 4 == 3)
+    br = prompt_checkpoints.snapshot_branch(live_b)
+    ref_dn = mx.contiguous(live_b[1][1])
+    mx.eval(ref_dn)
+    live_b[0][0].offset += 10000
+    live_b[0][1].offset += 10000
+    live_b[0][1]._raw_len = 0
+    live_b[1][1] = live_b[1][1] + 2.0
+    prompt_checkpoints.restore_branch(live_b, br)
+    assert live_b[0][0].offset == 4099 and live_b[0][1].offset == 4099 and live_b[0][1]._raw_len == 3
+    assert mx.array_equal(live_b[1][1], ref_dn).item()
+
+    with tempfile.TemporaryDirectory() as td2:
+        q4p = os.path.join(td2, "cache.q4kv")
+        st_d = prompt_checkpoints.save_compressed_cache(q4p, live_b, metadata={"ok": True})
+        assert st_d["ratio"] > 1.05
+        ld_c, ld_m = prompt_checkpoints.load_compressed_cache(q4p)
+        assert ld_m == {"ok": True} and mx.array_equal(ld_c[0][0].keys, live_b[0][0].keys[..., :4099, :]).item()
+        assert mx.array_equal(ld_c[1][1], live_b[1][1]).item()
+    for bad_buf in (b"BAD", b"Q4KV" + b"\x00" * 30):
+        try:
+            pcore_opt.neon_kv_decompress(bad_buf)
+            raise AssertionError("corrupt Q4KV buffer did not raise ValueError")
+        except ValueError:
+            pass
     print("  PASS")
 
 

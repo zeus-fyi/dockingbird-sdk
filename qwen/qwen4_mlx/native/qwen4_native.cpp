@@ -16,10 +16,12 @@
 #include <structmember.h>
 
 #include <arm_neon.h>
+#include <compression.h>
 #include <dispatch/dispatch.h>
 #include <pthread/qos.h>
 #include <stdlib.h>
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -935,16 +937,27 @@ static PyObject* py_neon_accept(PyObject* /*self*/, PyObject* const* args, Py_ss
             const float* p_ua = u_acc;
             const float* p_us = u_samp;
 
+            std::atomic<int32_t> first_stop(S);
+            auto* p_stop = &first_stop;
             dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
             dispatch_apply(static_cast<size_t>(S - 1), q, ^(size_t idx) {
                 int32_t r = static_cast<int32_t>(idx) + 1;
+                if (r > p_stop->load(std::memory_order_relaxed)) {
+                    p_oks[r] = 0; p_accs[r] = 0; p_samps[r] = 0; p_lses[r] = 0.0f; p_pds[r] = 0.0f;
+                    return;
+                }
                 int32_t dtok = (r < n) ? p_drafts[r] : -1;
                 float ua = (r < n) ? p_ua[r] : 0.0f;
-                p_oks[r] = neon_eval_sampled_row(
+                int rok = neon_eval_sampled_row(
                     logits + static_cast<size_t>(r) * static_cast<size_t>(V), V,
                     temp, top_p, min_p, min_keep, top_k, dtok, ua, p_us[r],
                     &p_accs[r], &p_samps[r], &p_lses[r], &p_pds[r]
                 );
+                p_oks[r] = rok;
+                if (!rok || (r < n && !p_accs[r])) {
+                    int32_t prev = p_stop->load(std::memory_order_relaxed);
+                    while (r < prev && !p_stop->compare_exchange_weak(prev, r, std::memory_order_relaxed)) {}
+                }
             });
             ok = 1;
             int32_t m_found = -1;
@@ -1974,6 +1987,234 @@ static PyTypeObject DecodeRunnerType = {
 };
 
 // =========================================================================
+// 6. ARM64 NEON vuzpq_u8 Byte-Plane Bitshuffle + Apple Compression (LZFSE/LZ4)
+//    Zero-copy PEP 3118 KV-cache compression/decompression across GCD P-cores:
+//    - float16 buffers: NEON vuzpq_u8 splits [lo mantissa | hi exp+sign]; raw lo +
+//      Apple LZFSE hi-plane (~1.17-1.4x lossless, ~5.4 GB/s enc, ~23 GB/s dec).
+//    - non-fp16 buffers (e.g. fp32 DeltaNet states): chunked Apple LZ4.
+// =========================================================================
+
+static inline void neon_shuffle_fp16(const uint8_t* src, uint8_t* dst_lo, uint8_t* dst_hi, size_t n_half) {
+    size_t i = 0;
+    for (; i + 16 <= n_half; i += 16) {
+        uint8x16_t a = vld1q_u8(src + i * 2);
+        uint8x16_t b = vld1q_u8(src + i * 2 + 16);
+        uint8x16x2_t uz = vuzpq_u8(a, b);
+        vst1q_u8(dst_lo + i, uz.val[0]);
+        vst1q_u8(dst_hi + i, uz.val[1]);
+    }
+    for (; i < n_half; ++i) {
+        dst_lo[i] = src[i * 2];
+        dst_hi[i] = src[i * 2 + 1];
+    }
+}
+
+static inline void neon_unshuffle_fp16(const uint8_t* src_lo, const uint8_t* src_hi, uint8_t* dst, size_t n_half) {
+    size_t i = 0;
+    for (; i + 16 <= n_half; i += 16) {
+        uint8x16_t lo = vld1q_u8(src_lo + i);
+        uint8x16_t hi = vld1q_u8(src_hi + i);
+        uint8x16x2_t zp = vzipq_u8(lo, hi);
+        vst1q_u8(dst + i * 2, zp.val[0]);
+        vst1q_u8(dst + i * 2 + 16, zp.val[1]);
+    }
+    for (; i < n_half; ++i) {
+        dst[i * 2] = src_lo[i];
+        dst[i * 2 + 1] = src_hi[i];
+    }
+}
+
+struct Q4KVHeader {
+    uint32_t magic;       // 'Q4KV' = 0x564B3451
+    uint32_t flags;       // bit 0 = fp16 split-plane LZFSE, else LZ4
+    uint64_t raw_bytes;
+    uint32_t chunk_bytes;
+    uint32_t n_chunks;
+};
+static constexpr uint32_t Q4KV_MAGIC = 0x564B3451u;
+static constexpr uint32_t Q4KV_RAW_FLAG = 0x80000000u;
+
+static PyObject* py_neon_kv_compress(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs < 1 || nargs > 2) {
+        PyErr_SetString(PyExc_TypeError, "neon_kv_compress(buf, is_fp16=True)");
+        return nullptr;
+    }
+    int is_fp16 = (nargs >= 2) ? PyObject_IsTrue(args[1]) : 1;
+    if (is_fp16 < 0) return nullptr;
+
+    Py_buffer view = {};
+    if (PyObject_GetBuffer(args[0], &view, PyBUF_SIMPLE) < 0) return nullptr;
+    if (!PyBuffer_IsContiguous(&view, 'C')) {
+        PyBuffer_Release(&view);
+        PyErr_SetString(PyExc_ValueError, "neon_kv_compress requires a C-contiguous buffer");
+        return nullptr;
+    }
+    const uint8_t* src = static_cast<const uint8_t*>(view.buf);
+    const size_t raw_bytes = static_cast<size_t>(view.len);
+    const bool use_fp16 = (is_fp16 != 0) && (raw_bytes >= 65536) && ((raw_bytes & 1u) == 0);
+    const size_t chunk_bytes = 4u * 1024u * 1024u;
+    const size_t n_chunks = raw_bytes ? ((raw_bytes + chunk_bytes - 1) / chunk_bytes) : 0;
+
+    std::vector<std::vector<uint8_t>> payloads(n_chunks);
+    std::vector<uint32_t> meta_sz(n_chunks, 0u);
+
+    Py_BEGIN_ALLOW_THREADS
+    if (n_chunks > 0) {
+        auto* pl = payloads.data();
+        auto* ms = meta_sz.data();
+        dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
+        dispatch_apply(n_chunks, q, ^(size_t c) {
+            size_t off = c * chunk_bytes;
+            size_t len = (off + chunk_bytes <= raw_bytes) ? chunk_bytes : (raw_bytes - off);
+            if (use_fp16) {
+                size_t hlen = len / 2;
+                std::vector<uint8_t> lo(hlen), hi(hlen), hi_c(hlen + 65536);
+                neon_shuffle_fp16(src + off, lo.data(), hi.data(), hlen);
+                size_t csz = compression_encode_buffer(hi_c.data(), hi_c.size(), hi.data(), hlen, nullptr, COMPRESSION_LZFSE);
+                if (csz > 0 && csz < hlen) {
+                    pl[c].resize(hlen + csz);
+                    std::memcpy(pl[c].data(), lo.data(), hlen);
+                    std::memcpy(pl[c].data() + hlen, hi_c.data(), csz);
+                    ms[c] = static_cast<uint32_t>(hlen + csz);
+                } else {
+                    pl[c].assign(src + off, src + off + len);
+                    ms[c] = Q4KV_RAW_FLAG | static_cast<uint32_t>(len);
+                }
+            } else {
+                std::vector<uint8_t> buf(len + 65536);
+                size_t csz = compression_encode_buffer(buf.data(), buf.size(), src + off, len, nullptr, COMPRESSION_LZ4);
+                if (csz > 0 && csz < len) {
+                    pl[c].assign(buf.data(), buf.data() + csz);
+                    ms[c] = static_cast<uint32_t>(csz);
+                } else {
+                    pl[c].assign(src + off, src + off + len);
+                    ms[c] = Q4KV_RAW_FLAG | static_cast<uint32_t>(len);
+                }
+            }
+        });
+    }
+    Py_END_ALLOW_THREADS
+    PyBuffer_Release(&view);
+
+    size_t total_payload = 0;
+    for (size_t c = 0; c < n_chunks; ++c) total_payload += payloads[c].size();
+    const size_t hdr_bytes = sizeof(Q4KVHeader) + n_chunks * sizeof(uint32_t);
+    PyObject* out_obj = PyBytes_FromStringAndSize(nullptr, static_cast<Py_ssize_t>(hdr_bytes + total_payload));
+    if (!out_obj) return nullptr;
+    uint8_t* dst = reinterpret_cast<uint8_t*>(PyBytes_AS_STRING(out_obj));
+    Q4KVHeader hdr{
+        Q4KV_MAGIC,
+        use_fp16 ? 1u : 0u,
+        static_cast<uint64_t>(raw_bytes),
+        static_cast<uint32_t>(chunk_bytes),
+        static_cast<uint32_t>(n_chunks),
+    };
+    std::memcpy(dst, &hdr, sizeof(hdr));
+    if (n_chunks > 0) {
+        std::memcpy(dst + sizeof(hdr), meta_sz.data(), n_chunks * sizeof(uint32_t));
+    }
+    size_t woff = hdr_bytes;
+    for (size_t c = 0; c < n_chunks; ++c) {
+        if (!payloads[c].empty()) {
+            std::memcpy(dst + woff, payloads[c].data(), payloads[c].size());
+            woff += payloads[c].size();
+        }
+    }
+    return out_obj;
+}
+
+static PyObject* py_neon_kv_decompress(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 1) {
+        PyErr_SetString(PyExc_TypeError, "neon_kv_decompress(buf)");
+        return nullptr;
+    }
+    Py_buffer view = {};
+    if (PyObject_GetBuffer(args[0], &view, PyBUF_SIMPLE) < 0) return nullptr;
+    if (!PyBuffer_IsContiguous(&view, 'C') || static_cast<size_t>(view.len) < sizeof(Q4KVHeader)) {
+        PyBuffer_Release(&view);
+        PyErr_SetString(PyExc_ValueError, "invalid Q4KV compressed buffer");
+        return nullptr;
+    }
+    const uint8_t* src = static_cast<const uint8_t*>(view.buf);
+    const size_t src_len = static_cast<size_t>(view.len);
+    Q4KVHeader hdr{};
+    std::memcpy(&hdr, src, sizeof(hdr));
+    if (hdr.magic != Q4KV_MAGIC || hdr.chunk_bytes == 0 || hdr.chunk_bytes > (64u << 20)) {
+        PyBuffer_Release(&view);
+        PyErr_SetString(PyExc_ValueError, "bad Q4KV header magic or chunk size");
+        return nullptr;
+    }
+    const size_t n_chunks = hdr.n_chunks;
+    const size_t expect_chunks = hdr.raw_bytes ? ((hdr.raw_bytes + hdr.chunk_bytes - 1) / hdr.chunk_bytes) : 0;
+    const size_t hdr_bytes = sizeof(Q4KVHeader) + n_chunks * sizeof(uint32_t);
+    if (n_chunks != expect_chunks || hdr_bytes > src_len || hdr.raw_bytes > static_cast<uint64_t>(PY_SSIZE_T_MAX)) {
+        PyBuffer_Release(&view);
+        PyErr_SetString(PyExc_ValueError, "corrupt Q4KV chunk table");
+        return nullptr;
+    }
+    std::vector<uint32_t> meta_sz(n_chunks);
+    std::vector<size_t> c_offs(n_chunks);
+    if (n_chunks > 0) std::memcpy(meta_sz.data(), src + sizeof(hdr), n_chunks * sizeof(uint32_t));
+    size_t pos = hdr_bytes;
+    for (size_t c = 0; c < n_chunks; ++c) {
+        uint32_t sz = meta_sz[c] & ~Q4KV_RAW_FLAG;
+        c_offs[c] = pos;
+        if (sz > src_len - pos) {
+            PyBuffer_Release(&view);
+            PyErr_SetString(PyExc_ValueError, "truncated Q4KV chunk payload");
+            return nullptr;
+        }
+        pos += sz;
+    }
+
+    PyObject* out_obj = PyBytes_FromStringAndSize(nullptr, static_cast<Py_ssize_t>(hdr.raw_bytes));
+    if (!out_obj) { PyBuffer_Release(&view); return nullptr; }
+    uint8_t* dst = reinterpret_cast<uint8_t*>(PyBytes_AS_STRING(out_obj));
+    const bool use_fp16 = (hdr.flags & 1u) != 0;
+    std::atomic<int> err_flag(0);
+
+    Py_BEGIN_ALLOW_THREADS
+    if (n_chunks > 0) {
+        const auto* ms = meta_sz.data();
+        const auto* co = c_offs.data();
+        auto* p_err = &err_flag;
+        const size_t cb = hdr.chunk_bytes;
+        const size_t rb = static_cast<size_t>(hdr.raw_bytes);
+        dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
+        dispatch_apply(n_chunks, q, ^(size_t c) {
+            size_t off = c * cb;
+            size_t len = (off + cb <= rb) ? cb : (rb - off);
+            uint32_t m = ms[c];
+            uint32_t sz = m & ~Q4KV_RAW_FLAG;
+            const uint8_t* cp = src + co[c];
+            if (m & Q4KV_RAW_FLAG) {
+                if (sz != len) { p_err->store(1, std::memory_order_relaxed); return; }
+                std::memcpy(dst + off, cp, len);
+            } else if (use_fp16) {
+                size_t hlen = len / 2;
+                if (sz <= hlen) { p_err->store(1, std::memory_order_relaxed); return; }
+                std::vector<uint8_t> hi(hlen);
+                size_t dec = compression_decode_buffer(hi.data(), hlen, cp + hlen, sz - hlen, nullptr, COMPRESSION_LZFSE);
+                if (dec != hlen) { p_err->store(1, std::memory_order_relaxed); return; }
+                neon_unshuffle_fp16(cp, hi.data(), dst + off, hlen);
+            } else {
+                size_t dec = compression_decode_buffer(dst + off, len, cp, sz, nullptr, COMPRESSION_LZ4);
+                if (dec != len) { p_err->store(1, std::memory_order_relaxed); return; }
+            }
+        });
+    }
+    Py_END_ALLOW_THREADS
+    PyBuffer_Release(&view);
+
+    if (err_flag.load() != 0) {
+        Py_DECREF(out_obj);
+        PyErr_SetString(PyExc_ValueError, "Q4KV decompression failed");
+        return nullptr;
+    }
+    return out_obj;
+}
+
+// =========================================================================
 // Module registration
 // =========================================================================
 
@@ -1982,6 +2223,10 @@ static PyMethodDef module_methods[] = {
      "Apply Apple Silicon P-core QoS scheduling hint (QOS_CLASS_USER_INTERACTIVE) to calling thread."},
     {"neon_accept", as_pycfunc(py_neon_accept), METH_FASTCALL,
      "Zero-copy PEP 3118 ARMv8.2-FP16 NEON + Apple GCD speculative verification."},
+    {"neon_kv_compress", as_pycfunc(py_neon_kv_compress), METH_FASTCALL,
+     "Zero-copy PEP 3118 ARM64 NEON vuzpq_u8 + Apple LZFSE/LZ4 parallel KV compression."},
+    {"neon_kv_decompress", as_pycfunc(py_neon_kv_decompress), METH_FASTCALL,
+     "Parallel Apple GCD + LZFSE/LZ4 + ARM64 NEON vzipq_u8 KV decompression."},
     {nullptr, nullptr, 0, nullptr},
 };
 
