@@ -79,6 +79,7 @@ Dockingbird needs four tools and a license key. [Prerequisites](docs/getting-sta
 - [uv](https://docs.astral.sh/uv/). On a Mac, `brew install uv` installs it.
 - git at `/usr/bin/git`.
 - A license key after you sign up with email.
+- Free for non-commercial personal usage.
 
 ## Install
 
