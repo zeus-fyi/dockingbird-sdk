@@ -1,0 +1,80 @@
+#!/bin/zsh
+# opencode-qwen: launch opencode on a local Qwen4-35B-A3B MLX model with all
+# Apple Silicon Metal + C++20/NEON optimizations enabled.
+#
+# Starts the optimized mlx_lm server on demand, warms/compiles kernels, runs opencode,
+# and stops the server when the last opencode-qwen session exits.
+#
+# Usage:
+#   ./opencode-qwen [opencode args...]      e.g. ./opencode-qwen ~/code/myrepo
+#   ./opencode-qwen --server-status
+#   ./opencode-qwen --stop-server
+#
+# Environment overrides:
+#   QWEN_DIR          Directory containing fast_mlx.py and .venv (default: script directory)
+#   QWEN_MODEL        Path to Qwen4-35B-A3B MLX checkpoint directory
+#   QWEN_PORT         Local HTTP port (default: 8765)
+#   QWEN_KEEP_SERVER  Set to 1 to leave the server running after opencode exits
+
+DIR="${QWEN_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+MODEL="${QWEN_MODEL:-$DIR/Qwen4-35B-A3B-abliterated-MLX-43GB}"
+PORT="${QWEN_PORT:-8765}"
+URL="http://127.0.0.1:$PORT"
+LOG="$DIR/logs/server.log"
+PIDFILE="$DIR/logs/server.pid"
+mkdir -p "$DIR/logs"
+
+server_up() { curl -sf -m 2 "$URL/v1/models" >/dev/null 2>&1; }
+stop_server() {
+  if [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+    kill "$(cat "$PIDFILE")" && echo "[opencode-qwen] stopped MLX server (pid $(cat "$PIDFILE"))"
+  fi
+  rm -f "$PIDFILE"
+}
+
+case "${1:-}" in
+  --stop-server) stop_server; exit 0 ;;
+  --server-status)
+    if server_up; then echo "up on $URL (pid $(cat "$PIDFILE" 2>/dev/null))"; else echo "down"; fi
+    exit 0 ;;
+esac
+
+started=0
+if ! server_up; then
+  if [[ ! -d "$MODEL" ]]; then
+    echo "[opencode-qwen] model directory not found: $MODEL" >&2
+    echo "Set QWEN_MODEL=/path/to/your/Qwen4-MLX-checkpoint or run ./setup.sh first." >&2
+    exit 1
+  fi
+  echo "[opencode-qwen] starting optimized MLX server on $URL (log: $LOG)"
+  nohup "$DIR/.venv/bin/python" "$DIR/fast_mlx.py" server \
+    --model "$MODEL" --host 127.0.0.1 --port "$PORT" \
+    --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --max-tokens 131072 \
+    --chat-template-args '{"reasoning_effort":"high","preserve_thinking":true}' \
+    --prompt-cache-size 8 --prompt-cache-bytes 32000000000 >"$LOG" 2>&1 &
+  echo $! >"$PIDFILE"
+  started=1
+  for i in {1..120}; do
+    server_up && break
+    if ! kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+      echo "[opencode-qwen] server exited during startup:"; tail -5 "$LOG"; rm -f "$PIDFILE"; exit 1
+    fi
+    sleep 1
+  done
+  echo "[opencode-qwen] loading model + applying optimizations..."
+  curl -sf -m 300 "$URL/v1/chat/completions" -H 'Content-Type: application/json' \
+    -d '{"model":"default_model","messages":[{"role":"user","content":"hi"}],"max_tokens":1}' >/dev/null \
+    || { echo "[opencode-qwen] warmup failed:"; tail -20 "$LOG"; stop_server; exit 1; }
+  grep -q "fastqwen4 optimizations applied" "$LOG" \
+    && echo "[opencode-qwen] ready (fastqwen4 optimizations applied)" \
+    || echo "[opencode-qwen] WARNING: optimizations not confirmed in $LOG"
+fi
+
+cleanup() {
+  [[ "$started" == 1 && "${QWEN_KEEP_SERVER:-0}" != 1 ]] || return
+  others=$(pgrep -f "zsh .*opencode-qwen" | grep -v "^$$\$" | wc -l | tr -d ' ')
+  if [[ "$others" == 0 ]]; then stop_server; fi
+}
+trap cleanup EXIT INT TERM
+
+opencode "$@"

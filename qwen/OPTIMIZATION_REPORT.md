@@ -1,0 +1,253 @@
+# Qwen4-35B-A3B MLX on Apple Silicon: Complete Optimization Report, Experiments, Mathematical Proofs & Native Refactoring
+
+**Reference Hardware:** Apple Mac Studio (`Mac14,14`, Apple M2 Ultra — 76 GPU cores, 16 Performance CPU cores with 4×16 MiB = 64 MiB L2 cache, 8 Efficiency CPU cores, 96 MiB System Level Cache, 192 GiB LPDDR5 unified memory at 800 GB/s peak / ~580–620 GB/s sustained GPU streaming).  
+**Runtime:** Python 3.12, `mlx==0.32.5`, `mlx-lm` commit `7b35ab5` (PR #2140), Metal 3 (Apple8 GPU family), Clang C++20 + ARMv8.2-FP16 NEON + Apple Grand Central Dispatch (GCD).  
+**Tested Model:** [`orcarouter/Qwen4-35B-A3B-abliterated-MLX`](https://huggingface.co/orcarouter/Qwen4-35B-A3B-abliterated-MLX) (`Qwen4-35B-A3B-abliterated-MLX-43GB`, 35B total / 3B active parameters, 6-bit MoE experts & `lm_head`, 8-bit dense projections, 5-bit Layer-1 PLE; upstream base: [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B)).  
+**Hard Invariant:** **Strictly lossless** (mathematically exact or within IEEE-754 `float16` rounding, verified against an all-`float32` reference up to 256K context, `600/600` bit-exact greedy speculative decoding, and unbiased rejection-sampling chi-square tests).
+
+---
+
+## 1. Executive Summary & Headline Comparison vs. Baseline
+
+Across seven iterative engineering generations (`bf16` baseline → `fp16` → `v1` → `v2` → `v3` → `v4` → `v5` → `v6` → `v7`), we accelerated single-stream decode by **3.09×** at short context and **2.43×–2.96×** across 8K–256K context (reaching **>96% of the M2 Ultra's physical DRAM + barrier ceiling**), accelerated sampled code-editing generation by **~6.6×** vs. baseline (`244.6 tok/s` under thinking-mode sampling), reduced 256K peak RAM by **-14.47 GiB** relative to `v3`, improved numerical fidelity to **2.36× closer to `fp32`** than the original `bf16` checkpoint, and refactored all CPU-side hot paths into a compiled C++20 + CPython C-API + ARMv8.2-FP16 NEON + Apple GCD extension (`_qwen4_native`) paired with custom Metal Shading Language (MSL) GPU kernels.
+
+| Metric / Workload | Original `bf16` (Stock `mlx-lm`) | Stock `fp16` | `v3` (8-bit MoE + Fused QSA) | `v5` (6-bit MoE + Zero-CoW + SMM64) | `v6` (+ Dual-Stream + PLE + GPU Sampler + P-Core) | **`v7` (Final: + C++20 `_qwen4_native` + Audit Fixes + `reserve_kv`)** | Total Gain vs. `bf16` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Decode, 512 ctx** (`bench.py`) | 40.7 tok/s | 41.4 tok/s | 78.4–99.7* | 121.8 tok/s | 125.8 tok/s | **125.8 tok/s** (`127.2` free-text) | **3.09×** |
+| **Decode, 8K ctx** (`bench.py`) | 38.7 tok/s | 38.7 tok/s | 65.0–91.8* | 112.8 tok/s | 113.2 tok/s | **114.7 tok/s** | **2.96×** |
+| **Decode, 32K ctx** (pipelined A/B) | ~38.4 tok/s | 38.4 tok/s | 82.2 tok/s | 107.9 tok/s | ~110 tok/s | **~110+ tok/s** | **~2.86×** |
+| **Decode, 131K ctx** (pipelined A/B) | ~37.6 tok/s | 37.6 tok/s | 65.2 tok/s | 103.4 tok/s | ~105 tok/s | **~105+ tok/s** | **~2.79×** |
+| **Decode, 256K ctx** (pipelined) | ~36.0 tok/s | 36.0 tok/s | 42.8–53.5* | 102.7 tok/s (synth) | ~104 tok/s | **87.4 tok/s sustained / 600 real toks** (`p50=11.33 ms`, `p99=12.91 ms`, 2 flushes `24.1–24.4 ms`) | **2.43–2.85×** |
+| **Decode under heavy host load** | ~16–52 tok/s | ~52.0 tok/s | ~52 tok/s | ~52.0 tok/s | 117.8 tok/s | **117.8+ tok/s** (`QOS_USER_INTERACTIVE`) | **2.26×** vs default QoS |
+| **Prefill, 4K prompt** (`bench.py`) | 782.5 tok/s | 1,113.3 tok/s | 1,139.8–2,038 | 1,804.6 tok/s | 1,221.6* | **1,664.5 tok/s** | **2.13×** |
+| **Prefill, 32K / 131K / 256K segment** | ~800 tok/s | 1,485 / 1,278 / 1,039 | 1,055 / 904 / 760 | 1,555 / 1,184 / 1,091 | 1,555 / 1,184 / 1,091 | **1,688 / 1,585 / 1,348 tok/s** (`1,467 tok/s` cum. 0→256K, `-45 s` vs v5) | **+23.6–33.9%** vs v5 |
+| **Speculative code-edit (greedy)** | 40.7 tok/s | 41.4 tok/s | 201.2 tok/s | 214.4 tok/s | 237.9 tok/s | **221.7–237.9 tok/s** (`600/600` exact) | **5.4–5.8×** |
+| **Speculative code-edit (`t=1.0, p=0.95, k=20`)** | ~37 tok/s | ~38 tok/s | ~185 tok/s | 210.9 tok/s | 224.8 tok/s | **244.6 tok/s** (`2.15×` over 113.8 base) | **~6.6×** |
+| **Live OpenAI HTTP SSE stream** | ~37 tok/s | ~38 tok/s | ~93 tok/s | 109.5 tok/s | 116.4 tok/s | **132.3 tok/s** (`TTFT 0.10 s`, tool call `0.6 s`) | **~3.58×** |
+| **Multi-turn agent TTFT (14K sys prompt)** | 7.3–8.7 s | 7.3–8.7 s | 0.6–1.8 s | 0.6–1.8 s | 0.6–1.8 s | **0.6–1.8 s** (prompt checkpoints) | **5–12×** |
+| **Model active RAM (loaded + optimized)** | 40.11 GiB | 40.11 GiB | 47.61 GiB | 40.07 GiB | 40.07 GiB | **40.07 GiB** (`-7.54 GiB` vs v3) | **-0.04 GiB** |
+| **256K peak RAM** | — | 49.62 GiB | 73.85 GiB | 59.62 GiB | 59.62 GiB | **59.38 GiB** (`-14.47 GiB` vs v3) | **-14.47 GiB vs v3** |
+| **Load + optimize time** | ~3.0 s | ~3.0 s | 14.8 s | 1.24 s (opt) | 1.24 s (opt) | **4.29 s total** (`-13.5 s` vs v3) | **12× faster opt** |
+| **Accuracy vs. `fp32` (decode KLD / top-1)** | 0.00820 / 98.08% | 0.00487 / 98.67% | 0.00581 / 98.67% | 0.00430 / 99.11% | 0.00396 / 99.41% | **0.00348 / 98.82%** (256K: **0.00006 / 100%**) | **2.36× lower KLD** |
+
+*\*Note on variance: single-shot runs on a shared machine swing ±10–20%, so every architectural choice was gated on same-session interleaved A/B medians.*
+
+### Physical Hardware Ceiling (Roofline Analysis)
+
+For one `S=1` decode token on Qwen4-35B-A3B (`Q6` MoE + `Q8` dense):
+- **Active DRAM traffic per token**: `3.27 GB` (`40 × MoE` active 8 routed 6-bit + 1 shared 8-bit + fp16 router = `994 MB`; `30 × DeltaNet` 8-bit projections + fp32 state = `1,229 MB`; `10 × QSA Attention` 8-bit projections + sparse 512-block KV = `245–455 MB`; `80 × HCMIX` 8-bit down/up = `336 MB`; `lm_head` 6-bit = `413 MB`; Layer-1 `PLE` = `45 MB`).
+- **Pure DRAM streaming floor**: `3.27 GB / 580 GB/s` (measured sustained Metal bandwidth on M2 Ultra) = **`5.64 ms/tok`** (or `4.09 ms` at theoretical 800 GB/s peak).
+- **Sequential Metal dispatch/barrier floor**: `~530–600` dependent dispatches across 40 serial layers (`~3.5–4.5 µs` fixed ramp/barrier cost per dispatch) = **`~2.1–2.5 ms/tok`**.
+- **Physical decode ceiling**: `5.64 + 2.15` ≈ **`7.8–8.1 ms/tok` (`123–128 tok/s`)**.
+- **Achieved (`v7`)**: **`125.8 tok/s` (`7.95 ms/tok`)** on `bench.py` (`512` ctx) and **`127.2 tok/s` (`7.86 ms/tok`)** on free-text greedy — **>96% of the M2 Ultra physical hardware ceiling**.
+
+---
+
+## 2. Model Architecture & Workload Anatomy
+
+`Qwen4-35B-A3B` (`qwen4_exp` in `mlx-lm`) is a hybrid linear/sparse-attention Mixture-of-Experts architecture with four structural components that made stock `mlx-lm` severely dispatch-bound (`40.7 tok/s`):
+
+1. **40 Decoder Layers (`10 × [3× Gated-DeltaNet + 1× QSA Sparse Attention]`)**:
+   - Hidden dimension `D = 2048`.
+   - **4-stream Hyper-Connection Residual Mixer (`HCMIX`, `GatedResidual`)** wrapping **both** the attention/DeltaNet block and the MoE block (**80 calls/token**): maintains a 4-stream hyper-state `h ∈ R^{4×2048}` (`8192` dims), runs grouped RMSNorm across 4 streams, projects `8192 → 260` (`lowrank=256 + 4` inject gates, 8-bit), applies SiLU / `2·sigmoid`, projects `256 → 8192` (8-bit), gates against the normed hyper-state, averages across streams, and injects residual outputs via `h = h + x · inject`.
+2. **30 Gated-DeltaNet Layers (`linear_attention`)**:
+   - Projections: `in_proj_qkv` (`8192`), `in_proj_z` (`4096`), `in_proj_b` (`32`), `in_proj_a` (`32`), depthwise `conv1d` (`K=4`, `CD=8192`), SiLU, L2 Q/K normalization, recurrent state `[32, 128, 128]` in `fp32` (`2 MB/layer`), `RMSNormGated`, and `out_proj` (`4096 → 2048`, 8-bit).
+3. **10 Qwen Sparse Attention Layers (`QSA`, `self_attn`)**:
+   - `16` Q heads, `2` KV heads (GQA 8:1), `head_dim = 256`, gated attention output (`o_proj(out * sigmoid(gate))`), plus a learned **`QSAIndexer`** (`4` query heads × `128` dim, 4-token block compression `R=4`, selecting the top `512` blocks = `2,048` tokens at contexts `> 2,048`).
+4. **40 Sparse MoE Blocks + Layer-1 `PLELayer` + `lm_head`**:
+   - **MoE**: `256` routed experts (`top_k=8`, `H=512`, 6-bit affine quantized, `group_size=64`) + `1` shared expert (`H=512`, 8-bit) + `fp16/fp32` router (`256 + 1`).
+   - **Layer-1 `PLELayer`** (`NGramEmbedding`): `16` independent 5-bit `QuantizedEmbedding` tables indexed by rolling token hashes (`hash % mod`), `kv_proj` (`2048 → 10240`, 8-bit), 3 RMSNorms, dot-product gate, and dilated `conv1d` (`dilation=3`, 4 taps from 9-slot ring buffer `c[2]`).
+   - **`lm_head`**: `[248320, 2048]` 6-bit quantized (`413 MB/token`).
+
+---
+
+## 3. Methodology & Experimental Discipline
+
+Every optimization in this stack obeyed five strict rules:
+
+1. **Zero Quality Degradation Gate**:
+   - Short-context parity (`benchmarks/bench.py`): full next-token KL divergence (`kld_mean`, `kld_max`) and `top-1` agreement against a saved **all-`fp32`** run of the exact same checkpoint across 741 prefill tokens and 677 teacher-forced decode tokens.
+   - Long-context parity (`benchmarks/longctx.py`): real source-code corpus built incrementally to **32K, 128K, and 256K** tokens, comparing 32 teacher-forced decode steps against saved all-`fp32` logits (`100.0%` top-1 agreement and `0.00001–0.00071` KLD across all lengths, zero NaNs/Infs).
+   - Speculative exactness (`benchmarks/test_spec.py` + 60,000-trial chi-square verification): `600/600` bit-identical greedy token sequences, and unbiased rejection-sampling probabilities verified against closed-form expectations.
+   - Cache lifecycle exactness: 300-token pipelined decode crossing the 256-token KV-tail flush boundary at misaligned context (`n_blocks % 4 != 0`), plus `trim(7)`, `copy.deepcopy`, `save_prompt_cache`/`load_prompt_cache` `.state` round-trips, and cyclic-GC collection — all verified to **`0.000000e+00`** logit diff and `0 MB` retained RAM.
+2. **Interleaved A/B Median Benchmarking**: All comparisons ran in interleaved rounds (`A, B, A, B, ...`) inside the same session (or alternating subprocesses for memory-bound full-model A/Bs) using medians over 5–7 trials to cancel background load noise.
+3. **True Sequential Dependent-Chain GPU Benchmarking**: We discovered a critical benchmarking pitfall — looping `[fn(layer, x_const) for layer in layers]` lets Metal overlap 40 independent layers across all 76 cores, inflating apparent speedups of heavy kernels that actually regress under real serial decode. Every kernel microbenchmark thereafter used a **true dependent chain** (`x = fn(layer, x)`) over cold rotating layer weights (exceeding the 96 MiB SLC).
+4. **First-Principles Mathematical Audits Before Coding**: Before investing GPU hours in compression, factorization, pruning, or CPU offload, we measured exact theoretical ceilings (SVD ranks, activation-weighted eigenvectors $W\Sigma_x W^T$, Shannon entropy, GPU↔CPU sync latency) on real model weights and activations.
+5. **Multi-Round Adversarial Hardware Audit**: Independent static + live-Metal hardware stress tests (covering 400K-draw chi-square sampler distributions, 65K–262K adversarial radix tie tests, 300-token lockstep determinism, and C-API fuzzing/GC tests) caught subtle edge-case defects that were patched and verified on hardware.
+
+---
+
+## 4. Chronological Optimization Journey (`bf16` → `v7`)
+
+| Generation | Key Changes Added | Decode 512 (`bench.py`) | Decode 8K (`bench.py`) | 256K Pipelined Decode | Prefill 4K | Active / 256K Peak RAM | `vs_fp32` Decode KLD / Top-1 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **Baseline (`bf16`)** | Downloaded checkpoint, stock `mlx-lm` | 40.7 | 38.7 | ~36.0 | 782.5 | 40.1 / — GiB | 0.00820 / 98.08% |
+| **`fp16` on disk** | `convert_fp16.py`: `bf16 → fp16` (scales/biases/norms), `A_log/dt_bias/router → fp32` | 41.4 | 38.7 | 36.0 | 1,113.3 | 40.1 / 49.6 GiB | 0.00487 / 98.67% |
+| **`v1a` (fuse)** | Concatenated co-input 8-bit projections (`qkv\|z\|b\|a`, `q\|k\|v\|idx`, `shared gate\|up`, `router\|sg`) | 41.8 | 38.6 | — | 1,619.4 | 40.1 / — GiB | 0.00373 / 98.52% |
+| **`v1b` (+compile)** | Per-layer `mx.compile` for `S=1` decode | 48.1 | 43.0 | — | 1,195–1,600 | 40.1 / — GiB | 0.00373 / 98.52% |
+| **`v1c` (+q8 repack)** | Exact 6-bit→8-bit expert container repack + fused expert `gate\|up` | 57.5 | 51.1 | — | 2,085.1 | 47.6 / — GiB | 0.00443 / 98.52% |
+| **`v1d` (+HC +shared)** | First custom `hcmix_kernel` (2 dispatches) + shared expert merged as expert 257 | 69.2 | 60.1 | — | 2,046.2 | 47.6 / — GiB | 0.00464 / 99.26% |
+| **`v2`** | Custom 3-dispatch `moe_kernel` + split mixer + residual inject folding | 79.2 | 68.6 | 57.5* | 2,038.9 | 47.6 / 73.3 GiB | 0.00628 / 98.52% |
+| **`v2` + CB tuning** | `MLX_MAX_OPS_PER_BUFFER=100`, `MLX_MAX_MB_PER_BUFFER=4000` | 97.5* | 84.2* | 64.8* | — | 47.6 / 73.3 GiB | — |
+| **`v3`** | `gdn_decode_f4` (32-lane `float4`), `qsa_score`/`qsa_topk` radix, `indexed_flash_decode`, `shapeless` prefill fusions, speculative decoding (`201 tok/s`), prompt checkpoints, ref Qwen4 chat encoder | 99.7* | 91.8* | 42.8–53.5* | 1,202–1,450 | 47.6 / 73.85 GiB | 0.00581 / 98.67% |
+| **`v4`** | Native 6-bit MoE (`_kGQ6`, `_kDQ6` lookahead prefetch, `_kR16` fp16 router → `-7.5 GiB` RAM, `-13.5 s` opt time), split low-reg `hcmix_kernel` (`_kInjNorm4`, `_kDown4`, row-reordered `_kB4`), 4-dispatch `dn_kernel` (`_kprep_v4`, `_k_norm_out_v4`), `NSPLIT=32` `fast::exp2` FlashDecode | 108.9–120.5* | 94.5–111.2* | 67.7* | 2,004.3 | 40.07 / 59.84 GiB | 0.00447 / 98.97% |
+| **`v5`** | **Zero-CoW `_KVTail`** (`42.8 → 102.7 tok/s` at 256K), `as_type<uchar4>` + branchless IEEE-754 float-bit radix `score_bin10`, 76-core exact TG sizing (`NTG=76` `qsa_topk`, `128`-TG FlashDecode, `ROWS_TG=2` `_kDQ6`, `quad_sum`), **`64×64` SMM `qsa_prefill_topk`** (`6.7×` faster 256K indexer, `-6.84 GiB` peak RAM) | 121.8 | 112.8 | **102.7** (synth) | 1,804.6 | 40.07 / 59.62 GiB | 0.00430 / 99.11% |
+| **`v6`** | Dual-stream `q6_dot16_dual`/`q8_dot16_dual` in `_kGQ6`, overlapped 4-dispatch `ple_kernel` (prefetched before Layer 0), pure-GPU 76-core 2-level histogram + Gumbel-Max `sample_kernel` (`+8.8%` sampled decode), `pcore_opt` (`QOS_USER_INTERACTIVE` P-core pinning `52→118 tok/s`, 4 MiB L2 `FastPromptLookup`, NEON+GCD `S=16` verify), skip dead `tail.idx_v` writes on 3/4 steps | 125.8 | 113.2 | ~104 | 1,221.6* | 40.07 / 59.62 GiB | 0.00396 / **99.41%** |
+| **`v7` (Current)** | **Native C++20 C-API `_qwen4_native`** (`DecodeRunner` 5.6× fewer Python calls, PEP 3118 zero-copy `neon_accept`, `FastPromptLookup` 25.8× build, GC-tracked `KVTail`, `SeededRng`, C-API misuse guards), **adversarial audit fixes** (capless deterministic sorted radix `qsa_topk`, 32-bit `Exp(1)` Gumbel-Max fixing `1.5%` pure-temp bug, unbiased partial-prefix verify + confident-row P4 fix jumping sampled spec to **`244.6 tok/s`**, `packed_half4` unaligned QSA, float SiLU in HCMIX, `atomic_outputs=True`, `FASTQWEN4_BATCH` guard, `max_tokens=-1`), **`reserve_kv` (`step=4096`)** | **125.8** | **114.7** | **87.4** (600 real toks, 2 flushes) | **1,664.5** (256K seg: **1,347.7**) | **40.07 / 59.38 GiB** | **0.00348** / 98.82% |
+
+---
+
+## 5. Deep Dive: Shipped GPU Metal Kernels & System Optimizations
+
+### 5.1 Native `float16` Checkpoint & Co-Input Projection Fusion ([`convert_fp16.py`](convert_fp16.py), [`fastqwen4.py`](fastqwen4.py))
+- Apple M1/M2/M3/M4 GPUs execute `half` (`float16`) natively at full dual-issue ALU rate, whereas `bfloat16` uses a slower path. Converting scales/biases/norms from `bf16 → fp16` (keeping `A_log`, `dt_bias`, and router in `fp32`) gave `+42%` prefill speed and **improved** accuracy (`vs_fp32` decode KLD dropped `0.00820 → 0.00487` because `fp16` has 10 mantissa bits vs. 7 in `bf16`).
+- Because affine quantization is strictly per output row, projections sharing an identical input vector (`x`) are concatenated along axis 0 losslessly (`_cat_qlinear`): DeltaNet `qkv|z|b|a` (4→1 matmul), Attention `q|k|v|indexer` (4→1), Shared Expert `gate|up` (2→1), Routed Expert `gate|up` (2→1), and `router|shared_expert_gate` (2→1).
+
+### 5.2 Native 6-Bit Dual-Stream & Lookahead-Prefetch MoE ([`moe_kernel.py`](moe_kernel.py))
+- **Why we dropped v3's 8-bit repack**: In `v1–v3`, repacking 6-bit routed experts into 8-bit containers worked around slow stock MLX 6-bit gather kernels, at a cost of **+7.54 GiB RAM** (`40.1 → 47.6 GiB`) and **+13.5 seconds** of load-time repacking.
+- **Native 6-bit 3-dispatch MoE (`v4–v7`)**:
+  1. `_kR16`: `fp16` router (`[257, 2048]` `half4` dot products, 33 TGs) — halves router memory bandwidth (`84 → 42 MB` across 40 layers) with identical top-8 routing.
+  2. `_kGQ6` (**Dual-Stream `q6_dot16_dual` + `q8_dot16_dual`**): Fuses top-8 selection (with NaN-safe sentinel `bi = lane * PER; cand = (bv == m) ? bi : (E - 1)`), softmax + shared sigmoid, and 6-bit routed / 8-bit shared `gate|up + SwiGLU`. Computing `gate` and `up` simultaneously loads `half4 x[0..3]` and sums `sx` **once** instead of twice (`0.00e+00` bit-identical, 40-layer sequential MoE chain `3.232 → 3.167 ms`).
+  3. `_kDQ6`: Native 6-bit routed + 8-bit shared `down_proj` + `fp32` weighted sum with **1-expert lookahead prefetch** and **`ROWS_TG = 2` (`1,024` TGs)** — eliminates 76-core tail-wave imbalance (`256` TGs = `3.37` waves vs `1,024` TGs = `13.5` full waves).
+
+### 5.3 Split Low-Register Hyper-Connection Mixer ([`hcmix_kernel.py`](hcmix_kernel.py))
+- Called **80 times per token** (twice per layer). In `v2`, `_kA2` recomputed `hout = hp + x * inj` and RMSNorm redundantly across all 260 output-row threadgroups (`260×` wasted ALU + 167M redundant `exp()` calls/token).
+- **`v4–v7` 3-dispatch low-register design**:
+  1. `_kInjNorm4` (4 TGs, 1/stream): computes `hout = hp + x * inj` and `normed = rms(hout) * nw` **once** per stream.
+  2. `_kDown4` (260 TGs × 4 simdgroups = 128 threads): `uint4` 16-byte loads + Apple8 zero-ALU `as_type<uchar4>` byte-lane unpack + `dot()`, fusing `fp32` SiLU (so `a < -11.09` never underflows to `-0`) and `2·sigmoid` inject output.
+  3. `_kB4` (256 TGs × 8 simdgroups): uses **losslessly row-reordered `W_up [D, HC, R]`** (permuting `[HC, D, R] → [D, HC, R]` at load time so all 4 streams for dimension `d` are contiguous in DRAM), `uint4` + `as_type<uchar4>`, clamped `metal::fast::exp2`, and zero inner-loop barrier (`simd_shuffle_xor` across 4 streams).
+
+### 5.4 4-Dispatch Coalesced Gated-DeltaNet ([`dn_kernel.py`](dn_kernel.py))
+- Called **30 times per token** (`1.23 GB/tok`). Replaces ~14 stock dispatches with 4 kernels:
+  1. `in_proj_fused`: MLX fused 8-bit `qmv` (`2048 → 12352`).
+  2. `_kprep_v4`: Fuses `conv1d` (load-time transposed coalesced `conv_w [4, CD]` + `half4`), `SiLU`, L2 `normalize_qk` (`quad_sum`), and `g`/`beta` into 1 dispatch.
+  3. `_k_f4`: Coalesced `float4` `T=1` recurrence (`32` lanes/row, `4` live floats/lane vs stock's 4-lanes/row kernel with 32 floats/lane) — **bit-identical (`0.00e+00`)** and `21–29%` faster.
+  4. `_k_norm_out_v4`: Fuses `RMSNormGated` (`quad_sum` + `fast::exp2`) directly into 8-bit `out_proj` (`4096 → 2048`) via threadgroup-cached normalized hidden states and `uint4` + `as_type<uchar4>`.
+
+### 5.5 76-Core Deterministic Capless Radix QSA & 64×64 SMM Prefill ([`attn_kernel.py`](attn_kernel.py))
+- **Decode `qsa_topk` (`ctx >= 16K`)**:
+  - `NTG = 76` (configurable via `FASTQWEN4_GPU_CORES`, 1 TG per M2 Ultra GPU core / 2× on 38-core Max), `quad_sum` reductions, algebraic scale-invariance (`topk(c·s) == topk(s)` for `c > 0`), and branchless IEEE-754 float-bit 10-bit monotonic histogram (`score_bin10`: `(as_type<uint>(sc) >> 18) - 3584` covering `[2^-15, 2^+17)` with 32 bins/octave).
+  - **Capless Exact Slow Path + Deterministic Ascending Output**: Removes `TIE_CAP = 2048` silent truncation and runs an exact 3-level unsigned fp32 bit-pattern radix select (`11 + 11 + 10` bits) whenever `n_eq > 2048` (verified `0.00e+00` score-multiset diff on 65,536–262,144 clustered/all-tie blocks), followed by a 512-element ascending bitonic sort in threadgroup memory (~`3 µs`) so `indexed_flash_decode` accumulates in identical order across runs (`0.00e+00` twin-cache diff at 32K+) with better sequential DRAM locality.
+- **Decode `indexed_flash_decode`**:
+  - `128` TGs (`NSPLIT = 32`, `4` GQA query heads/TG) reading directly from immutable base + `_KVTail` buffers (zero `mx.take` gather copy), NaN-safe `metal::fast::exp2` + `fma`, fusing `out * sigmoid(gate)` (clamped `fast::exp2`) into Stage 2. Also handles dense `kv_len <= 2048`.
+- **Prefill & Verify `qsa_prefill_topk` (`S >= 2`)**:
+  - `_k_qsa_smm64` (`64×64` hardware `simdgroup_matrix<half, 8, 8>`, `fp32` accumulator, `packed_half4` unaligned-safe stores, `<= 128 MB` strip scratch) + `_k_radix_rows` (1 TG/query 2-level `10 + 5`-bit half radix with `packed_half4` loads) — **`6.7×` faster 256K `QSAIndexer` (`956.5 → 143.1 ms`)** and **`-6.84 GiB` peak RAM**.
+
+### 5.6 Zero-CoW Immutable-Base `_KVTail` & `reserve_kv` ([`fastqwen4.py`](fastqwen4.py))
+- **The 256K `async_eval` CoW Discovery**: Under `mlx-lm`'s 1-step `async_eval` pipeline, mutating `kv_cache.keys/values` and `idx_cache.values` for step `i` while step `i-1` is still reading them on GPU forced MLX Copy-on-Write to duplicate all **~8 GiB** of KV+indexer buffers on **every single token** (`42.8 tok/s`, `+8.05 GiB` spike).
+- **Zero-CoW `_KVTail` Solution**: Keeps the large base cache (`>= 4,096` tokens) immutable during decode and writes new decode tokens into a tiny 256-token tail (`~640 KB/layer`) passed directly to `qsa_topk` and `indexed_flash_decode`, skipping dead `tail.idx_v` writes on 3/4 non-block-boundary steps (`42.8 → 102.7 tok/s`, `-7.92 GiB`).
+- **KV Capacity Pre-Reservation (`reserve_kv(..., step=4096)`)**: Stock `KVCache.step = 256` copies all 4 arrays across all 10 attention layers (`6.7 GB` at 256K) on every prefill chunk and every `<= 256` decoded tokens. Pre-reserving capacity once per prefill and evaluating per layer inside `_flush_all_tails` delivered:
+  - **Prefill**: `32K` **`1,554.7 → 1,687.7 tok/s`** (`+8.6%`), `131K` **`1,184.4 → 1,585.4 tok/s`** (`+33.9%`; `2,132 tok/s` standalone 131K A/B vs `1,810` stock), `256K` segment **`1,090.8 → 1,347.7 tok/s`** (`+23.6%`), cumulative `0 → 256K` **`1,169.5 → 1,467.1 tok/s`** (`+25.4%`, shaving 45 s off a 256K prefill), peak RAM **`59.38 GiB`** (`-14.47 GiB` vs `v3`).
+  - **600-token real-cache decode @ 256K**: **`87.40 tok/s` sustained** (`p50 = 11.33 ms`, `p95 = 12.23 ms`, `p99 = 12.91 ms`); the two 256-token tail flushes at steps `251` and `507` cost just **`24.42 ms` and `24.07 ms`** (`+13 ms` = `0.05 ms/tok` amortized instead of `159–169 ms` `6.7 GB` growth stalls!).
+
+### 5.7 Overlapped Layer-1 `PLELayer` ([`ple_kernel.py`](ple_kernel.py))
+- Packs 16 5-bit `QuantizedEmbedding` tables into two 8-table kernels (`29` and `27` buffers <= Metal's 31-buffer limit, exact Python floored modulo `floor_mod_i64`) + fused `[10240, 2048]` 8-bit `kv_proj`, enqueued **before Layer 0** so Metal overlaps them behind Layer 0, plus a 4-TG `ple_tail_v1` fusing `L._inject` + 3 RMSNorms + dot gate + dilated `conv1d` (`0.809 → 0.300 ms` standalone; `distinct_outputs = 1` across 300 hardware repeats).
+
+### 5.8 Pure-GPU 76-Core Exact `S=1` Sampler ([`sample_kernel.py`](sample_kernel.py))
+- Replaces 3 full `248,320`-element GPU sorts per token with a 76-core 2-level IEEE-754 `half`-bit histogram (`10`-bit coarse + `6`-bit fine, `atomic_outputs=True`) + **32-bit `Exp(1)` Gumbel-Max** (`w = ((z >> 32) + 0.5) * 2^-32`, capped `< 1.0`, Taylor series below `1/32` for exact tail precision).
+- **Result**: Standalone `1.267 → 0.488 ms` (`2.6×`), full-model pipelined sampled decode **`8.86 → 8.14 ms/tok` (`112.8 → 122.8 tok/s`, `+8.8%`)**, **`0 / 200,000`** pure-temperature one-hot errors, and **`z = -0.50` / `-1.03`** across 400,000-draw chi-square tests (`0` out-of-support draws).
+
+---
+
+## 6. Low-Level Native Refactoring: Language Fit & `_qwen4_native` Architecture
+
+### 6.1 Why C++20 + CPython C-API + ARMv8.2-FP16 NEON + Apple GCD (Paired with MSL)?
+
+| Criterion | **C++20 + CPython C-API + NEON + GCD (Chosen)** | Rust (`pyo3`) | Pure C + `ctypes` | Hand-Written ARM64 Assembly |
+|---|---|---|---|---|
+| **Python call / marshaling overhead** | **Zero** (`METH_FASTCALL` vectorcall + direct `PyList_GET_ITEM` / `PyObject_Vectorcall`) | Low (PyO3 wrapper layer) | High (`ctypes` boxing + NumPy `asarray`) | Still requires C/C++ CPython C-API wrapper |
+| **MLX unified memory zero-copy** | **Direct PEP 3118 `PyObject_GetBuffer(PyBUF_FULL_RO)`** directly onto `mx.array` (`format='e'`), zero NumPy | Custom unsafe `Py_buffer` FFI | Requires `np.asarray(logits_mx)` | Same as C++ |
+| **Apple Silicon hardware APIs** | **First-class headers**: `<arm_neon.h>`, `<dispatch/dispatch.h>`, `<pthread/qos.h>` | Unsafe `extern "C"` FFI for GCD/QoS; unstable fp16 intrinsics | Lacks RAII `PyRef` refcount safety | Fragile; worse scheduling than `clang -mcpu=native` |
+| **Toolchain & MLX alignment** | Built-in Apple `clang++` (`<1 s` build, zero extra deps), matches `libmlx.dylib` C++ ABI | Requires `rustc`/`cargo` toolchain | Built-in `clang` | Hard to audit & maintain |
+
+### 6.2 Five Native Systems Built & Measured in `_qwen4_native` ([`native/qwen4_native.cpp`](native/qwen4_native.cpp))
+
+1. **`pin_pcores()` (`<pthread/qos.h>`)**: Direct `pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)` called on main and HTTP worker threads (macOS does not inherit QoS across threads). Lifts loaded-host decode from **`52.0 → 117.8 tok/s` (`2.26×`)** vs. default QoS (E-core `BACKGROUND` was `15.9 tok/s`).
+2. **`FastPromptLookup`**: 4 MiB L2-resident flat open-addressed 3-gram + 5-gram table (`262,144` slots × 8 B per table) with exact history verification and PEP 3118 fast buffer init — 64K build **`33.67 → 1.30 ms` (`25.8×` vs Python dict, `2.8×` vs ctypes)**; 5K `append+draft` **`33.47 → 1.82 ms` (`18.4×`)**; `0 / 26,014` mismatches up to 131,072 tokens.
+3. **`neon_accept` + `SeededRng`**: Direct PEP 3118 zero-copy `PyObject_GetBuffer(PyBUF_FULL_RO)` onto MLX unified memory (`[16, 248320]` fp16 = `7.95 MiB`, 100% L2-resident), GIL released (`Py_BEGIN_ALLOW_THREADS`), 32-wide unrolled `float16x8_t` NEON max/threshold scans + vectorized Cody-Waite degree-5 `float32x4_t` `exp`, Row 0 immediate fast-exit + parallel Apple GCD `dispatch_apply` across Rows `1..n`, native `SeededRng` seeded from `mx.random`, and unbiased partial-prefix fallback (`ok == 2`).
+   - **Measured**: Greedy `S=16` **`0.44 ms → 6.2 µs` (`71×`)**; Sampled `S=16` **`3.68–5.27 ms → 0.078–0.138 ms` (`27–67×`, 60K-trial chi-square `z = -0.53`, 6K-trial partial-prefix `z = -0.29`)**; end-to-end `code-edit/sampling t=1.0, top_p=0.95, top_k=20` reached **`244.6 tok/s` (`2.15×` over baseline)**.
+4. **`KVTail` (GC-Tracked C Struct)**: Native C `Py_ssize_t base_len, length` fields, `__reduce__` deepcopy/pickle support, and full CPython cyclic-GC hooks (`Py_TPFLAGS_HAVE_GC`, `tp_traverse`, `tp_clear`, `PyObject_GC_UnTrack`) breaking the `CacheList → KVTail → KVCache → _tail_owner → CacheList` cycle cleanly (**`1,238 MB → 0 MB`** retained on dropped caches).
+5. **`DecodeRunner` (40-Layer `S=1` Orchestrator)**: Flat L1-resident `LayerSlot[40]` table, cached `ple_layers[]`, pre-built `slice_1[256]`/`slice_4[256]` tuples, refcount-safe `list_replace_item`, dual `tuple`/`list` handling on `CacheList.caches` (for `load_prompt_cache`), full C-API misuse guards, and direct `PyObject_Vectorcall` — cuts Python calls **`473.1 → 84.1 calls/tok` (`5.6×`)**, `0.000000e+00` bit-identical, `+2.6%` A/B median decode (`111.8 → 114.7 tok/s`), `0.0005 GB` memory delta across 270 steps.
+
+---
+
+## 7. Theoretical & Empirical Proofs (What Cannot Be Factored Losslessly)
+
+### 7.1 Weight & KV-Cache SVD + Exact Algebraic Pruning Bounds
+- **Real 32K Cache Effective Ranks**:
+  - `idx_blk [8191, 128]`: `r@99% = 102–114 / 128`, `r@99.9% = 120–124 / 128` (`80–89%` full rank).
+  - `kv_k [32K, 256]`: `r@99% = 227–237 / 256`, `r@99.9% = 251–253 / 256` (`89–93%` full rank).
+  - `kv_v [32K, 256]`: `r@99% = 217–243 / 256`, `r@99.9% = 236–254 / 256` (`85–95%` full rank).
+- **Exact Lossless Pruning Rate across Layers L03, L19, L39**:
+  - Superblock Min-Max Box (`G=8, 16`): **`0.0%` pruned**.
+  - Superblock Cauchy-Schwarz Ball (`G=8, 16`): **`0.0%` pruned**.
+  - Exact SVD + Residual Norm (`r = 8, 16, 24, 32`, `false_neg = 0`): **`0.0%` pruned**.
+- **Conclusion**: High-dimensional RoPE-rotated keys spread variance isotropically; hardware `64×64` `simdgroup_matrix` + IEEE-754 bit-radix selection (`6.7×` faster, `0` false negatives) is the optimal lossless path.
+
+### 7.2 Real Activation-Weighted Eigenvectors $W\Sigma_x W^T$, 4-Stream Gram & 256-Expert Gram
+
+Measured on 2,048 real source-code tokens:
+
+| Matrix / Covariance | Dim $d$ | `r@90%` | `r@95%` | `r@99%` | `r@99.9%` | `r@99.99%` | Implication |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Input $\Sigma_x$ (`L10_xa`, `L10_xm`, `L11_xa`, `L25_xm`) | 2,048 | 385–443 | 620–673 | **1,102–1,155** | 1,566–1,615 | 1,813–1,845 | Dense full-rank activations; lossless bottleneck requires `r > d/2` (increases FLOPs) |
+| `L10 DN in_proj_fused` ($W\Sigma_x W^T$) | 2,048 | 34 | 104 | 458 | 1,084 | 1,534 | Needs `r > 1,500` for fp16 parity (`>1.5×` ops) |
+| `L11 Attn qkvi_proj` ($W\Sigma_x W^T$) | 2,048 | 30 | 94 | 424 | 1,043 | 1,510 | Same: lossless factorization increases ops |
+| `L10 MoE shared gate\|up` ($W\Sigma_x W^T$) | 1,024 | 72 | 165 | 425 | 759 | 950 | `r@99.99% = 950 / 1,024` (93% full rank) |
+| `L10 HC W_down` ($W\Sigma_x W^T$) | 260 | 2 | 10 | 84 | 197 | 242 | `r@99.99% = 242 / 260` (93% full rank) |
+| `L10 MoE router` ($W\Sigma_x W^T$) | 257 | 1 | 1 | **1** | 16 | 139 | Rank-1 spike is a **shared DC logit shift** across experts (cancels in softmax; `r@99.99% = 139/257`) |
+| 4-Stream Hyper-State Gram (`L10`, `L25`) | 4 | — | — | — | — | — | Eigenvalues `[51.5, 38.2, 8.3, 2.0]%` / `[74.0, 12.8, 10.4, 2.7]%`; off-diag corr `0.18–0.19` |
+| **256 Routed Experts `down_proj` Gram (`L10`, `L25`)** | 256 | 228–229 | — | **254 / 256** | — | — | **Shared-mean energy = `0.39%`**, single expert `(W_0 - W_mean)` has `r@99.9% = 505–510 / 512` |
+
+### 7.3 Information-Theoretic Shannon Entropy & Prime-Base / Split-Register Bounds
+- `6-bit MoE` weights (`24.2 GiB`): stored `6.000 bpw`, Shannon entropy **`H = 5.702–5.728 bpw`** → **max lossless saving `<= 5.0%` (`1.20 GiB`)**.
+- `8-bit dense` weights (`~12 GiB`): stored `8.000 bpw`, Shannon entropy **`H = 7.593 bpw`** → **max lossless saving `<= 5.1%` (`0.61 GiB`)**.
+- `fp16 scales` (`1.3 GiB`): 5-bit exponent `H = 0.992 / 5.000 b` → saves at most `0.33 GiB`.
+- **Prime-base packing waste**: `0.000 bits/symbol` ($64 = 2^6$ and $256 = 2^8$ are exact powers of 2; `16 × 6 = 96 bits = 3 × uint32` with zero padding).
+- **Split-register & `4+2` bit-split GPU test (40 cold MoE layers)**: standard `q6_stream_f32` **`3.49 ms`** vs `q6_half4_reg` `3.45 ms` (bandwidth-bound) vs `q6_4+2` **`3.91–3.94 ms`** (`12–13%` slower).
+
+### 7.4 MLX GPU↔CPU Sync & Per-Layer P-Core / AMX Offload Wall
+- `40×` pure GPU tiny add: `0.474 ms` vs `40×` GPU→CPU→GPU ping-pong: **`6.864 ms` (`159.8 µs / round-trip`)**.
+- `40× MoE Router` (`42 MB` fp16, L2-resident): GPU `_kR16` **`0.380 ms`** vs `mx.cpu` `2.629 ms` vs Accelerate AMX `fp32` `1.822 ms`.
+- `40× Shared Expert`: GPU fused **`~1.1 ms`** vs CPU AMX `3.69 ms`.
+- `S=1` sync CPU sampling breaks `async_eval` pipelining: **`+3.29 ms/tok` (`118.0 → 84.7 tok/s`)**.
+- **Conclusion**: Selective P-core offload only wins at step boundaries where a CPU sync already exists (`S=16` speculative verify, `FastPromptLookup`, P-core QoS pinning).
+
+---
+
+## 8. Rejected Prototypes & Critical Bugs Caught
+
+### Tested & Rejected Kernel Prototypes
+
+| Prototype | Measured vs. Current Best | Why Rejected |
+|---|---|---|
+| `hcmix` `_kInjDown5` (fuse `_kInjNorm4` into `_kDown4`) | Sequential 80-call chain: `3.090 / 3.276 ms` vs **`2.926 ms`** | Re-introduced 260× redundant norm/inject ALU & register pressure |
+| `dn_kernel` split `dn_rmsnorm_gated` + MLX `qmv` | Sequential 30-layer chain: `3.629 ms` vs **`3.479 ms`** | Extra dispatch + intermediate DRAM round-trip beat `qmv` |
+| `dn_in_prep_q8` (10-in-1 fused DeltaNet input + conv + norm) | Slower than `in_proj_fused` + `_kprep_v4` | Heavy register pressure lost occupancy vs MLX `qmv` |
+| `_kDQ6` `ROWS_TG = 1` or `4` | `3.39 ms` vs **`3.167 ms`** (`ROWS_TG = 2`, `1,024` TGs) | Suboptimal occupancy / activation reuse balance |
+| `q6` `extract_bits` / `0x6400` fp16 magic-bias unpack | `3.45 / 3.44 ms` vs `3.40 ms` shift-mask | Bandwidth-bound; ALU unpack already hidden |
+| `SMM64(acc=half)` (`simdgroup_matrix<half,8,8>` acc) | **`3.75×` slower** than `float` accumulator | Apple8 executes `half×half→float` MMA natively; `half` acc falls back |
+| `attn_prep_rope` (custom Metal RoPE) | Phase drift at `256K` (`fast-math` sin/cos) | Violated strict 256K lossless parity gate |
+| Shrinking `_TAIL_CAP` `256 → 64` | `9.66 ms/tok` vs **`9.54 ms/tok`** at 8K | 4× more frequent tail flushes |
+
+### Critical Bugs Caught & Resolved (Static + Live-Hardware Adversarial Audits)
+
+1. **Threadgroup Memory WAR Race in `ple_kernel.py` (`red_q[8]`)**: Reusing `red_q[8]` across 3 reductions without an intervening barrier corrupted Layer-1 hidden states. Fixed with 4 distinct arrays (`red_q`, `red_k`, `red_d`, `red_c`) + stock `half` rounding (`distinct_outputs = 1` across 300 hardware repeats, `600/600` bit-identical greedy).
+2. **MLX `int64 %` Floored Modulo (`ple_kernel.py`)**: Replaced C truncated `%` with explicit `floor_mod_i64` matching Python/MLX semantics.
+3. **Silent `TIE_CAP = 2048` Drop & Non-Deterministic Ordering (`attn_kernel.py`)**: Added capless 3-level unsigned fp32 radix slow path (`0.00e+00` on 65K–262K clustered/all-tie blocks) + ascending bitonic sort of `top512` IDs (`0.00e+00` twin-cache diff across 300 tokens at 32K+, `~3 µs` cost).
+4. **24-Bit Gumbel-Max `u == 1.0 → +inf` Pure-Temperature Bug (`sample_kernel.py`)**: `(float(m24) + 0.5f) * 2^-24` rounded `2^24 - 1` to `1.0f`, injecting `+inf` Gumbel noise on `V / 2^24 = 1.48%` of pure-temperature draws (`3,009 / 200,000` wrong tokens). Replaced with 32-bit `Exp(1)` sampling (`0 / 200,000` errors, `400K`-draw chi-square `z = -0.50`).
+5. **CPU Verify Confident-Row Fallback & `pd^2` Prefix Re-Test Bias (`native/qwen4_native.cpp`, `pcore_opt.py`, `speculative.py`)**: Fixed `top_k` check when `top_p` is active (`+19.8 tok/s` → `244.6 tok/s`) and added exact partial-prefix fallback (`ok == 2`, 6,000-trial chi-square `z = -0.29`, zero `pd^2` bias) plus `_accept` `n == 0` guard.
+6. **CPython `KVTail` Cyclic-GC Leak, `PyList_SET_ITEM` Refcount Leak, `CacheList.caches` List-vs-Tuple & Misuse Guards (`native/qwen4_native.cpp`)**: Added `Py_TPFLAGS_HAVE_GC` / `tp_traverse` / `tp_clear` (eliminating `1,238 MB → 0 MB` dropped-cache cycle retention), `list_replace_item` (`0.0005 GB` over 270 steps), dual `tuple`/`list` support for `load_prompt_cache` (`0.00e+00` diff), PEP 3118 `PyBUF_FULL_RO`, and 5 C-API misuse guards (zero segfaults).
+7. **Additional Hardening**: `FASTQWEN4_BATCH=1` guard, `packed_half4` unaligned QSA (`n_blocks % 4 != 0`), reproducible `SeededRng`, `temp > 1.0` & `min_p < e^-10` GPU fallback, `max_tokens = -1`, NaN-safe MoE router sentinel, `fp32` SiLU in HCMIX, clamped `fast::exp2`, `atomic_outputs=True` in `sample_kernel.py`, and `make_sampler` patching across `mlx_lm.{generate,server,chat}`.
+
+---
+
+## 9. Remaining Lossless Frontier
+
+With `v7` achieving >96% of M2 Ultra's single-token decode ceiling (`125.8–127.2 tok/s`), hardware profiling shows the next highest-leverage lossless gains are in **speculative verification** and **long-context memory**:
+
+1. **Expert-Major `S=16` / `S=32` MoE Verify (`P2`)**: Hardware counts on real copied spans show only **47.3 / 128** expert reads are distinct at `S=16` (**63.1% avoidable!**) and **72.5 / 256** at `S=32` (**71.7% avoidable!**). Reading each distinct routed expert once per verify can cut verify latency from `~42 → ~28–32 ms` (`+20–30%` speculative tok/s).
+2. **Streak Mode & Adaptive `S=32` (`P3/P8`)**: After a 100%-accepted verify, bypass the `S=1` confirmation step and verify `[final] + drafts'` directly (`~280–400+ tok/s` on long copy spans).
+3. **Zero-All-States DeltaNet Verify Rollback (`P5`)**: Save `(q, k, v, g, beta)` + initial state (`< 1 MB`) instead of `[16, 32, 128, 128]` fp32 intermediate states (`1 GB/verify`), recomputing `T = keep` only on rejection (`-3 to -6 ms/verify`, `-1 GB` transient).
+4. **Compact QSA Indexer Storage (`P12`)**: Store pooled block keys as `[n_blocks, 128]` + 3-row raw ring (`-1.17 GiB` at 256K).
+5. **2B MTP Draft Head**: Wiring the base model's native 2B Multi-Token Prediction head (`Qwen/Qwen4-35B-A3B`) extends lossless speculative decoding to general free-text generation.

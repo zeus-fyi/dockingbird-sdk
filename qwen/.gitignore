@@ -9,7 +9,6 @@ __pycache__/
 *.npz
 logs/
 bench/
-fable_work/
 Qwen4-*/
 qwen4_reference_tokenizer/
 .DS_Store

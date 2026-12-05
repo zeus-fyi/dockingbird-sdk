@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Run mlx_lm (generate / server / chat) with the Qwen4-35B-A3B Apple Silicon MLX speedups.
+
+Usage:
+  ./fast_mlx.py generate --model /path/to/Qwen4-35B-A3B-MLX --prompt "..." -m 512
+  ./fast_mlx.py server   --model /path/to/Qwen4-35B-A3B-MLX --port 8765
+  ./fast_mlx.py chat     --model /path/to/Qwen4-35B-A3B-MLX
+
+Environment toggles:
+  FASTQWEN4=0               Run unmodified stock mlx_lm for A/B comparison.
+  FASTQWEN4_NATIVE=0        Disable _qwen4_native C++20 extension (use Python/ctypes fallback).
+  FASTQWEN4_SPEC=0          Disable lossless prompt-lookup speculative decoding.
+  FASTQWEN4_CHECKPOINTS=0   Disable server multi-turn prompt-cache checkpointing.
+  FASTQWEN4_REF_ENCODER=0   Disable optional Qwen4 reference tiktoken chat encoder.
+  FASTQWEN4_BATCH=1         Keep mlx_lm batched server mode (disables single-stream fast decode).
+  FASTQWEN4_CACHE_LIMIT_GB  Cap MLX freed-buffer cache in GiB (default: 8).
+  FASTQWEN4_GPU_LOCK        Optional path to an exclusive flock file held while server runs.
+"""
+
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+# Pin the main Python / Metal-encoding thread to Apple Silicon Performance cores
+# (QOS_CLASS_USER_INTERACTIVE) before MLX initializes so background host load cannot
+# demote inference onto Efficiency cores (measured: 52 -> 118 tok/s under host load).
+try:
+    import pcore_opt
+
+    pcore_opt.pin_pcores()
+except Exception:
+    pass
+
+# Commit Metal command buffers by op count rather than weight-byte touch cap:
+# MLX's default MB cap counts entire expert weight tensors and fragments each decode
+# step into many tiny command buffers. Must be set before MLX initializes Metal.
+os.environ.setdefault("MLX_MAX_OPS_PER_BUFFER", "100")
+os.environ.setdefault("MLX_MAX_MB_PER_BUFFER", "4000")
+
+import mlx.core as mx  # noqa: E402
+
+# Bound MLX's freed-buffer cache so large prefill temporaries return to macOS promptly.
+mx.set_cache_limit(int(os.environ.get("FASTQWEN4_CACHE_LIMIT_GB", "8")) * 1024**3)
+
+import mlx_lm.utils as mu  # noqa: E402
+
+_orig_load = mu.load
+
+
+def _fast_load(*args, **kwargs):
+    out = _orig_load(*args, **kwargs)
+    model = out[0]
+    if os.environ.get("FASTQWEN4", "1") != "0" and getattr(model, "model_type", "") in (
+        "qwen4_moe",
+        "qwen4_exp",
+    ):
+        import fastqwen4
+
+        fp16 = any(
+            v.dtype == mx.bfloat16
+            for _, v in __import__("mlx.utils").utils.tree_flatten(model.parameters())
+        )
+        fastqwen4.optimize(
+            model,
+            fp16=fp16,
+            fuse_proj=True,
+            compile_step=False,
+            q6_moe=True,
+            kernels_v4=True,
+        )
+        print(
+            "[fast_mlx] fastqwen4 optimizations applied (v7: C++20/NEON/GCD _qwen4_native + "
+            "DecodeRunner, native 6-bit dual-stream MoE, split uchar4 HCMIX, 4-dispatch DeltaNet, "
+            "overlapped PLE, Zero-CoW KVTail + reserve_kv, deterministic capless radix + 64x64 SMM QSA, "
+            "76-core exact Metal sampler)",
+            file=sys.stderr,
+        )
+        ref = Path(__file__).resolve().parent / "qwen4_reference_tokenizer"
+        model_dir = Path(args[0] if args else kwargs.get("path_or_hf_repo", ""))
+        if (
+            os.environ.get("FASTQWEN4_REF_ENCODER", "1") != "0"
+            and (ref / "tiktoken.model").exists()
+            and (model_dir / "encoding_qwen4.py").exists()
+        ):
+            import qwen4_chat
+
+            qwen4_chat.install(out[1], ref, model_dir)
+            print("[fast_mlx] Qwen4 reference chat encoder installed", file=sys.stderr)
+    return out
+
+
+_LOCK_FH = None
+
+
+def _hold_gpu_lock():
+    """Optional exclusive GPU lock file for shared-Mac setups (set FASTQWEN4_GPU_LOCK)."""
+    global _LOCK_FH
+    lock_env = os.environ.get("FASTQWEN4_GPU_LOCK", "").strip()
+    if not lock_env or os.environ.get("FASTQWEN4_IGNORE_LOCK") == "1":
+        return
+    import fcntl
+
+    p = Path(lock_env).expanduser()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    _LOCK_FH = open(p, "a+")
+    try:
+        fcntl.flock(_LOCK_FH, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(
+            f"[fast_mlx] another GPU job holds {p}; not starting the server "
+            "(set FASTQWEN4_IGNORE_LOCK=1 to override)"
+        )
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in ("generate", "server", "chat"):
+        sys.exit(__doc__)
+    cmd = sys.argv.pop(1)
+    if cmd == "server":
+        _hold_gpu_lock()
+    mu.load = _fast_load
+    if os.environ.get("FASTQWEN4", "1") != "0" and os.environ.get("FASTQWEN4_SPEC", "1") != "0":
+        import speculative
+
+        speculative.install()
+        print("[fast_mlx] lossless prompt-lookup speculative decoding enabled", file=sys.stderr)
+    import importlib
+
+    mod = importlib.import_module(f"mlx_lm.{cmd}")
+    if hasattr(mod, "load"):
+        mod.load = _fast_load
+    if cmd == "server" and os.environ.get("FASTQWEN4_BATCH", "0") != "1":
+        # Stock batched server mode pads/masks every request, bypassing single-stream kernels.
+        orig = mod.ModelProvider._load
+
+        def _load(self, *a, **k):
+            orig(self, *a, **k)
+            self.is_batchable = False
+
+        mod.ModelProvider._load = _load
+        if os.environ.get("FASTQWEN4_CHECKPOINTS", "1") != "0":
+            import prompt_checkpoints
+
+            prompt_checkpoints.install(mod)
+    sys.argv[0] = f"mlx_lm.{cmd}"
+    mod.main()
+
+
+if __name__ == "__main__":
+    main()
