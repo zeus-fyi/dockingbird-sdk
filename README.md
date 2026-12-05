@@ -6,7 +6,6 @@ commands:
   - uv tool install
   - dockingbird --version
   - dockingbird license activate
-  - dockingbird license trial
   - dockingbird license status
   - dockingbird license activations
   - dockingbird license deactivate
@@ -37,6 +36,8 @@ commands:
   - dockingbird wait
   - dockingbird results
   - dockingbird search
+  - dockingbird docs
+  - dockingbird ask
   - dockingbird set
   - dockingbird config
   - dockingbird connect
@@ -78,12 +79,12 @@ Dockingbird needs four tools and a license key. [Prerequisites](docs/getting-sta
 - Docker Desktop, which includes the buildx plugin. Docker Engine on Linux needs Docker's `docker-buildx-plugin` package.
 - [uv](https://docs.astral.sh/uv/). On a Mac, `brew install uv` installs it.
 - git at `/usr/bin/git`.
-- A license key after you sign up with email.
+- A license key after you sign up with email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) (see your [account portal](https://dockingbird.zeus.fyi/account/)).
 - Free for non-commercial personal usage.
 
 ## Install
 
-On a Mac, copy the key from your sign up email, then run this line.
+On a Mac, copy the key from your sign-up email (or your [account portal](https://dockingbird.zeus.fyi/account/)), then run this line.
 It hands the key to uv as the index's password, so the key never reaches your shell history or a command line.
 
 ```bash
@@ -100,7 +101,7 @@ unset UV_INDEX_ZEUSFYI_PASSWORD
 
 Check the install with `dockingbird --version`, then run `dockingbird license activate` to give this computer its seat.
 Never run a bare `uv tool install dockingbird`: `dockingbird` on public PyPI is only a placeholder stub — real releases come exclusively from `https://license.zeus.fyi/simple/` with your license key.
-The index serves an active license only, so a trial cannot install from it.
+The index serves active license keys only; sign up with your email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) to get a key (free for non-commercial personal usage).
 [Install](docs/getting-started/install.md) has the details and the failures.
 
 ## Use it
@@ -120,6 +121,8 @@ These commands cover a first day.
 | `dockingbird clean` | Frees disk space |
 | `dockingbird stop` | Turns everything off; nothing is lost |
 | `dockingbird egress` | Shows or sets what agents can reach |
+| `dockingbird docs "query"` | Searches Dockingbird's bundled docs offline with no network or Docker calls |
+| `dockingbird ask "question"` | Answers a question about Dockingbird grounded in the bundled docs (citing paths and anchors) |
 
 Every command explains itself with `dockingbird -h`, and `-h` after a command shows that command's help.
 `dockingbird COMMAND -h` prints the arguments of the release you installed.
@@ -142,11 +145,22 @@ An agent started with `start` works on the bus without a terminal. You hear from
 | `dockingbird read 1` | Shows one message and the files it names | [Delegate tasks](docs/guides/delegating-tasks.md) |
 | `dockingbird questions` | Lists the questions your agents ask, one row each | [Delegate tasks](docs/guides/delegating-tasks.md) |
 | `dockingbird answer 1 --option 2` | Answers a question by its option number, or in words | [Delegate tasks](docs/guides/delegating-tasks.md) |
-| `dockingbird wait claude-1` | Shows the agent's next message as it comes | [Delegate tasks](docs/guides/delegating-tasks.md) |
+| `dockingbird wait claude-1` | Shows the agent's next message as it comes (`--until done\|actionable`, `--kind`, `--phase`, `--exclude-phase` filter structured waits) | [Delegate tasks](docs/guides/delegating-tasks.md) |
 | `dockingbird results claude-1` | Saves the files the agent attached | [Delegate tasks](docs/guides/delegating-tasks.md) |
 | `dockingbird search "flaky test"` | Finds the newest messages that hold every word | [Delegate tasks](docs/guides/delegating-tasks.md) |
 
 [Message persistence](docs/concepts/message-persistence.md) says where messages are stored and when old bodies expire.
+
+### Docs search and questions
+
+Dockingbird bundles its documentation search index inside the installed package so both you and your agents can query it directly without a clone.
+
+| Command | What it does | Guide |
+|---|---|---|
+| `dockingbird docs "trust"` | Searches the bundled docs offline (`--list`, `--top N`, `--audience NAME`, `--section PATH#ANCHOR`, `--json`) | [Search the docs](docs/search.md) |
+| `dockingbird ask "how do I send a message that requires a reply"` | Retrieves the top matching bundled sections and synthesizes a concise cited answer via configured API key or local CLI (`--provider`, `--model`, `--base-url`, `--offline`, `--json`) | [Search the docs](docs/search.md) |
+
+Container agents on the bus also get the `bus_docs` MCP tool to search the same bundled documentation offline.
 
 ### Agents and sessions
 
@@ -282,10 +296,11 @@ Every command here only reads.
 
 ### Licensing
 
+Free for non-commercial personal usage after signing up with email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi).
+
 | Command | What it does | Guide |
 |---|---|---|
 | `dockingbird license activate` | Asks for your key, hidden, and takes a seat for this computer | [Licensing](docs/guides/licensing.md) |
-| `dockingbird license trial` | Starts this computer's trial instead | [Licensing](docs/guides/licensing.md) |
 | `dockingbird license status` | Shows the plan, its seats and the day the term ends | [Licensing](docs/guides/licensing.md) |
 | `dockingbird license activations` | Lists the computers that hold a seat; `--release ID` frees one | [Licensing](docs/guides/licensing.md) |
 | `dockingbird license deactivate` | Gives this computer's seat back | [Licensing](docs/guides/licensing.md) |
@@ -319,7 +334,8 @@ Exit codes are 0 for done, 1 for a problem with its next step printed, and 2 for
 - [Swarms](docs/guides/swarms.md), [swarm parameters](docs/guides/swarm-parameters.md) and [host load protection](docs/guides/host-load-protection.md) cover groups of agents and the host they run on.
 - [Run your own control plane](docs/guides/control-plane-setup.md) and [install a team fleet](docs/guides/team-fleet.md) cover a team's shared hosts.
 - [Message persistence](docs/concepts/message-persistence.md) and [agent tools](docs/reference/agent-tools.md) explain where messages live and what tools an agent gets.
-- [Changes from v0.15.29 to v0.15.64](docs/release-notes/changes-v0.15.29-to-v0.15.64.md) and [v0.7.0 to v0.15.28](docs/release-notes/changes-v0.7.0-to-v0.15.28.md) list what each release changed; [Stable releases](docs/stable-notes/README.md) holds promoted release notes.
+- [Search the docs](docs/search.md) covers offline search (`dockingbird docs`), grounded Q&A (`dockingbird ask`), and container `bus_docs`.
+- [Changes from v0.15.65 to v0.15.71](docs/release-notes/changes-v0.15.65-to-v0.15.71.md), [v0.15.29 to v0.15.64](docs/release-notes/changes-v0.15.29-to-v0.15.64.md), and [v0.7.0 to v0.15.28](docs/release-notes/changes-v0.7.0-to-v0.15.28.md) list what each release changed; [Stable releases](docs/stable-notes/README.md) holds promoted release notes.
 - [Troubleshooting](docs/troubleshooting.md) lists every message Dockingbird prints, by its id, with the next step.
 - [Third-party notices](docs/reference/third-party-notices.md) lists the licences and notices of the third-party software Dockingbird carries.
 - [Operator guide](docs/operator-guide.md) is the long form, with sign-ins, update, clean, licensing and what lives where.

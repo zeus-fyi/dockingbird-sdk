@@ -57,7 +57,7 @@ The binary lands at `~/.local/share/dockingbird/bin/dockingbird-gui` (or `$DOCKI
 dockingbird ui
 ```
 
-`ui` opens the GUI that `dockingbird ui --install` put in Dockingbird's folder, else a `dockingbird-gui` on your `PATH`. It runs only the version this Dockingbird pins, 0.1.26 for Dockingbird 0.15.64. Another version stops with `GUI_WRONG_VERSION` and the install command.
+`ui` opens the GUI that `dockingbird ui --install` put in Dockingbird's folder, else a `dockingbird-gui` on your `PATH`. It runs only the version this Dockingbird pins, 0.1.26 for Dockingbird 0.15.71. Another version stops with `GUI_WRONG_VERSION` and the install command.
 
 ```bash
 dockingbird ui stop

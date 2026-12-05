@@ -35,7 +35,8 @@ command not found	docs/troubleshooting/install-fails.md|docs/getting-started/ins
 make a repository ready with init	docs/getting-started/first-run.md|docs/quickstart.md
 how do I stop everything	docs/guides/daily-loop.md
 start a task and wait for its result	docs/guides/delegating-tasks.md
-start a trial without a key	docs/guides/licensing.md|docs/getting-started/activate.md
+is dockingbird free for personal use	docs/faq.md|docs/getting-started/install.md|docs/concepts/licensing-model.md
+how do I sign up and get a license key	docs/getting-started/install.md|docs/getting-started/activate.md|docs/faq.md
 add a second mac over ssh	examples/two-macs-ssh/README.md|docs/guides/hosts.md
 update while agents are running	examples/update-with-agents-running/README.md|docs/guides/updates.md
 uninstall everything and give the seat back	examples/uninstall-completely/README.md|docs/guides/clean-and-uninstall.md
@@ -120,3 +121,10 @@ how do I pick up a stopped agent and keep its /tmp files	docs/guides/debugging-a
 GUI_NEEDS_LICENSE	docs/troubleshooting.md#gui_needs_license
 GUI_LICENSE_REFUSED	docs/troubleshooting.md#gui_license_refused
 LICENSE_REFUSED	docs/troubleshooting.md#license_refused
+
+# Docs search, grounded Q&A (dockingbird ask), and v0.15.65-v0.15.71 behaviour
+how do I ask a question about dockingbird from the CLI	docs/search.md|docs/faq.md|README.md
+dockingbird ask --offline	docs/search.md
+bus_docs	docs/search.md|docs/reference/agent-tools.md
+CLAUDE_CODE_NO_MODEL_FALLBACK	docs/concepts/claude-code-and-codex.md|docs/guides/debugging-agents.md|docs/release-notes/changes-v0.15.65-to-v0.15.71.md
+why did bus_request return CONTENT_TOO_LARGE	docs/reference/agent-tools.md|docs/guides/mcp-and-services.md|docs/release-notes/changes-v0.15.65-to-v0.15.71.md

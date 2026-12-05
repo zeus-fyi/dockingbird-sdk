@@ -19,11 +19,11 @@ Activation comes next, on the [activate](activate.md) page.
 ## Before you start
 
 - The items on [prerequisites](prerequisites.md) pass their checks: `docker version`, `docker buildx version`, `uv --version` and `git --version`.
-- Your license key is copied from your purchase email. A trial cannot install from the index, because the index serves an active license only.
+- A license key obtained after signing up with your email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) (free for non-commercial personal usage). The release index serves active license keys only.
 
 ## 1. Install on a Mac
 
-Copy your key from the purchase email, then run the line below.
+Copy your key from your sign-up email (or your [account portal](https://dockingbird.zeus.fyi/account/)), then run the line below.
 uv gets the key through its environment, so your shell history never holds it.
 The record of the install keeps the index address and leaves the key out.
 
@@ -103,10 +103,10 @@ If you installed the stub, run `uv tool uninstall dockingbird`, then run the ins
 
 ## A failed install
 
-The index serves an active license only.
-A wrong key, a license that is not active, or a trial gives uv an authentication error, and no `dockingbird` command appears.
+The index serves active license keys only.
+A wrong key or an inactive license gives uv an authentication error, and no `dockingbird` command appears.
 The error text is uv's own and is not a Dockingbird message, so it has no message id.
-Copy the key from your purchase email again and run the install line again.
+Copy the key from your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/) again and run the install line again.
 
 ## When it fails
 

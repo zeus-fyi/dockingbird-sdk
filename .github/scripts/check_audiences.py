@@ -32,10 +32,11 @@ WALK = ("README.md", "CHANGELOG.md", "docs/", "examples/", "templates/")
 SKIP_PREFIXES = ("docs/plan/", "docs/reference/third-party-notices.md")
 # Immutable historical promoted stable-release snapshots (`docs/stable-notes/v*.md`)
 # remain checked against the GA allowlists, with only explicitly retired historical
-# roles/agents that were GA in those promoted releases allowed there.
+# roles/agents/aliases that were GA in those promoted releases allowed there.
 HISTORICAL_STABLE_PREFIX = "docs/stable-notes/v"
 HISTORICAL_STABLE_RETIRED_ROLES = frozenset(("hands",))
 HISTORICAL_STABLE_RETIRED_AGENTS = frozenset(("dockingbird-hands",))
+HISTORICAL_STABLE_RETIRED_HARNESSES = frozenset(("antigravity",))
 # Global CLI flags documented in docs/reference/commands.md that are not subcommands.
 GLOBAL_FLAGS = frozenset(("--home", "--json", "--verbose", "-h", "-v", "--help", "--version"))
 GLOBAL_ALIASES = {"help": "--help", "version": "--version"}
@@ -261,7 +262,7 @@ def main() -> int:
                 for harness in sorted(set(HARNESS_FLAG_RE.findall(snippet))):
                     if harness.isupper() or harness.lower() in PLACEHOLDER_WORDS:
                         continue
-                    if harness.lower() not in ga_harnesses:
+                    if harness.lower() not in ga_harnesses and not (is_historical_stable and harness.lower() in HISTORICAL_STABLE_RETIRED_HARNESSES):
                         errors.append(f"{rel}: code passes `--harness {harness}` which is not a GA harness")
 
     for err in errors:

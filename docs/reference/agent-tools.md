@@ -20,7 +20,7 @@ An agent reaches Dockingbird through MCP tools that all start with `bus_` or `br
 | `full` | 39: the 25 tools of `default` and `bus` together and the 14 browser tools, plus the 10 fleet tools on a joined home | `tools = "full"` |
 | browser | 14, added: `browser_open`, `browser_read`, `browser_click`, `browser_type`, `browser_press`, `browser_hover`, `browser_scroll`, `browser_drag`, `browser_screenshot`, `browser_login`, `browser_cdp`, `browser_bidi`, `browser_webdriver`, `browser_release` | added to whatever set the config names, when the config says `browser = "chrome"`; also in `full` |
 
-The `bus` set never holds `bus_status`: its project overview answers only a session that holds claims, and refuses the others with `FORBIDDEN`. The `full` set counts 24 tools for `default` and `bus` together because `bus_whoami` and `bus_session` sit in both. It holds the browser tools too, so a `full` agent has them with no `browser` key. With no browser connection and no sidecar, its `browser_open` is refused with `no-grant`.
+The `bus` set never holds `bus_status`: its project overview answers only a session that holds claims, and refuses the others with `FORBIDDEN`. The `full` set counts 25 tools for `default` and `bus` together because `bus_whoami` and `bus_session` sit in both. It holds the browser tools too, so a `full` agent has them with no `browser` key. With no browser connection and no sidecar, its `browser_open` is refused with `no-grant`.
 
 `bus_whoami` answers a `tools` list with the names the agent holds. [The config keys page](files/app-config.md) says where `tools` goes in a config, and [the swarm definition page](files/swarm-definition.md) says where it goes in a swarm role.
 
@@ -50,7 +50,7 @@ A session's standing grant follows the tools it holds. `bus_renew` or `bus_relea
 
 ## The bus tools
 
-These 15 tools are the `bus` set. `bus_whoami` and `bus_session` are in `default` too.
+These 16 tools are the `bus` set. `bus_whoami` and `bus_session` are in `default` too.
 
 | Tool | Arguments | Returns |
 |---|---|---|
@@ -122,9 +122,9 @@ These nine tools are in the `default` set only, apart from `bus_whoami` and `bus
 | `bus_release` | `group_id` (required); `idempotency_key` | `group_id`, `result` (`RELEASED` or `WAITING_FOR_EFFECTS`), `promoted_waiters` and `protection_loss`. Keyed |
 | `bus_submit` | `commit` (required, the full 40 or 64 character lowercase hex id); `repository_id`; `idempotency_key` | a status of `PUBLISHED`, `STALE`, `REFUSED` or `UNKNOWN`, all of them answers. Retry `UNKNOWN` with the same key. Keyed |
 | `bus_connections` | none | `grants`: each owner-issued connection grant with its operations and resource aliases, never a credential or a host path |
-| `bus_request` | `grant_id`, `connection_id`, `operation` and `resource` (required); `parameters`; `idempotency_key` | the queued job: `job_id`, the request, `state`, `created_at`. Keyed |
-| `bus_request_status` | `job_id` (required) | the job's `state` (`queued`, `executing`, `succeeded`, `failed`, `refused`, `cancelled` or `unknown`), its `reason` when failed, and its result. A finished `git.fetch` names its bundle file, and a `git.push` sends the published head |
-| `bus_request_cancel` | `job_id` (required); `idempotency_key` | the job. A started effect cannot be undone. Keyed |
+| `bus_request` | `grant_id`, `connection_id`, `operation` and `resource` (required); `parameters`; `idempotency_key` | the compact job summary (`job_id`, `state`, `created_at`, `connection_id`, `operation`, `resource`), never echoing `parameters`; trimmed to `job_id`, `state` and `idempotency_key` if needed so a queued request never fails with `CONTENT_TOO_LARGE` (`RPC_RESULT_TOO_LARGE`). Resending with the same `idempotency_key` returns the same job. Keyed |
+| `bus_request_status` | `job_id` (required) | the compact job summary (`job_id`, `state` of `queued`, `executing`, `succeeded`, `failed`, `refused`, `cancelled` or `unknown`, `created_at`, `connection_id`, `operation`, `resource` — never echoing `parameters`), its `reason` when failed, and its result. A finished `git.fetch` names its bundle file, and a `git.push` sends the published head |
+| `bus_request_cancel` | `job_id` (required); `idempotency_key` | the compact job summary without echoed `parameters`. A started effect cannot be undone. Keyed |
 
 `bus_status` answers `FORBIDDEN` for the project lists when the session holds no claim. The repository of `bus_claim` and `bus_submit` defaults to the agent's own, the one `bus_whoami` shows. Commits published under `default` or `full` reach your checkout through `dockingbird sync`, which [the sync model](../concepts/sync-model.md) describes.
 

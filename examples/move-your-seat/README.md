@@ -19,7 +19,7 @@ This cookbook moves a seat from an old computer to a new laptop. A seat is one p
 ## Before you start
 
 - Dockingbird is installed on the new laptop. Check with `dockingbird --version`. If it is not, follow [recover from a failed install](../recover-from-a-failed-install/README.md).
-- You have the license key from the purchase email. Both `activate` and `activations` ask for it, hidden.
+- You have your license key from your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/). Both `activate` and `activations` ask for it, hidden.
 - You saved what you want from the old computer: results, configs and `hosts.toml`. The [backup guide](../../docs/guides/backup-and-restore.md) lists them.
 
 ## 1. Give the seat back from the old laptop

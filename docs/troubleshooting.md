@@ -14863,7 +14863,7 @@ Exit status: 0 (done).
 
 ### HELP_CONFIG_COMMAND
 
-When: You ran `dockingbird -h` in a repo whose `.dockingbird/` folder, or a config you added with `dockingbird config add`, gives agents a command of its own. Each row names the command, its summary and the file it comes from.
+When: You ran `dockingbird -h` in a repo whose `.dockingbird/` folder gives agents a command of its own. Each row names the command, its summary and the file it comes from.
 
 One row of a table; its cells line up with the rows around it.
 
@@ -14875,6 +14875,26 @@ Or:
 
 ```text
   {command}  ({file})
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### HELP_ADDED_COMMANDS
+
+When: You ran `dockingbird -h` in a home where configs you added with `dockingbird config add` provide commands. The top help screen shows their count so a large list of added configs never crowds out the built-in commands; run `dockingbird config list` to see each one.
+
+One row of a table; its cells line up with the rows around it.
+
+```text
+  {count} added command (dockingbird config list)
+```
+
+Or:
+
+```text
+  {count} added commands (dockingbird config list)
 ```
 
 Next step: none; it only informs.
@@ -18988,7 +19008,13 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### GUI_INSTALLING
 
-When: You ran `dockingbird ui --install`, or `dockingbird update` found no dockingbird-gui installed, or one at another version than the one this Dockingbird expects. Dockingbird is downloading that version over HTTPS from the release server (`https://license.zeus.fyi/gui/<version>/`) using your activation's download token. With none installed, `dockingbird update` gets it only once Dockingbird is set up, and never on a computer this Dockingbird pins no dockingbird-gui build for.
+When: You ran `dockingbird ui --install`, or `dockingbird update` found no dockingbird-gui installed, or one at another version than the one this Dockingbird expects. Dockingbird is downloading that version from the GUI repository with your own git and SSH key, or over HTTPS from the release server on a package-index install. With none installed, `dockingbird update` gets it only once Dockingbird is set up, and never on a computer this Dockingbird pins no dockingbird-gui build for.
+
+```text
+Getting dockingbird-gui {version} from {gui_repo} ...
+```
+
+Or:
 
 ```text
 Getting dockingbird-gui {version} from the release server ...
@@ -19144,7 +19170,44 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### GUI_FETCH_FAILED
 
-When: Getting dockingbird-gui failed, so nothing was installed and the one you had stays. The HTTPS download from the release server didn't finish (run with `--verbose` to see why).
+When: Getting dockingbird-gui failed, so nothing was installed and the one you had stays. On a git install, git couldn't read the private GUI repository over SSH (the line shows git's own words, such as a refused key), that version has no release there, git isn't on your `PATH` or couldn't start, no answer came in time, or the answer was larger than Dockingbird reads. On a package-index install, the HTTPS download from the release server didn't finish (run with `--verbose` to see why).
+
+```text
+Dockingbird couldn't get dockingbird-gui {version}.
+git said:
+  {said}
+Check that your git can read this repository:
+  git@github.com:{gui_repo}.git
+Then run dockingbird ui --install again.
+```
+
+Or:
+
+```text
+Dockingbird couldn't get dockingbird-gui {version}.
+It needs git, and git isn't on your PATH or doesn't start.
+Install git, then run dockingbird ui --install again.
+```
+
+Or:
+
+```text
+Dockingbird couldn't get dockingbird-gui {version}.
+No answer came within {elapsed} from:
+  git@github.com:{gui_repo}.git
+Check the network, then run dockingbird ui --install again.
+```
+
+Or:
+
+```text
+Dockingbird couldn't get dockingbird-gui {version}.
+git's answer was over {limit}.
+That is more than Dockingbird reads.
+Nothing was installed.
+```
+
+Or:
 
 ```text
 Dockingbird couldn't get dockingbird-gui {version}.
@@ -19152,7 +19215,10 @@ Check the network and that this computer's license is active
 (dockingbird license status), then run dockingbird ui --install again.
 ```
 
-Next step: dockingbird ui --install
+Next step, as the message gives it:
+
+- dockingbird ui --install
+- none, where the message only informs
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -28360,6 +28426,13 @@ Renew it, then: dockingbird license status --refresh
 Or:
 
 ```text
+This computer has no license yet; agents start as usual for now.
+License it: dockingbird license activate
+```
+
+Or:
+
+```text
 This computer has no license.
 Activate it: dockingbird license activate
 ```
@@ -28541,7 +28614,7 @@ Exit status: 0 (done).
 
 ### LICENSE_NOTE
 
-When: You started an agent, and the license has something to say: its term ends soon, the license server hasn't answered lately, or it ended and its grace time runs. The agent starts; `dockingbird license status` says more.
+When: You started an agent, and the license has something to say: its term ends soon, the license server hasn't answered lately, it ended and its grace time runs, or it can't be used while licensing isn't enforced. The agent starts; `dockingbird license status` says more.
 
 ```text
 Your Dockingbird license ends {until}; renew it to keep starting new agents.
@@ -28557,6 +28630,12 @@ Or:
 
 ```text
 The license ended; starts stop after a grace time: dockingbird license status
+```
+
+Or:
+
+```text
+The license can't be used, and isn't enforced yet: dockingbird license status
 ```
 
 Next step, as the message gives it:
@@ -28675,14 +28754,14 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### LICENSE_CLIENT_PATH_INVALID
 
-When: A custom license program path override is set in your shell, and it isn't the full path of an existing program. Unset the override to use the pinned program Dockingbird downloads.
+When: A custom license program path override is set in your shell, which isn't allowed with licensing enforced or isn't the full path of an existing program. Unset the override to use the pinned program Dockingbird downloads.
 
 ```text
 The configured license client path is invalid.
 Remove the override from your shell environment to use the pinned program.
 ```
 
-Next step: unset the license client path override in your shell environment.
+Next step: Remove the override from your shell environment to use the pinned program.
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -28768,6 +28847,19 @@ Activate it with a key: dockingbird license activate
 ```
 
 Next step: dockingbird license activate
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### LICENSE_TRIAL_ALREADY_LICENSED
+
+When: You ran `dockingbird license trial`, and this computer already has a verified non-trial license. Nothing changed, so your existing license stays intact; check it with `dockingbird license status`.
+
+```text
+This computer already has a {plan} license, so no trial was started.
+Check it: dockingbird license status
+```
+
+Next step: dockingbird license status
 
 Exit status: 1 (a problem Dockingbird printed).
 

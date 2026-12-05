@@ -119,7 +119,8 @@ PAGE_GROUPS = (
      "files/home-layout.md files/fleet-store.md environment-variables.md limits.md ports-and-hosts.md metrics.md "
      "agent-tools.md fleet-tools.md third-party-notices.md") + ["docs/search.md"]),
     ("Optional", ("docs/stable-notes/", "docs/release-notes/", "docs/legal/", "docs/"), ["docs/operator-guide.md",
-     "docs/stable-notes/README.md", "docs/stable-notes/v0.15.60.md", "docs/release-notes/next.md",
+     "docs/stable-notes/README.md", "docs/stable-notes/v0.15.71.md", "docs/stable-notes/v0.15.60.md",
+     "docs/release-notes/next.md", "docs/release-notes/changes-v0.15.65-to-v0.15.71.md",
      "docs/release-notes/changes-v0.15.29-to-v0.15.64.md", "docs/release-notes/changes-v0.7.0-to-v0.15.28.md",
      "docs/release-notes/v0.6.5.md", "docs/legal/eula.md", "docs/legal/privacy.md"]),
 )

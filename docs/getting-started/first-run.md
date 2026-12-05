@@ -20,7 +20,7 @@ Pick a git repository you work in, run `dockingbird init` there, then start `cla
 
 ## Before you start
 
-- Dockingbird is installed and activated. `dockingbird --version` prints a version, and `dockingbird license status` prints "Licensed: ..." or the trial line. See [install](install.md) and [activate](activate.md).
+- Dockingbird is installed and activated. `dockingbird --version` prints a version, and `dockingbird license status` prints "Licensed: ...". See [install](install.md) and [activate](activate.md).
 - Docker answers. `docker version` prints without an error.
 - You are in a git repository with at least one commit on a branch. Agents start from your last commit, never from uncommitted edits.
 

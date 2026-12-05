@@ -23,7 +23,7 @@ This page follows the install from the first command to the first `dockingbird c
 | uv | `uv --version` prints a version | `brew install uv` on a Mac |
 | git at `/usr/bin/git` | `/usr/bin/git --version` prints a version | Install git |
 | Docker Desktop, or Docker Engine with buildx on Linux | `docker version` and `docker buildx version` print versions | Install Docker |
-| Your license key | The purchase email holds it | See the support page |
+| Your license key | Sign up with email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) (free for non-commercial personal usage) | See [SUPPORT.md](../../SUPPORT.md) |
 
 The install is done when uv exits 0 and this command prints a version.
 
@@ -53,15 +53,11 @@ A wrong, truncated or revoked key makes the release index answer with an HTTP 40
 
 The fix has three checks.
 
-1. Copy the key from the purchase email again. The `pbpaste` in the command reads whatever is on the clipboard, so a link or a copied sentence in its place fails.
+1. Copy the key from your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/) again. The `pbpaste` in the command reads whatever is on the clipboard, so a link or a copied sentence in its place fails.
 2. On Linux, run `read -rs UV_INDEX_ZEUSFYI_PASSWORD`, paste the key, press Enter, and use `"$UV_INDEX_ZEUSFYI_PASSWORD"` in place of `"$(pbpaste)"`. Run `unset UV_INDEX_ZEUSFYI_PASSWORD` when uv is done.
-3. If the key is right and the 401 stays, the license may have ended. See [SUPPORT.md](../../SUPPORT.md) for where to ask.
+3. If the key is right and the 401 stays, the license may have ended. Check your [account portal](https://dockingbird.zeus.fyi/account/) or see [SUPPORT.md](../../SUPPORT.md).
 
-## Step 3. A trial
-
-The index serves an active license only, so a trial cannot install from it. Install with a license key as in step 2, then run `dockingbird license activate`.
-
-## Step 4. The command is not found
+## Step 3. The command is not found
 
 uv installed Dockingbird, but the shell does not know where uv puts programs. The shell prints its own "command not found".
 
@@ -71,7 +67,7 @@ uv tool update-shell
 
 Open a new terminal, then run `dockingbird --version` again. The step is done when it prints a version.
 
-## Step 5. Tab completion run twice
+## Step 4. Tab completion run twice
 
 `dockingbird completion --install` adds tab completion. A second run is not a failure. It prints [COMPLETION_ALREADY](../troubleshooting.md#completion_already) and exits 0.
 
@@ -81,7 +77,7 @@ Tab completion for {shell} was installed already; its script is current:
   {rc} sources it
 ```
 
-## Step 6. Activation stops
+## Step 5. Activation stops
 
 `dockingbird license activate` is the first command that reaches the license server. Three messages can stop it here.
 
@@ -100,7 +96,7 @@ No fix exists on that computer. Dockingbird runs on Apple silicon Macs and arm64
 
 When the server cannot be reached, the command prints [LICENSE_AUTHORITY_UNAVAILABLE](../troubleshooting.md#license_authority_unavailable) and changes nothing. Get online and run it again. The [licensing guide](../guides/licensing.md) lists the other license messages.
 
-## Step 7. Docker is missing
+## Step 6. Docker is missing
 
 The first `dockingbird claude` checks Docker before it builds anything.
 
@@ -117,7 +113,7 @@ On Linux it names `https://docs.docker.com/engine/install/` instead. Install Doc
 
 [DOCKER_BUILDX_MISSING](../troubleshooting.md#docker_buildx_missing) exits 1 when Docker has no buildx plugin. Docker Desktop includes it, so update Docker Desktop. On Linux, install Docker's `docker-buildx-plugin` package.
 
-## Step 8. git is missing
+## Step 7. git is missing
 
 The prerequisite is git at `/usr/bin/git`. The catalogue holds no message for a missing git, so the check is yours: `/usr/bin/git --version` must print a version. Install git so that `/usr/bin/git` exists, then run `dockingbird claude` again.
 

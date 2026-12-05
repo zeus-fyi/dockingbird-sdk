@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting index: install, Docker, licensing and the command line"
-summary: "The 72 message ids about installing, Docker, the license and typing a command, each with when it appears."
+summary: "The 74 message ids about installing, Docker, the license and typing a command, each with when it appears."
 audience: first-day
 commands: []
 ---
@@ -9,7 +9,7 @@ commands: []
 
 # Troubleshooting index: install, Docker, licensing and the command line
 
-Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 72 ids about installing, Docker, the license and typing a command.
+Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 74 ids about installing, Docker, the license and typing a command.
 
 | Id | When it appears |
 |---|---|
@@ -53,25 +53,27 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`COORDINATOR_RESHAPING`](../troubleshooting.md#coordinator_reshaping) | A connection that uses your Mac's ssh-agent was added, or the last one was disconnected, while no agent ran, so Dockingbird restarted to take Docker Desktop's forwarded ssh-agent, or to give it back. |
 | [`COORDINATOR_RESHAPE_LATER`](../troubleshooting.md#coordinator_reshape_later) | A connection that uses your Mac's ssh-agent was added, or the last one was disconnected, while agents run. |
 | [`COORDINATOR_AGENT_SOCKET_MISSING`](../troubleshooting.md#coordinator_agent_socket_missing) | Dockingbird started, and Docker had no ssh-agent socket for it, so it started without your Mac's ssh-agent: this Docker is not Docker Desktop, or Docker Desktop lost its socket. |
-| [`HELP_CONFIG_COMMAND`](../troubleshooting.md#help_config_command) | You ran `dockingbird -h` in a repo whose `.dockingbird/` folder, or a config you added with `dockingbird config add`, gives agents a command of its own. |
+| [`HELP_CONFIG_COMMAND`](../troubleshooting.md#help_config_command) | You ran `dockingbird -h` in a repo whose `.dockingbird/` folder gives agents a command of its own. |
+| [`HELP_ADDED_COMMANDS`](../troubleshooting.md#help_added_commands) | You ran `dockingbird -h` in a home where configs you added with `dockingbird config add` provide commands. |
 | [`LICENSE_SHOWN`](../troubleshooting.md#license_shown) | You ran `dockingbird license status`. |
 | [`LICENSE_ACTIVATED`](../troubleshooting.md#license_activated) | You ran `dockingbird license activate` and pasted or piped your key: this computer is now linked to that license, and the line under it says how many computers are linked (with an older license program, how many seats are in use). |
 | [`LICENSE_TRIAL_STARTED`](../troubleshooting.md#license_trial_started) | You ran `dockingbird license trial`: this computer's trial started, and the line says until when. |
 | [`LICENSE_RELEASED`](../troubleshooting.md#license_released) | You ran `dockingbird license deactivate`: this computer's seat is free for another computer, and its license is gone from it. |
 | [`LICENSE_ACTIVATIONS`](../troubleshooting.md#license_activations) | You ran `dockingbird license activations` with your key: one line for each computer linked to the license, with the day it was activated and the day it was last seen, and how to free one with `--release`. |
 | [`LICENSE_ACTIVATION_RELEASED`](../troubleshooting.md#license_activation_released) | You ran `dockingbird license activations --release` with an activation's id: that computer no longer uses a seat, and the list that follows is without it. |
-| [`LICENSE_NOTE`](../troubleshooting.md#license_note) | You started an agent, and the license has something to say: its term ends soon, the license server hasn't answered lately, or it ended and its grace time runs. |
+| [`LICENSE_NOTE`](../troubleshooting.md#license_note) | You started an agent, and the license has something to say: its term ends soon, the license server hasn't answered lately, it ended and its grace time runs, or it can't be used while licensing isn't enforced. |
 | [`LICENSE_REFUSED`](../troubleshooting.md#license_refused) | You started an agent, and the license doesn't allow new agents: this computer has none, its term ended, the license server hasn't answered for too long, the license authority ended it, its seat was freed elsewhere, the license file belongs to another computer or can't be read, or it needs a newer Dockingbird. |
 | [`LICENSE_CLIENT_DAMAGED`](../troubleshooting.md#license_client_damaged) | Dockingbird's license program is missing, took too long, or answered something Dockingbird can't read. |
 | [`LICENSE_CLIENT_UNAVAILABLE`](../troubleshooting.md#license_client_unavailable) | You started an agent, and Dockingbird couldn't download its license program, or the notices served with it, from the license authority; the line says why (no network, the server's answer, a timeout). |
 | [`LICENSE_CLIENT_DIGEST_MISMATCH`](../troubleshooting.md#license_client_digest_mismatch) | Dockingbird downloaded its license program, or the notices served with it, and the file isn't the one this version of Dockingbird expects, so neither was kept; `--verbose` says `NOTICES.txt` when it was the notices. |
-| [`LICENSE_CLIENT_PATH_INVALID`](../troubleshooting.md#license_client_path_invalid) | A custom license program path override is set in your shell, and it isn't the full path of an existing program. |
+| [`LICENSE_CLIENT_PATH_INVALID`](../troubleshooting.md#license_client_path_invalid) | A custom license program path override is set in your shell, which isn't allowed with licensing enforced or isn't the full path of an existing program. |
 | [`LICENSE_PLATFORM_UNSUPPORTED`](../troubleshooting.md#license_platform_unsupported) | Dockingbird's license program is made for Apple silicon Macs and arm64 Linux, and this computer is neither. |
 | [`LICENSE_AUTHORITY_UNAVAILABLE`](../troubleshooting.md#license_authority_unavailable) | Dockingbird couldn't reach the license server, to download its license program or for a `dockingbird license` action. |
 | [`LICENSE_AUTHORITY_REFUSED`](../troubleshooting.md#license_authority_refused) | A `dockingbird license` action didn't work for a reason Dockingbird has no words of its own for, so the line shows what the license program said. |
 | [`LICENSE_SEATS_FULL`](../troubleshooting.md#license_seats_full) | You ran `dockingbird license activate`, and the license's seats already link every computer they admit: its seats times the computers each seat may link. |
 | [`LICENSE_KEY_INVALID`](../troubleshooting.md#license_key_invalid) | The key you pasted or piped isn't one the license authority knows, or isn't a key at all: `ZF-` then five groups of five letters or digits. |
 | [`LICENSE_TRIAL_USED`](../troubleshooting.md#license_trial_used) | You ran `dockingbird license trial`, and this computer has had its trial. |
+| [`LICENSE_TRIAL_ALREADY_LICENSED`](../troubleshooting.md#license_trial_already_licensed) | You ran `dockingbird license trial`, and this computer already has a verified non-trial license. |
 | [`LICENSE_KEY_IN_ARGV`](../troubleshooting.md#license_key_in_argv) | You typed a license key on the command line, where other programs and your shell history can read it. |
 | [`LICENSE_SEAT_STILL_HELD`](../troubleshooting.md#license_seat_still_held) | You ran `dockingbird clean --all`, and the license server didn't answer, so this computer still uses a seat. |
 | [`LICENSE_UPDATE_NEEDS_LICENSE`](../troubleshooting.md#license_update_needs_license) | `dockingbird update` (or `--check`) on an install from the release index found no activation on this computer: the index serves new versions only to an activated computer, with the download token its activation came with. |
