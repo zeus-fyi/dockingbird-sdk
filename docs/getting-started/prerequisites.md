@@ -44,8 +44,8 @@ Dockingbird starts Docker Desktop itself when it is stopped, so a stopped Docker
 
 ## 2. uv
 
-uv installs the `dockingbird` command from Zeusfyi's release index.
-On a Mac, `brew install uv` installs it. Other platforms follow the [uv documentation](https://docs.astral.sh/uv/).
+uv installs the `dockingbird` command from Zeusfyi's release index into `~/.local/bin/dockingbird` and powers `dockingbird update`.
+It must live in an absolute `PATH` directory outside `~/.local/share/dockingbird` (such as `/opt/homebrew/bin/uv` from `brew install uv` on a Mac, or `~/.local/bin/uv` from Astral's installer). The one-step install script on [install](install.md) installs `uv` automatically if it is missing. Other platforms follow the [uv documentation](https://docs.astral.sh/uv/).
 
 ```bash
 uv --version
@@ -55,14 +55,15 @@ Done when uv prints its version.
 
 ## 3. git
 
-Dockingbird looks for git at `/usr/bin/git`.
-It works on a git repository and copies your branch for the agents, so the repo needs a commit on a branch.
+Dockingbird invokes git specifically at `/usr/bin/git` (not only a Homebrew copy).
+On macOS, Xcode Command Line Tools provides `/usr/bin/git` (`xcode-select --install` if missing); on Linux, install your distro's `git` package.
+Dockingbird works on a git repository and copies your branch for the agents, so the repo needs a commit on a branch.
 
 ```bash
-git --version
+/usr/bin/git --version
 ```
 
-Done when git prints its version.
+Done when `/usr/bin/git` prints its version. You do not need to manually install `zeusfyi-license`, `dockingbird-gui`, Claude Code, Codex, or Antigravity on your host — Dockingbird installs and verifies them automatically under `~/.local/share/dockingbird`.
 
 ## 4. Disk space and network
 
