@@ -1,8 +1,5 @@
 """Lossless speculative decoding with prompt-lookup drafts for Qwen4 (hybrid DeltaNet).
 
-The `_SRC_ALL` recurrence kernel adapts `mlx_lm.kernels.gated_delta`
-(Copyright (c) 2025 Apple Inc., MIT License; see `qwen/NOTICE`).
-
 Draft: the continuation of the most recent earlier occurrence of the last 3 tokens in
 the context (prompt + generated). Coding agents re-emit large spans of code they have
 read, so these drafts are often long and right.
@@ -26,6 +23,7 @@ from __future__ import annotations
 import functools
 import logging
 import math
+import os
 
 import mlx.core as mx
 
@@ -38,13 +36,16 @@ try:
     from .kernels import sample_kernel
 except Exception:
     sample_kernel = None
+from mlx_lm.kernels.gated_delta import gated_delta_kernel
 from mlx_lm.layers.recurrent import compute_g, gated_delta_update
 from mlx_lm.models.qwen4_exp import layers as L
 
 NGRAM = 3
 NGRAM_HI = 5
-MAX_DRAFT = 15       # S = 1 + 15 = 16 hits v8 batched MoE + MLX M=16 tile cleanly
-MAX_DRAFT_STREAK = 31  # Adaptive S=32 during 100%-accepted verbatim copy streaks
+MAX_DRAFT = 15           # S = 1 + 15 = 16 hits v9 batched MoE + MLX M=16 tile cleanly
+MAX_DRAFT_STREAK = 31    # Adaptive S=32 on 100%-accepted verbatim copy streak
+MAX_DRAFT_SUPER = 47     # Adaptive S=48 on consecutive 100%-accepted super-streak
+MAX_DRAFT_MEGA = 63      # Adaptive S=64 on 2+ consecutive 100%-accepted super-streaks
 STREAK_MIN_ACCEPT = 8
 MIN_DRAFT = 2
 MAX_INDEX_TOKENS = 65536
@@ -170,20 +171,46 @@ def rollback(model, cache, cap, S: int, keep: int):
     for layer, c in zip(model.layers, cache):
         if layer.layer_type == "linear_attention":
             rec = cap[id(c)]
-            K1 = rec["K"] - 1
-            c[0] = mx.contiguous(rec["conv_full"][:, keep:keep + K1])
-            if "states" in rec:
-                c[1] = rec["states"][keep - 1][None] if keep > 0 else rec.get("state_in")
-            elif keep == 0:
-                c[1] = rec["state_in"]
+            if isinstance(rec, tuple):
+                conv_in, proj, CD, K, state_in = rec[0], rec[1], rec[2], rec[3], rec[4]
+                K1 = K - 1
+                conv_full = mx.concatenate([conv_in, proj[..., :CD]], axis=1)
+                c[0] = mx.contiguous(conv_full[:, keep:keep + K1])
+                if len(rec) == 6:
+                    c[1] = rec[5][keep - 1][None] if keep > 0 else state_in
+                elif keep == 0:
+                    c[1] = state_in
+                else:
+                    _, new_state = gated_delta_kernel(
+                        rec[5][:, :keep], rec[6][:, :keep], rec[7][:, :keep],
+                        rec[8][:, :keep], rec[9][:, :keep], state_in, None,
+                    )
+                    c[1] = new_state
             else:
-                _, new_state = gated_delta_update(
-                    rec["q"][:, :keep], rec["k"][:, :keep], rec["v"][:, :keep],
-                    a=rec["a"][:, :keep], b=rec["b"][:, :keep],
-                    A_log=rec["A_log"], dt_bias=rec["dt_bias"],
-                    state=rec["state_in"], mask=None, use_kernel=True,
-                )
-                c[1] = new_state
+                K1 = rec["K"] - 1
+                if "conv_in" in rec:
+                    conv_full = mx.concatenate([rec["conv_in"], rec["proj"][..., : rec["CD"]]], axis=1)
+                else:
+                    conv_full = rec["conv_full"]
+                c[0] = mx.contiguous(conv_full[:, keep:keep + K1])
+                if "states" in rec:
+                    c[1] = rec["states"][keep - 1][None] if keep > 0 else rec.get("state_in")
+                elif keep == 0:
+                    c[1] = rec["state_in"]
+                elif "qn" in rec:
+                    _, new_state = gated_delta_kernel(
+                        rec["qn"][:, :keep], rec["kn"][:, :keep], rec["vv"][:, :keep],
+                        rec["g"][:, :keep], rec["bt"][:, :keep], rec["state_in"], None,
+                    )
+                    c[1] = new_state
+                else:
+                    _, new_state = gated_delta_update(
+                        rec["q"][:, :keep], rec["k"][:, :keep], rec["v"][:, :keep],
+                        a=rec["a"][:, :keep], b=rec["b"][:, :keep],
+                        A_log=rec["A_log"], dt_bias=rec["dt_bias"],
+                        state=rec["state_in"], mask=None, use_kernel=True,
+                    )
+                    c[1] = new_state
             if layer.ple is not None:
                 full, n = cap[("ple_conv", id(c))]
                 c[2] = mx.contiguous(full[:, keep:keep + n])
@@ -310,7 +337,35 @@ def _accept(rows_logprobs, drafts, params):
 
 # ----------------------------------------------------------------- generation loop
 
-STATS = {"verify": 0, "drafted": 0, "accepted": 0, "tokens": 0}
+STATS = {
+    "verify": 0, "drafted": 0, "accepted": 0, "tokens": 0,
+    "pl_verify": 0, "pl_drafted": 0, "pl_accepted": 0,
+    "mtp_verify": 0, "mtp_drafted": 0, "mtp_accepted": 0,
+}
+
+
+def _verify_accept(logits_raw, drafts, params, spec_rng):
+    res = (pcore_opt.neon_accept(logits_raw, drafts, params, rng=spec_rng)
+           if (pcore_opt is not None and pcore_opt.available()) else None)
+    m0 = 0
+    if res is not None and res[1] is None:
+        # Rows 0..m0-1 were already accepted exactly on CPU; preserve them so GPU
+        # never re-tests an accepted prefix with fresh uniforms (zero pd^2 bias!).
+        m0, res = res[0], None
+    if res is not None:
+        m, final, lses = res
+        # Lazy exact logprobs (zero GPU work unless caller evaluates response.logprobs)
+        if lses is not None:
+            rows = logits_raw[:m + 1].astype(mx.float32) - mx.array(lses, dtype=mx.float32)[:, None]
+        else:
+            f_sub = logits_raw[:m + 1].astype(mx.float32)
+            rows = f_sub - mx.logsumexp(f_sub, axis=-1, keepdims=True)
+    else:
+        logits = logits_raw.astype(mx.float32)
+        rows = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
+        m, final = _accept(rows[m0:], drafts[m0:], params)
+        m += m0
+    return m, final, rows
 
 
 def make_generate_step(orig_generate_step):
@@ -323,8 +378,9 @@ def make_generate_step(orig_generate_step):
                       input_embeddings=None, **extra):
         if pcore_opt is not None:
             pcore_opt.pin_pcores()
-        from mlx_lm.generate import generation_stream
-        stream = stream if stream is not None else generation_stream
+        # Use default GPU stream when caller did not specify a custom stream: avoids
+        # ~3.3 ms/step cross-stream synchronization fences against mx.compile / model weights.
+        stream = stream if stream is not None else mx.default_stream(mx.gpu)
         sampler = sampler or su.greedy_sampler
         params = getattr(sampler, "_spec_params", None)
         eligible = (not logits_processors and input_embeddings is None and kv_bits is None
@@ -354,34 +410,86 @@ def make_generate_step(orig_generate_step):
 def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_size, progress):
     plist = prompt.tolist() if isinstance(prompt, mx.array) else list(prompt)
     total = len(plist)
+
+    # Optional native 1-layer MTP self-speculative session (strictly lossless fallback
+    # whenever PromptLookup has no verbatim match).
+    mtp_head = getattr(model, "_mtp_head", None)
+    mtp_sess = None
+    _mtp_mod = None
+    if mtp_head is not None and os.environ.get("FASTQWEN4_MTP", "1") != "0":
+        from . import mtp as _mtp_mod
+        init_off = next((int(c[0].offset) for c in cache if hasattr(c, "caches")), 0)
+        if init_off == 0:
+            mtp_sess = _mtp_mod.MTPSession(mtp_head)
+        else:
+            st = _mtp_mod.get_cache_state(cache)
+            if (st is not None and st[0] is not None and st[1] is not None
+                    and int(st[0][0].offset) == init_off - 1):
+                mtp_sess = _mtp_mod.MTPSession(mtp_head, mtp_cache=st[0], frontier_hidden=st[1])
+        _mtp_mod.clear_cache_state(cache)
+
+    def _target_off() -> int:
+        return next((int(c[0].offset) for c in cache if hasattr(c, "caches")), 0)
+
+    def _save_mtp_state() -> None:
+        if mtp_sess is not None and _mtp_mod is not None:
+            mtp_sess.sync_to_target(_target_off())
+            _mtp_mod.attach_cache_state(cache, mtp_sess.cache, mtp_sess.frontier_hidden)
+
     with mx.stream(stream):
         progress(0, total)
         pos = 0
         reserved = False
         while total - pos > 1:
             nn_ = min(step_size, total - pos - 1)
-            model(mx.array(plist[pos:pos + nn_])[None], cache=cache)
-            mx.eval([c.state for c in cache])
+            chunk = mx.array(plist[pos:pos + nn_], mx.int32)[None]
+            if mtp_sess is not None:
+                fastqwen4.CAPTURE_HIDDEN = True
+                fastqwen4.LAST_MULTI_HIDDEN = None
+            try:
+                model(chunk, cache=cache)
+            finally:
+                fastqwen4.CAPTURE_HIDDEN = False
+            h_chunk = fastqwen4.LAST_MULTI_HIDDEN
+            fastqwen4.LAST_MULTI_HIDDEN = None
+            if mtp_sess is not None and h_chunk is not None:
+                mtp_sess.on_target_commit(chunk, h_chunk)
+                mtp_sess.flush_only()
+                mx.eval([c.state for c in cache], mtp_sess.cache.state, mtp_sess.frontier_hidden)
+            else:
+                mx.eval([c.state for c in cache])
             pos += nn_
             if not reserved and (total - pos) > 256:
-                cur_off = next((c[0].offset for c in cache if hasattr(c, "caches")), pos)
+                cur_off = _target_off() or pos
                 fastqwen4.reserve_kv(cache, cur_off + (total - pos) + 4096, step=4096)
+                if mtp_sess is not None:
+                    fastqwen4.reserve_kv([mtp_sess.cache], cur_off + (total - pos) + 4096, step=4096)
                 reserved = True
             progress(pos, total)
         if pos > 0:
             mx.clear_cache()
 
-        def step(tok):
-            logits = model(tok.reshape(1, 1), cache=cache)[:, -1, :]
+        def step(tok, capture_h: bool = False):
+            if capture_h:
+                fastqwen4.CAPTURE_HIDDEN = True
+                fastqwen4.LAST_MULTI_HIDDEN = None
+            try:
+                logits = model(tok.reshape(1, 1), cache=cache)[:, -1, :]
+            finally:
+                if capture_h:
+                    fastqwen4.CAPTURE_HIDDEN = False
+            h_last = fastqwen4.LAST_MULTI_HIDDEN if capture_h else None
+            if capture_h:
+                fastqwen4.LAST_MULTI_HIDDEN = None
             lp_lazy = logits - mx.logsumexp(logits, keepdims=True)
             if params is None:
                 # Greedy: argmax(logits) == argmax(logits - logsumexp(logits)); keep lp lazy
                 # so GPU logsumexp only executes if a consumer actually inspects logprobs.
-                return mx.argmax(logits, axis=-1), lp_lazy.squeeze(0)
+                return mx.argmax(logits, axis=-1), lp_lazy.squeeze(0), h_last
             if sample_kernel is not None and sample_kernel.supported(logits, params):
                 # 76-core exact Metal sampler runs directly on fp16 logits (no GPU logsumexp or sort!)
-                return sample_kernel.sample_s1(logits, params), lp_lazy.squeeze(0)
-            return sampler(lp_lazy), lp_lazy.squeeze(0)
+                return sample_kernel.sample_s1(logits, params), lp_lazy.squeeze(0), h_last
+            return sampler(lp_lazy), lp_lazy.squeeze(0), h_last
 
         full_ctx = getattr(_CTX_TLS, "full_tokens", None)
         _CTX_TLS.full_tokens = None
@@ -390,22 +498,251 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
             look = pcore_opt.FastPromptLookup(src_toks)
         else:
             look = PromptLookup(src_toks)
-        y, lp = step(mx.array([plist[-1]]))
-        mx.async_eval(y)
+        y, lp, h_init = step(mx.array([plist[-1]], mx.int32), capture_h=(mtp_sess is not None))
+        if mtp_sess is not None and h_init is not None:
+            mtp_sess.on_target_commit(mx.array([[plist[-1]]], mx.int32), h_init)
+            mx.async_eval(y, h_init)
+        else:
+            mx.async_eval(y)
         limit = max_tokens if max_tokens >= 0 else float("inf")
         spec_rng = pcore_opt.make_rng() if (pcore_opt is not None and params is not None) else None
         n = 0
         last_clear = 0
         backoff = 0
+        mtp_k_min = int(os.environ.get("FASTQWEN4_MTP_K", "1"))
+        mtp_k_max = int(os.environ.get("FASTQWEN4_MTP_K_MAX", "2"))
+        mtp_k = min(mtp_k_min, mtp_k_max)
+        mtp_streak = 0
+        mtp_ema1 = 0.85
+        mtp_backoff = 0
+        mtp_probe_left = 0
+
+        def _run_pl_streak(cur_u: int, cur_nlp, drafts: list[int]):
+            nonlocal n, last_clear, backoff
+            full_streak = 0
+            while True:
+                S = 1 + len(drafts)
+                fastqwen4.CAPTURE = cap = {}
+                if mtp_sess is not None:
+                    fastqwen4.CAPTURE_HIDDEN = True
+                    fastqwen4.LAST_MULTI_HIDDEN = None
+                try:
+                    logits_raw = model(mx.array([cur_u] + drafts, mx.int32)[None], cache=cache)[0]
+                    h_ver = fastqwen4.LAST_MULTI_HIDDEN if mtp_sess is not None else None
+                finally:
+                    fastqwen4.CAPTURE = None
+                    fastqwen4.CAPTURE_HIDDEN = False
+                    fastqwen4.LAST_MULTI_HIDDEN = None
+                m, final, rows = _verify_accept(logits_raw, drafts, params, spec_rng)
+                rollback(model, cache, cap, S, 1 + m)
+                STATS["verify"] += 1
+                STATS["drafted"] += len(drafts)
+                STATS["accepted"] += m
+                STATS["pl_verify"] += 1
+                STATS["pl_drafted"] += len(drafts)
+                STATS["pl_accepted"] += m
+                if m == 0:
+                    backoff = 4
+                out = [(cur_u, cur_nlp)] + [(drafts[j], rows[j]) for j in range(m)]
+                emitted = 0
+                try:
+                    for t_, l_ in out:
+                        if n == 0:
+                            progress(total, total)
+                        yield t_, l_
+                        emitted += 1
+                        n += 1
+                        look.append(t_)
+                except GeneratorExit:
+                    keep_n = min(1 + m, emitted + 1)
+                    rollback(model, cache, cap, 1 + m, keep_n)
+                    if mtp_sess is not None and h_ver is not None:
+                        kept_toks = [cur_u] + drafts[: keep_n - 1]
+                        mtp_sess.on_target_commit(mx.array([kept_toks], mx.int32), h_ver[:, :keep_n, :])
+                        _save_mtp_state()
+                    raise
+                if mtp_sess is not None and h_ver is not None:
+                    kept_toks = [cur_u] + drafts[:m]
+                    mtp_sess.on_target_commit(mx.array([kept_toks], mx.int32), h_ver[:, : 1 + m, :])
+                if n // 256 > last_clear:
+                    last_clear = n // 256
+                    mx.clear_cache()
+                del cap
+                if n >= limit:
+                    return None, None
+                final_lp = rows[m]
+                # P3 Streak Mode + v9 Super-Streaks (S=16 -> 32 -> 48 -> 64)
+                if m >= STREAK_MIN_ACCEPT and n + 1 < limit:
+                    full_streak = (full_streak + 1) if (m == len(drafts)) else 0
+                    if full_streak >= 3:
+                        next_k = MAX_DRAFT_MEGA
+                    elif full_streak == 2:
+                        next_k = MAX_DRAFT_SUPER
+                    elif full_streak == 1:
+                        next_k = MAX_DRAFT_STREAK
+                    else:
+                        next_k = MAX_DRAFT
+                    sdrafts = look.draft_after_5(final, next_k)
+                    if limit != float("inf"):
+                        sdrafts = sdrafts[: int(limit) - n - 1]
+                    if len(sdrafts) >= MIN_DRAFT:
+                        cur_u, cur_nlp, drafts = final, final_lp, sdrafts
+                        continue
+                return mx.array([final], mx.int32), final_lp
+
         while n < limit:
-            nxt, nlp = step(y)
-            mx.async_eval(nxt)
-            tok = y.item()
+            # Final allowed token: yield without running an extra forward step.
+            if n + 1 >= limit:
+                tok = y.item() if isinstance(y, mx.array) else int(y)
+                if n == 0:
+                    progress(total, total)
+                try:
+                    yield tok, lp
+                except GeneratorExit:
+                    _save_mtp_state()
+                    raise
+                n += 1
+                look.append(tok)
+                break
+
+            # Hybrid Mode: Native 1-layer MTP + 5-gram / 3-gram PromptLookup priority.
+            if mtp_sess is not None and mtp_backoff == 0:
+                tok = y.item() if isinstance(y, mx.array) else int(y)
+                pl5 = look.draft_after_5(tok, MAX_DRAFT) if backoff == 0 else []
+                backoff = max(0, backoff - 1)
+                if limit != float("inf"):
+                    pl5 = pl5[: int(limit) - n - 1]
+                if len(pl5) >= MIN_DRAFT:
+                    y, lp = yield from _run_pl_streak(tok, lp, pl5)
+                    if y is None:
+                        break
+                    continue
+
+                # Check if a 3-gram match exists right after `tok`: if so, run a 1-step
+                # S=1 confirmation (just like PL-only) so verbatim code-edit streaks enter
+                # S=16->64 immediately without waiting for 5 tokens.
+                if backoff == 0 and n + 2 < limit:
+                    look_cand = look.draft(MAX_DRAFT + 1)
+                    if len(look_cand) >= MIN_DRAFT + 1 and look_cand[0] == tok:
+                        pl3 = look_cand[1:] if limit == float("inf") else look_cand[1:][: int(limit) - n - 1]
+                        if len(pl3) >= MIN_DRAFT:
+                            y, lp = yield from _run_pl_streak(tok, lp, pl3)
+                            if y is None:
+                                break
+                            continue
+
+                # Zero-sync GPU-chained MTP drafting + single-pass target verification.
+                k_mtp = mtp_k if limit == float("inf") else min(mtp_k, int(limit) - n - 1)
+                cur_u_arr = mx.array([[tok]], mx.int32)
+                draft_ids = mtp_sess.draft_gpu(cur_u_arr, k_mtp)
+                ver_in = mx.concatenate([cur_u_arr, draft_ids], axis=1)
+                S = 1 + k_mtp
+                fastqwen4.CAPTURE = cap = {}
+                fastqwen4.CAPTURE_HIDDEN = True
+                fastqwen4.LAST_MULTI_HIDDEN = None
+                try:
+                    logits_raw = model(ver_in, cache=cache)[0]
+                    h_ver = fastqwen4.LAST_MULTI_HIDDEN
+                finally:
+                    fastqwen4.CAPTURE = None
+                    fastqwen4.CAPTURE_HIDDEN = False
+                    fastqwen4.LAST_MULTI_HIDDEN = None
+                mx.async_eval(logits_raw, h_ver, draft_ids)
+
+                # Pipeline: yield `tok` to the caller while the GPU runs MTP + target verify!
+                if n == 0:
+                    progress(total, total)
+                try:
+                    yield tok, lp
+                except GeneratorExit:
+                    rollback(model, cache, cap, S, 1)
+                    mtp_sess.on_mtp_verify_commit([], h_ver, 0)
+                    _save_mtp_state()
+                    raise
+                n += 1
+                look.append(tok)
+
+                mx.eval(logits_raw, h_ver, draft_ids)
+                drafts = draft_ids[0].tolist()
+                m, final, rows = _verify_accept(logits_raw, drafts, params, spec_rng)
+                rollback(model, cache, cap, S, 1 + m)
+                STATS["verify"] += 1
+                STATS["drafted"] += k_mtp
+                STATS["accepted"] += m
+                STATS["mtp_verify"] += 1
+                STATS["mtp_drafted"] += k_mtp
+                STATS["mtp_accepted"] += m
+
+                emitted = 0
+                try:
+                    for j in range(m):
+                        yield drafts[j], rows[j]
+                        emitted += 1
+                        n += 1
+                        look.append(drafts[j])
+                except GeneratorExit:
+                    keep_n = min(1 + m, emitted + 2)
+                    rollback(model, cache, cap, 1 + m, keep_n)
+                    mtp_sess.on_mtp_verify_commit(drafts, h_ver, keep_n - 1)
+                    _save_mtp_state()
+                    raise
+
+                mtp_sess.on_mtp_verify_commit(drafts, h_ver, m)
+                mtp_ema1 = 0.80 * mtp_ema1 + 0.20 * (1.0 if m >= 1 else 0.0)
+                if m == k_mtp:
+                    mtp_streak += 1
+                    mtp_probe_left = 0
+                    if mtp_streak >= 2 and mtp_ema1 >= 0.88 and mtp_k < mtp_k_max:
+                        mtp_k += 1
+                elif m >= 2:
+                    mtp_streak = 0
+                    mtp_k = min(mtp_k, mtp_k_max)
+                elif m == 1:
+                    mtp_streak = 0
+                    mtp_k = min(mtp_k_min, mtp_k_max)
+                    if mtp_probe_left > 0:
+                        mtp_probe_left -= 1
+                else:
+                    mtp_streak = 0
+                    mtp_k = min(mtp_k_min, mtp_k_max)
+                    if mtp_ema1 < 0.78 or mtp_probe_left > 0:
+                        # Sparse-MoE break-even gate (~78% step-1 acceptance): in high-entropy
+                        # prose or high-temperature sampling, yield cleanly to 127 tok/s S=1
+                        # DecodeRunner for 16 steps, then re-probe 2 steps.
+                        mtp_backoff = 16
+                        mtp_probe_left = 2
+                        mtp_ema1 = 0.80
+
+                if n // 256 > last_clear:
+                    last_clear = n // 256
+                    mx.clear_cache()
+                del cap
+                if n >= limit:
+                    break
+                y = final
+                lp = rows[m]
+                continue
+
+            # Standard S=1 pipelined path (PromptLookup-only or brief MTP backoff).
+            y_arr = y if isinstance(y, mx.array) else mx.array([y], mx.int32)
+            nxt, nlp, h_nxt = step(y_arr, capture_h=(mtp_sess is not None))
+            if mtp_sess is not None and h_nxt is not None:
+                mtp_sess.on_target_commit(y_arr.reshape(1, 1), h_nxt)
+                mx.async_eval(nxt, h_nxt)
+            else:
+                mx.async_eval(nxt)
+            tok = y_arr.item()
             if n == 0:
                 progress(total, total)
-            yield tok, lp
+            try:
+                yield tok, lp
+            except GeneratorExit:
+                _save_mtp_state()
+                raise
             n += 1
             look.append(tok)
+            if mtp_backoff > 0:
+                mtp_backoff -= 1
             if n // 256 > last_clear:
                 last_clear = n // 256
                 mx.clear_cache()
@@ -420,78 +757,12 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
             if u != draft[0] or n + 1 >= limit:
                 y, lp = nxt, nlp
                 continue
-            # u is an ordinary sample that matches the draft; verify the rest of the draft
-            # in one forward that also processes u. Tokens are yielded only after the cache
-            # contains them (as mlx_lm's generate_step does).
             drafts = draft[1:] if limit == float("inf") else draft[1:][: int(limit) - n - 1]
-            cur_u, cur_nlp = u, nlp
-            while True:
-                S = 1 + len(drafts)
-                fastqwen4.CAPTURE = cap = {}
-                try:
-                    logits_raw = model(mx.array([cur_u] + drafts)[None], cache=cache)[0]
-                finally:
-                    fastqwen4.CAPTURE = None
-                res = (pcore_opt.neon_accept(logits_raw, drafts, params, rng=spec_rng)
-                       if (pcore_opt is not None and pcore_opt.available()) else None)
-                m0 = 0
-                if res is not None and res[1] is None:
-                    # Rows 0..m0-1 were already accepted exactly on CPU; preserve them so GPU
-                    # never re-tests an accepted prefix with fresh uniforms (zero pd^2 bias!).
-                    m0, res = res[0], None
-                if res is not None:
-                    m, final, lses = res
-                    # Lazy exact logprobs (zero GPU work unless caller evaluates response.logprobs)
-                    if lses is not None:
-                        rows = logits_raw[:m + 1].astype(mx.float32) - mx.array(lses, dtype=mx.float32)[:, None]
-                    else:
-                        f_sub = logits_raw[:m + 1].astype(mx.float32)
-                        rows = f_sub - mx.logsumexp(f_sub, axis=-1, keepdims=True)
-                else:
-                    logits = logits_raw.astype(mx.float32)
-                    rows = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
-                    m, final = _accept(rows[m0:], drafts[m0:], params)
-                    m += m0
-                rollback(model, cache, cap, S, 1 + m)
-                STATS["verify"] += 1
-                STATS["drafted"] += len(drafts)
-                STATS["accepted"] += m
-                if m == 0:
-                    backoff = 4
-                out = [(cur_u, cur_nlp)] + [(drafts[j], rows[j]) for j in range(m)]
-                emitted = 0
-                try:
-                    for t_, l_ in out:
-                        yield t_, l_
-                        emitted += 1
-                        n += 1
-                        look.append(t_)
-                except GeneratorExit:
-                    # The consumer received out[emitted] and stopped (EOS): keep exactly the
-                    # tokens it saw so the server's prompt-cache key matches the cache.
-                    rollback(model, cache, cap, 1 + m, min(1 + m, emitted + 1))
-                    raise
-                if n // 256 > last_clear:
-                    last_clear = n // 256
-                    mx.clear_cache()
-                del cap
-                if n >= limit:
-                    break
-                final_lp = rows[m]
-                # P3 Streak Mode + P8 Adaptive S=16 -> S=32: on high acceptance, if the exact
-                # 5-gram ending in `final` continues in the history, skip the S=1 confirmation
-                # step and verify [final] + next_drafts immediately (up to S=32 on 100% streaks).
-                if m >= STREAK_MIN_ACCEPT and n + 1 < limit:
-                    next_k = MAX_DRAFT_STREAK if m == len(drafts) else MAX_DRAFT
-                    sdrafts = look.draft_after_5(final, next_k)
-                    if limit != float("inf"):
-                        sdrafts = sdrafts[: int(limit) - n - 1]
-                    if len(sdrafts) >= MIN_DRAFT:
-                        cur_u, cur_nlp, drafts = final, final_lp, sdrafts
-                        continue
-                y = mx.array([final])
-                lp = final_lp
+            y, lp = yield from _run_pl_streak(u, nlp, drafts)
+            if y is None:
                 break
+
+        _save_mtp_state()
 
 
 def install():

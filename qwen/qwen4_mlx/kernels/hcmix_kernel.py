@@ -532,8 +532,120 @@ def supported_batch(gr) -> bool:
             and getattr(up, "scales", None) is not None and up.scales.dtype == mx.float16)
 
 
+_SRC_HC_DOWN_SMALL_S = r"""
+    constexpr int K = HC * D;
+    uint lane = thread_index_in_simdgroup;
+    uint sg = simdgroup_index_in_threadgroup;
+    int S = meta[0];
+    int row = (int)threadgroup_position_in_grid.x;
+    const device uint4* w4 = (const device uint4*)(w + (size_t)row * (K / 4));
+    const device half* srow = scales + (size_t)row * (K / GS);
+    const device half* brow = biases + (size_t)row * (K / GS);
+    constexpr int SLICE = K / NSG;
+    int k0 = (int)sg * SLICE;
+    int k1 = k0 + SLICE;
+    float tot[8];
+    for (int t = 0; t < S; ++t) tot[t] = 0.0f;
+    for (int base = k0 + (int)lane * 16; base < k1; base += 512) {
+        int g = base / GS;
+        uint4 wv = w4[base / 16];
+        float sc = float(srow[g]), bi = float(brow[g]);
+        float4 w0 = float4(as_type<uchar4>(wv.x)) * sc + bi;
+        float4 w1 = float4(as_type<uchar4>(wv.y)) * sc + bi;
+        float4 w2 = float4(as_type<uchar4>(wv.z)) * sc + bi;
+        float4 w3 = float4(as_type<uchar4>(wv.w)) * sc + bi;
+        for (int t = 0; t < S; ++t) {
+            const device half4* n4 = (const device half4*)(normed + (size_t)t * K + base);
+            tot[t] += dot(w0, float4(n4[0])) + dot(w1, float4(n4[1]))
+                    + dot(w2, float4(n4[2])) + dot(w3, float4(n4[3]));
+        }
+    }
+    threadgroup float ps[NSG][8];
+    for (int t = 0; t < S; ++t) {
+        float v = simd_sum(tot[t]);
+        if (lane == 0) ps[sg][t] = v;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (sg == 0 && (int)lane < S) {
+        int t = (int)lane;
+        float sum = 0.0f;
+        for (int p = 0; p < NSG; ++p) sum += ps[p][t];
+        half a = half(sum) / half(HC);
+        float af = float(a);
+        if (row < R) down_act[(size_t)t * R + row] = half(af / (1.0f + metal::exp(-af)));
+        else inject_out[(size_t)t * HC + (row - R)] = half(2.0h) * half(1.0f / (1.0f + metal::exp(-af)));
+    }
+"""
+
+_SRC_HC_UP_SMALL_S = r"""
+    uint tid = thread_position_in_threadgroup.x;
+    uint lane = thread_index_in_simdgroup;
+    uint sg = simdgroup_index_in_threadgroup;
+    int S = meta[0];
+    threadgroup float xs[8][R];
+    for (int t = 0; t < S; ++t) xs[t][tid] = float(down_act[(size_t)t * R + tid]);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    int d = (int)threadgroup_position_in_grid.x * 8 + (int)sg;
+    uint s = lane >> 3;
+    uint sub = lane & 7;
+    int rrow = d * HC + (int)s;
+    int base = (int)sub * 32;
+    const device uint4* w4 = (const device uint4*)(w + (size_t)rrow * (R / 4) + base / 4);
+    uint4 v0 = w4[0], v1 = w4[1];
+    int g = base / GS;
+    float sc = float(scales[(size_t)rrow * (R / GS) + g]);
+    float bi = float(biases[(size_t)rrow * (R / GS) + g]);
+    float4 w0 = float4(as_type<uchar4>(v0.x)) * sc + bi;
+    float4 w1 = float4(as_type<uchar4>(v0.y)) * sc + bi;
+    float4 w2 = float4(as_type<uchar4>(v0.z)) * sc + bi;
+    float4 w3 = float4(as_type<uchar4>(v0.w)) * sc + bi;
+    float4 w4_ = float4(as_type<uchar4>(v1.x)) * sc + bi;
+    float4 w5 = float4(as_type<uchar4>(v1.y)) * sc + bi;
+    float4 w6 = float4(as_type<uchar4>(v1.z)) * sc + bi;
+    float4 w7 = float4(as_type<uchar4>(v1.w)) * sc + bi;
+    for (int tok = 0; tok < S; ++tok) {
+        const threadgroup float4* x4 = (const threadgroup float4*)(xs[tok] + base);
+        float t = dot(w0, x4[0]) + dot(w1, x4[1]) + dot(w2, x4[2]) + dot(w3, x4[3])
+                + dot(w4_, x4[4]) + dot(w5, x4[5]) + dot(w6, x4[6]) + dot(w7, x4[7]);
+        t += simd_shuffle_xor(t, 1); t += simd_shuffle_xor(t, 2); t += simd_shuffle_xor(t, 4);
+        float contrib = 0.0f;
+        if (sub == 0) {
+            half sgv = half(1.0f / (1.0f + metal::fast::exp2(metal::clamp(-float(half(t)) * 1.4426950408889634f, -43.0f, 43.0f))));
+            contrib = float(sgv * normed[(size_t)tok * (HC * D) + (int)s * D + d]);
+        }
+        contrib += simd_shuffle_xor(contrib, 8);
+        contrib += simd_shuffle_xor(contrib, 16);
+        if (lane == 0) mixed[(size_t)tok * D + d] = half(contrib / float(HC));
+    }
+"""
+
+_kDownSmallS = mx.fast.metal_kernel(
+    name="hc_down_small_s_v9",
+    input_names=["normed", "w", "scales", "biases", "meta"],
+    output_names=["down_act", "inject_out"],
+    source=_SRC_HC_DOWN_SMALL_S,
+)
+_kUpSmallS = mx.fast.metal_kernel(
+    name="hc_up_small_s_v9",
+    input_names=["normed", "down_act", "w", "scales", "biases", "meta"],
+    output_names=["mixed"],
+    source=_SRC_HC_UP_SMALL_S,
+)
+_HC_META_CACHE: dict[int, mx.array] = {}
+
+
+def _hc_meta_s(S: int) -> mx.array:
+    m = _HC_META_CACHE.get(S)
+    if m is None:
+        m = mx.array([S], mx.int32)
+        mx.eval(m)
+        _HC_META_CACHE[S] = m
+    return m
+
+
 def hc_mix_batch(gr, hyper: mx.array, x_inj: mx.array | None = None, inj: mx.array | None = None):
-    """v8 parallel batched GatedResidual (B = 1, 2 <= S <= 65535, fp16, _up_reordered=True).
+    """v9 parallel batched GatedResidual (B = 1, 2 <= S <= 65535, fp16, _up_reordered=True).
+    Uses 3-dispatch fused small-S path for S <= 6 (reads W_down/W_up once) and 5-dispatch qmm path above.
     With x_inj/inj given, folds h = hyper + x_inj * inj and returns (mixed, inject, h)."""
     S = hyper.shape[1]
     hc, D, R = gr.hc, gr.d, gr.lowrank
@@ -553,16 +665,34 @@ def hc_mix_batch(gr, hyper: mx.array, x_inj: mx.array | None = None, inj: mx.arr
         output_shapes=[(1, S, hc * D) if use_inj else (1,), (1, S, hc * D)],
         output_dtypes=[mx.float16, mx.float16],
     )
-    down = gr.input_mix_weight_down(normed)
-    w, inject = _hc_post_down_batch(down[..., :R], down[..., R:])
-    up = gr.input_mix_weight_up(w)
-    (mixed,) = _kMixOutBatch(
-        inputs=[up.reshape(-1), normed.reshape(-1)],
-        template=[("HC", hc), ("D", D)],
-        grid=(D, S, 1), threadgroup=(256, 1, 1),
-        output_shapes=[(1, S, D)],
-        output_dtypes=[mx.float16],
-    )
+    dn, up = gr.input_mix_weight_down, gr.input_mix_weight_up
+    if S <= 6 and dn.bits == 8 and up.bits == 8 and dn.group_size == 64 and up.group_size == 64:
+        meta = _hc_meta_s(S)
+        down_act, inject = _kDownSmallS(
+            inputs=[normed.reshape(-1), dn.weight, dn.scales, dn.biases, meta],
+            template=[("HC", hc), ("D", D), ("R", R), ("GS", dn.group_size), ("NSG", 4)],
+            grid=((R + hc) * 128, 1, 1), threadgroup=(128, 1, 1),
+            output_shapes=[(S, R), (1, S, hc)],
+            output_dtypes=[mx.float16, mx.float16],
+        )
+        (mixed,) = _kUpSmallS(
+            inputs=[normed.reshape(-1), down_act.reshape(-1), up.weight, up.scales, up.biases, meta],
+            template=[("HC", hc), ("D", D), ("R", R), ("GS", up.group_size)],
+            grid=((D // 8) * 256, 1, 1), threadgroup=(256, 1, 1),
+            output_shapes=[(1, S, D)],
+            output_dtypes=[mx.float16],
+        )
+    else:
+        down = dn(normed)
+        w, inject = _hc_post_down_batch(down[..., :R], down[..., R:])
+        up_out = up(w)
+        (mixed,) = _kMixOutBatch(
+            inputs=[up_out.reshape(-1), normed.reshape(-1)],
+            template=[("HC", hc), ("D", D)],
+            grid=(D, S, 1), threadgroup=(256, 1, 1),
+            output_shapes=[(1, S, D)],
+            output_dtypes=[mx.float16],
+        )
     if use_inj:
         return mixed, inject, hout
     return mixed, inject

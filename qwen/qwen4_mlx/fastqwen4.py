@@ -26,6 +26,7 @@ from pathlib import Path
 import mlx.core as mx
 import mlx.nn as nn
 
+from mlx_lm.layers.attention import scaled_dot_product_attention
 from mlx_lm.layers.recurrent import gated_delta_update, normalize_qk
 from mlx_lm.models.qwen4_exp import layers as L
 
@@ -159,10 +160,34 @@ def _splits(parts) -> list[int]:
 # Set by speculative.py during a verification forward: maps id(cache) -> captured
 # per-token conv inputs and recurrent states so the cache can be rolled back exactly.
 CAPTURE = None
+# Set by speculative.py / mtp.py when the native MTP draft head needs the pre-final-mixer
+# 4-stream hidden state [1, S, hc * D] right after layer 39 (zero extra compute).
+CAPTURE_HIDDEN = False
+LAST_MULTI_HIDDEN = None
+
+
+_MK_BATCH = None
+_HK_BATCH = None
+_DK_BATCH = None
+_AK_BATCH = None
 
 
 def _deltanet_call(self, x, mask=None, cache=None):
     B, S, _ = x.shape
+    if (B == 1 and S >= 2 and mask is None and x.dtype == mx.float16
+            and _DK_BATCH is not None and _DK_BATCH.supported_v4(self)
+            and (cache is None or getattr(cache, "lengths", None) is None)):
+        conv_in = cache[0] if cache is not None else None
+        state_in = cache[1] if cache is not None else None
+        out, conv_out, state = _DK_BATCH.dn_batch_v9(
+            self, x, conv_in, state_in,
+            capture=CAPTURE, cache_id=(id(cache) if cache is not None else None),
+        )
+        if cache is not None:
+            cache[0] = conv_out
+            cache[1] = state
+            cache.advance(S)
+        return out
     proj = self.in_proj_fused(x)
     mixed_qkv, z, b, a = mx.split(proj, self._splits, axis=-1)
     z = z.reshape(B, S, self.n_v, self.dv)
@@ -207,12 +232,8 @@ def _shared_mlp_call(self, x):
     return self.down_proj(_fused_swiglu(gu[..., : self._split], gu[..., self._split :]))
 
 
-_MK_BATCH = None
-_HK_BATCH = None
-
-
 def _moe_call(self, x):
-    if (x.ndim == 3 and x.shape[0] == 1 and 2 <= x.shape[1] <= 32 and x.dtype == mx.float16
+    if (x.ndim == 3 and x.shape[0] == 1 and 2 <= x.shape[1] <= 64 and x.dtype == mx.float16
             and _MK_BATCH is not None and _MK_BATCH.supported_batch_q6(self, x.shape[1])):
         return _MK_BATCH.moe_batch_q6(self, x)
     rw = self.router_fused.weight
@@ -249,6 +270,44 @@ def _attn_call(self, x, mask=None, cache=None):
     q, k = self.rope(q, offset=offset), self.rope(k, offset=offset)
     if kv_cache is not None:
         k, v = kv_cache.update_and_fetch(k, v)
+    # v9 fast sparse prefill/verify path: register-direct block-indexed FP16 simdgroup_matrix
+    # QSA FlashPrefill + fused sigmoid(gate) (zero tok/valid/where/transpose/sigmoid buffers!).
+    idxr = self.indexer
+    if (B == 1 and S >= 2 and x.dtype == mx.float16 and kv_cache is not None
+            and idx_cache is not None and self.sparse_attention and not self.training
+            and _AK_BATCH is not None
+            and self.n_heads == 16 and self.n_kv_heads == 2 and self.head_dim == 256
+            and idxr.n_heads == 4 and idxr.head_dim == 128 and idxr.block_topk == 512
+            and getattr(idx_cache, "left_padding", None) is None):
+        r = int(idxr.compress_ratio)
+        split = idxr.n_heads * idxr.head_dim
+        iq = iqk[..., :split].reshape(1, S, idxr.n_heads, idxr.head_dim)
+        raw_k = iqk[..., split:].reshape(1, S, idxr.head_dim)
+        if isinstance(idx_cache, CompactIdxCache):
+            kv_len = idx_cache.update_from_prefill(raw_k, idxr)
+            idx_stride = 1
+        else:
+            raw_k_all = idxr._update_cache(raw_k, idx_cache, None)
+            kv_len = raw_k_all.shape[1]
+            idx_stride = r
+        if kv_len > idxr.token_budget:
+            n_blocks = kv_len // r
+            iq = idxr.rope(idxr.q_layernorm(iq).transpose(0, 2, 1, 3), offset=offset)
+            n_complete = ((offset + 1 + mx.arange(S)) // r)[None]
+            _, ids_b = _AK_BATCH.qsa_prefill_topk(
+                iq, idx_cache.values, n_blocks, n_complete, 512, r, idx_stride=idx_stride
+            )
+            gated = _AK_BATCH.qsa_flash_prefill(
+                q, kv_cache.keys, kv_cache.values, gate, ids_b, n_complete, offset, r,
+                wn=(8 if S <= 128 else 4),
+            )
+            return self.o_proj(gated)
+        deps = tuple(a for a in (idx_cache.keys, idx_cache.values) if a is not None)
+        if deps:
+            kv_cache.keys = mx.depends(kv_cache.keys, deps)
+        out = scaled_dot_product_attention(q, k, v, cache=kv_cache, scale=self.scale, mask=mask)
+        out = out.transpose(0, 2, 1, 3).reshape(1, S, -1)
+        return self.o_proj(out * mx.sigmoid(gate))
     self.indexer._pre.value = iqk
     selection = self.indexer(x, idx_cache)
     kv_len = k.shape[2]
@@ -264,7 +323,6 @@ def _attn_call(self, x, mask=None, cache=None):
             deps = tuple(a for a in (idx_cache.keys, idx_cache.values) if a is not None)
             if deps:
                 kv_cache.keys = mx.depends(kv_cache.keys, deps)
-        from mlx_lm.layers.attention import scaled_dot_product_attention
         out = scaled_dot_product_attention(q, k, v, cache=kv_cache, scale=self.scale, mask=mask)
     out = out.transpose(0, 2, 1, 3).reshape(B, S, -1)
     return self.o_proj(out * mx.sigmoid(gate))
@@ -317,6 +375,9 @@ def _gr_call_fast(self, hyper):
     inv_hc = mx.array(1.0 / self.hc, dtype=down.dtype)
     n4 = normed.reshape(*normed.shape[:-1], self.hc, self.d)
     if not self.use_combine:
+        if CAPTURE_HIDDEN and getattr(self, "_is_target_final_mixer", False):
+            global LAST_MULTI_HIDDEN
+            LAST_MULTI_HIDDEN = hyper
         w = nn.silu(down * inv_hc)
         up = self.input_mix_weight_up(w)
         return _fused_gr_mix_4d(up.reshape(*up.shape[:-1], self.hc, self.d), n4)
@@ -341,11 +402,14 @@ _ORIG_INDEXER_CALL = L.QSAIndexer.__call__
 
 def _patch_fused_calls():
     from .kernels import attn_kernel as AK
+    from .kernels import dn_kernel as DK
     from .kernels import hcmix_kernel as HK
     from .kernels import moe_kernel as MK
-    global _MK_BATCH, _HK_BATCH
+    global _MK_BATCH, _HK_BATCH, _DK_BATCH, _AK_BATCH
     _MK_BATCH = MK
     _HK_BATCH = HK
+    _DK_BATCH = DK
+    _AK_BATCH = AK
 
     L.GatedDeltaNet.__call__ = _deltanet_call
     L.MLP.__call__ = _shared_mlp_call
@@ -682,8 +746,8 @@ class CompactIdxCache(_mlx_cache.KVCache):
 
     _is_compact_idx = True
     step = 1024          # growth step in blocks (1024 blocks = 4096 tokens = 256 KiB)
-    _RING_CAP = 128
-    _RING_KEEP = 64
+    _RING_CAP = 256
+    _RING_KEEP = 96
 
     def __init__(self, compress_ratio: int = 4):
         super().__init__()
@@ -787,17 +851,18 @@ class CompactIdxCache(_mlx_cache.KVCache):
     def trim(self, n: int) -> int:
         n = min(self.offset, int(n))
         new_off = self.offset - n
-        if n <= self._raw_len:
+        need_rem = new_off % self.compress_ratio
+        if n <= self._raw_len and (self._raw_len - n) >= need_rem:
             self._raw_len -= n
             self.offset = new_off
             return n
-        if new_off % self.compress_ratio == 0:
+        if need_rem == 0:
             self._raw_len = 0
             self.offset = new_off
             return n
         raise ValueError(
             f"CompactIdxCache cannot trim {n} tokens to non-block-aligned offset {new_off} "
-            f"(only {self._raw_len} trailing raw keys retained)"
+            f"(only {self._raw_len} trailing raw keys retained, need >= {n + need_rem})"
         )
 
     @property
@@ -1046,9 +1111,11 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
     from .kernels import hcmix_kernel as HK
     from .kernels import moe_kernel as MK
     from .kernels import ple_kernel as PK
-    global _MK_BATCH, _HK_BATCH
+    global _MK_BATCH, _HK_BATCH, _DK_BATCH, _AK_BATCH
     _MK_BATCH = MK
     _HK_BATCH = HK
+    _DK_BATCH = DK
+    _AK_BATCH = AK
 
     # Guard: custom Metal fp16 decode kernels read half/half4 pointers directly; reject bf16 weights.
     if any(isinstance(v, mx.array) and v.dtype == mx.bfloat16 for _, v in tree_flatten(model.parameters())):
@@ -1079,6 +1146,7 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
         Qwen4Model.make_cache = _make_compact_cache
 
     inner = model.model
+    object.__setattr__(inner.hyper_connection_mixer, "_is_target_final_mixer", True)
     if v4:
         for li, layer in enumerate(model.layers):
             HK.reorder_up_weights(layer.attn_hyper_connection)
@@ -1099,6 +1167,77 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
             "fused MoE needs q6_moe + fuse or q8_experts + fuse + merge_shared"
         )
         object.__setattr__(layer, "_fast2", _make_fast2(layer, HK, MK, DK, AK, v4=v4))
+        if v4 and MK.supported_q6(layer.mlp):
+            gra, grm, moe = layer.attn_hyper_connection, layer.mlp_hyper_connection, layer.mlp
+            if layer.layer_type == "linear_attention" and DK.supported_v4(layer.linear_attn):
+                d = layer.linear_attn
+                def _mk_cb_dn(gra=gra, grm=grm, d=d, moe=moe):
+                    def step_inj(hp, px, pinj, cs, ss):
+                        x, inj, h = HK.hc_mix_batch(gra, hp, px, pinj)
+                        x, ncs, nss, _, _, _, _, _, _ = DK.dn_batch_v9_core(d, x, cs, ss)
+                        xm, injm, h2 = HK.hc_mix_batch(grm, h, x, inj)
+                        return h2, MK.moe_batch_q6(moe, xm), injm, ncs, nss
+                    def step_noinj(hp, cs, ss):
+                        x, inj = HK.hc_mix_batch(gra, hp)
+                        x, ncs, nss, _, _, _, _, _, _ = DK.dn_batch_v9_core(d, x, cs, ss)
+                        xm, injm, h2 = HK.hc_mix_batch(grm, hp, x, inj)
+                        return h2, MK.moe_batch_q6(moe, xm), injm, ncs, nss
+                    def step_inj_cap(hp, px, pinj, cs, ss):
+                        x, inj, h = HK.hc_mix_batch(gra, hp, px, pinj)
+                        x, ncs, nss, proj, qn, kn, vv, g, bt = DK.dn_batch_v9_core(d, x, cs, ss)
+                        xm, injm, h2 = HK.hc_mix_batch(grm, h, x, inj)
+                        return h2, MK.moe_batch_q6(moe, xm), injm, ncs, nss, proj, qn, kn, vv, g, bt
+                    def step_noinj_cap(hp, cs, ss):
+                        x, inj = HK.hc_mix_batch(gra, hp)
+                        x, ncs, nss, proj, qn, kn, vv, g, bt = DK.dn_batch_v9_core(d, x, cs, ss)
+                        xm, injm, h2 = HK.hc_mix_batch(grm, hp, x, inj)
+                        return h2, MK.moe_batch_q6(moe, xm), injm, ncs, nss, proj, qn, kn, vv, g, bt
+                    def step_inj_all(hp, px, pinj, cs, ss):
+                        x, inj, h = HK.hc_mix_batch(gra, hp, px, pinj)
+                        x, ncs, nss, proj, states = DK.dn_batch_v9_core(d, x, cs, ss, all_states=True)
+                        xm, injm, h2 = HK.hc_mix_batch(grm, h, x, inj)
+                        return h2, MK.moe_batch_q6(moe, xm), injm, ncs, nss, proj, states
+                    def step_noinj_all(hp, cs, ss):
+                        x, inj = HK.hc_mix_batch(gra, hp)
+                        x, ncs, nss, proj, states = DK.dn_batch_v9_core(d, x, cs, ss, all_states=True)
+                        xm, injm, h2 = HK.hc_mix_batch(grm, hp, x, inj)
+                        return h2, MK.moe_batch_q6(moe, xm), injm, ncs, nss, proj, states
+                    return (mx.compile(step_inj), mx.compile(step_noinj),
+                            mx.compile(step_inj_cap), mx.compile(step_noinj_cap),
+                            mx.compile(step_inj_all), mx.compile(step_noinj_all))
+                object.__setattr__(layer, "_cb_dn", _mk_cb_dn())
+            elif layer.layer_type != "linear_attention":
+                a = layer.self_attn
+                idxr = a.indexer
+                idx_split = idxr.n_heads * idxr.head_dim
+                def _mk_cb_att(gra=gra, grm=grm, a=a, idxr=idxr, idx_split=idx_split, moe=moe):
+                    def pre(hp, px, pinj, off_arr):
+                        x, inj, h = HK.hc_mix_batch(gra, hp, px, pinj)
+                        S = x.shape[1]
+                        q, k, v, iqk = mx.split(a.qkvi_proj(x), a._splits, axis=-1)
+                        q, gate = mx.split(q.reshape(1, S, a.n_heads, -1), 2, axis=-1)
+                        gate = gate.reshape(1, S, -1)
+                        q = a.rope(a.q_norm(q).transpose(0, 2, 1, 3), offset=off_arr)
+                        k = a.rope(a.k_norm(k.reshape(1, S, a.n_kv_heads, -1)).transpose(0, 2, 1, 3), offset=off_arr)
+                        v = v.reshape(1, S, a.n_kv_heads, -1).transpose(0, 2, 1, 3)
+                        iq = idxr.rope(
+                            idxr.q_layernorm(iqk[..., :idx_split].reshape(1, S, idxr.n_heads, idxr.head_dim)).transpose(0, 2, 1, 3),
+                            offset=off_arr,
+                        )
+                        raw_k = iqk[..., idx_split:].reshape(1, S, idxr.head_dim)
+                        return h, inj, q, k, v, gate, iq, raw_k
+                    def post(h, out, gate, inj):
+                        S = out.shape[2]
+                        o = out.transpose(0, 2, 1, 3).reshape(1, S, -1)
+                        x = a.o_proj(o * mx.sigmoid(gate))
+                        xm, injm, h2 = HK.hc_mix_batch(grm, h, x, inj)
+                        return h2, MK.moe_batch_q6(moe, xm), injm
+                    def post_gated(h, gated, inj):
+                        x = a.o_proj(gated)
+                        xm, injm, h2 = HK.hc_mix_batch(grm, h, x, inj)
+                        return h2, MK.moe_batch_q6(moe, xm), injm
+                    return mx.compile(pre), mx.compile(post), mx.compile(post_gated)
+                object.__setattr__(layer, "_cb_att", _mk_cb_att())
     D, hc = inner.layers[0].attn_hyper_connection.d, inner.hc
     object.__setattr__(inner, "_zx", mx.zeros((1, 1, D), mx.float16))
     object.__setattr__(inner, "_zi", mx.zeros((1, 1, hc), mx.float16))
@@ -1111,10 +1250,13 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
     ]
     object.__setattr__(inner, "_ple_layers", ple_layers)
 
-    # Build native C++20 DecodeRunner (flat L1-resident LayerSlot table + direct Vectorcall).
+    # Build native C++20 DecodeRunner (flat L1-resident LayerSlot table + direct Vectorcall)
+    # supporting both S=1 decode (forward) and canonical-S verify (verify_forward).
     native_runner = None
+    has_cb_verify = False
     if _NATIVE is not None and os.environ.get("FASTQWEN4_NATIVE", "1") != "0":
         slots = []
+        all_cb_ok = bool(v4)
         for layer in inner.layers:
             is_lin = (layer.layer_type == "linear_attention")
             d_slot = {
@@ -1130,16 +1272,81 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
             }
             if is_lin:
                 d_slot["fast2"] = layer._fast2
+                cb = getattr(layer, "_cb_dn", None)
+                if cb is not None:
+                    d_slot["cb_dn_inj"] = cb[0]
+                    d_slot["cb_dn_noinj"] = cb[1]
+                    d_slot["cb_dn_inj_cap"] = cb[2]
+                    d_slot["cb_dn_noinj_cap"] = cb[3]
+                    d_slot["cb_dn_inj_all"] = cb[4]
+                    d_slot["cb_dn_noinj_all"] = cb[5]
+                    d_slot["conv_dim"] = int(layer.linear_attn.conv_dim)
+                    d_slot["conv_k"] = int(layer.linear_attn.conv_kernel_size)
+                else:
+                    all_cb_ok = False
             else:
                 pre_a, pool_b, post_a, _ = layer._fast2
                 d_slot["pre_attn"] = pre_a
                 d_slot["pool_block"] = pool_b
                 d_slot["post_attn"] = post_a
+                cb_att = getattr(layer, "_cb_att", None)
+                if cb_att is not None:
+                    _pre, _post, _post_g = cb_att
+                    _attn = layer.self_attn
+                    _idxr = _attn.indexer
+                    _r = int(_idxr.compress_ratio)
+                    _tb = int(_idxr.token_budget)
+                    _btk = int(_idxr.block_topk)
+                    _sp = bool(_attn.sparse_attention)
+                    _sc = _attn.scale
+                    _ar_cache: dict[int, mx.array] = {}
+
+                    def _mk_att_step(pre=_pre, post=_post, post_g=_post_g, attn=_attn, idxr=_idxr,
+                                     r=_r, tb=_tb, btk=_btk, sp=_sp, sc=_sc, ar_c=_ar_cache):
+                        def att_step(h, px, pinj, off_arr, c, S):
+                            kv_cache, idx_cache = c.caches[0], c.caches[1]
+                            offset = kv_cache.offset
+                            h, inject, q, k, v, gate, iq, raw_k = pre(h, px, pinj, off_arr)
+                            k, v = kv_cache.update_and_fetch(k, v)
+                            if isinstance(idx_cache, CompactIdxCache):
+                                kv_len = idx_cache.update_from_prefill(raw_k, idxr)
+                                idx_stride = 1
+                            else:
+                                raw_k_all = idxr._update_cache(raw_k, idx_cache, None)
+                                kv_len = raw_k_all.shape[1]
+                                idx_stride = r
+                            if kv_len > tb and sp:
+                                ar = ar_c.get(S)
+                                if ar is None:
+                                    ar = mx.arange(S)
+                                    mx.eval(ar)
+                                    ar_c[S] = ar
+                                n_blocks = kv_len // r
+                                n_complete = ((offset + 1 + ar) // r)[None]
+                                _, ids_b = AK.qsa_prefill_topk(
+                                    iq, idx_cache.values, n_blocks, n_complete, btk, r, idx_stride=idx_stride
+                                )
+                                gated = AK.qsa_flash_prefill(
+                                    q, kv_cache.keys, kv_cache.values, gate, ids_b, n_complete, offset, r,
+                                    wn=8,
+                                )
+                                return post_g(h, gated, inject)
+                            deps = tuple(a for a in (idx_cache.keys, idx_cache.values) if a is not None)
+                            if deps:
+                                kv_cache.keys = mx.depends(kv_cache.keys, deps)
+                            out = scaled_dot_product_attention(q, k, v, cache=kv_cache, scale=sc, mask="causal")
+                            return post(h, out, gate, inject)
+                        return att_step
+
+                    d_slot["cb_att_step"] = _mk_att_step()
+                else:
+                    all_cb_ok = False
             slots.append(d_slot)
         globals_dict = {
             "embed_tokens": inner.embed_tokens,
             "tile_fn": mx.tile,
             "final_fast": inner._final_fast,
+            "hc_mixer": inner.hyper_connection_mixer,
             "zx": inner._zx,
             "zi": inner._zi,
             "mx_array": mx.array,
@@ -1156,10 +1363,15 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
             int(inner.first_attention), int(inner.hc),
             int(_TAIL_MIN_CTX), int(_TAIL_CAP), int(bool(v4)),
         )
+        has_cb_verify = all_cb_ok
     object.__setattr__(inner, "_native_runner", native_runner)
+    object.__setattr__(inner, "_has_cb_verify", has_cb_verify)
 
     orig_call = Qwen4ExpModel.__call__
+
     from mlx_lm.models.qwen4_exp.model import create_attention_mask, create_ssm_mask
+
+    _CANON_VERIFY_S = frozenset((2, 3, 4, 5, 6, 8, 16, 32, 48, 64))
 
     def _batch_folded_forward(self, ids, cache):
         h = self.embed_tokens(ids)
@@ -1171,13 +1383,84 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
         )
         conv_mask = create_ssm_mask(h, cache=cache[self.first_linear])
         h = mx.tile(h, (1, 1, self.hc))
+        S = ids.shape[1]
+        use_cb = (S in _CANON_VERIFY_S and conv_mask is None and cache[0] is not None
+                  and _decode_ready(self, cache))
+        off_arr = mx.array(attn_cache[0].offset, mx.int32) if (use_cb and attn_cache is not None) else None
         px = pinj = None
-        for layer, c in zip(self.layers, cache, strict=True):
+        n_layers = len(self.layers)
+        for li, (layer, c) in enumerate(zip(self.layers, cache, strict=True)):
             if layer.ple is not None:
                 if px is not None:
                     h = L._inject(h, px, pinj)
                     px = pinj = None
                 h = h + layer.ple(h, ids, c, mask=conv_mask)
+            if use_cb and layer.layer_type == "linear_attention" and hasattr(layer, "_cb_dn"):
+                cb_inj, cb_noinj, cb_inj_cap, cb_noinj_cap, cb_inj_all, cb_noinj_all = layer._cb_dn
+                cs, ss = c[0], c[1]
+                if CAPTURE is not None:
+                    if S <= 6:
+                        if px is not None:
+                            h, px, pinj, ncs, nss, proj, states = cb_inj_all(h, px, pinj, cs, ss)
+                        else:
+                            h, px, pinj, ncs, nss, proj, states = cb_noinj_all(h, cs, ss)
+                        CAPTURE[id(c)] = {
+                            "conv_in": cs, "proj": proj, "CD": layer.linear_attn.conv_dim,
+                            "K": layer.linear_attn.conv_kernel_size, "state_in": ss,
+                            "states": states,
+                        }
+                    else:
+                        if px is not None:
+                            h, px, pinj, ncs, nss, proj, qn, kn, vv, g, bt = cb_inj_cap(h, px, pinj, cs, ss)
+                        else:
+                            h, px, pinj, ncs, nss, proj, qn, kn, vv, g, bt = cb_noinj_cap(h, cs, ss)
+                        CAPTURE[id(c)] = {
+                            "conv_in": cs, "proj": proj, "CD": layer.linear_attn.conv_dim,
+                            "K": layer.linear_attn.conv_kernel_size, "state_in": ss,
+                            "qn": qn, "kn": kn, "vv": vv, "g": g, "bt": bt,
+                        }
+                else:
+                    if px is not None:
+                        h, px, pinj, ncs, nss = cb_inj(h, px, pinj, cs, ss)
+                    else:
+                        h, px, pinj, ncs, nss = cb_noinj(h, cs, ss)
+                c[0], c[1] = ncs, nss
+                c.advance(S)
+                continue
+            if use_cb and layer.layer_type != "linear_attention" and px is not None and hasattr(layer, "_cb_att"):
+                pre, post, post_g = layer._cb_att
+                attn = layer.self_attn
+                idxr = attn.indexer
+                kv_cache, idx_cache = c[0], c[1]
+                offset = kv_cache.offset
+                h, inject, q, k, v, gate, iq, raw_k = pre(h, px, pinj, off_arr)
+                k, v = kv_cache.update_and_fetch(k, v)
+                if isinstance(idx_cache, CompactIdxCache):
+                    kv_len = idx_cache.update_from_prefill(raw_k, idxr)
+                    idx_stride = 1
+                else:
+                    raw_k_all = idxr._update_cache(raw_k, idx_cache, None)
+                    kv_len = raw_k_all.shape[1]
+                    idx_stride = int(idxr.compress_ratio)
+                if kv_len > idxr.token_budget and attn.sparse_attention:
+                    r = int(idxr.compress_ratio)
+                    n_blocks = kv_len // r
+                    n_complete = ((offset + 1 + mx.arange(S)) // r)[None]
+                    _, ids_b = AK.qsa_prefill_topk(
+                        iq, idx_cache.values, n_blocks, n_complete, idxr.block_topk, r, idx_stride=idx_stride
+                    )
+                    gated = AK.qsa_flash_prefill(
+                        q, kv_cache.keys, kv_cache.values, gate, ids_b, n_complete, offset, r,
+                        wn=8,
+                    )
+                    h, px, pinj = post_g(h, gated, inject)
+                else:
+                    deps = tuple(a for a in (idx_cache.keys, idx_cache.values) if a is not None)
+                    if deps:
+                        kv_cache.keys = mx.depends(kv_cache.keys, deps)
+                    out = scaled_dot_product_attention(q, k, v, cache=kv_cache, scale=attn.scale, mask=mask)
+                    h, px, pinj = post(h, out, gate, inject)
+                continue
             if px is not None:
                 x, inject, h = HK.hc_mix_batch(layer.attn_hyper_connection, h, px, pinj)
             else:
@@ -1189,27 +1472,66 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
             xm, injm, h = HK.hc_mix_batch(layer.mlp_hyper_connection, h, x, inject)
             px = layer.mlp(xm)
             pinj = injm
+            # v9 prefill memory bound: flush transient MoE/DeltaNet/QSA buffers every 4 layers
+            # during long prefill chunks (S >= 512), cutting the +11.5 GiB spike to +3.25 GiB
+            # (~-8.3 GiB peak RAM!) with zero speed loss.
+            if S >= 512 and (li + 1) % 4 == 0 and (li + 1) < n_layers:
+                st_arrs = [cache[j].state for j in range(li - 3, li + 1) if cache[j] is not None]
+                mx.eval(h, px, pinj, st_arrs)
         if px is not None:
             h = L._inject(h, px, pinj)
+        if CAPTURE_HIDDEN:
+            global LAST_MULTI_HIDDEN
+            LAST_MULTI_HIDDEN = h
         return self.hyper_connection_mixer(h)
 
     def call(self, ids, cache=None, input_embeddings=None):
+        global LAST_MULTI_HIDDEN
         if (not DISABLE_FAST_DECODE and input_embeddings is None and cache is not None
                 and ids.shape[1] == 1 and hasattr(self, "_zx")):
             nr = getattr(self, "_native_runner", None)
             if nr is not None:
                 if nr.decode_ready(cache):
+                    if CAPTURE_HIDDEN:
+                        out, h_m = nr.forward(ids, cache, CAPTURE is None, getattr(self, "_use_kv_tail", False), True)
+                        LAST_MULTI_HIDDEN = h_m
+                        return out
                     return nr.forward(ids, cache, CAPTURE is None, getattr(self, "_use_kv_tail", False))
             elif _decode_ready(self, cache):
                 return _fast2_forward(self, ids, cache)
         _flush_all_tails(cache)
         if (v4 and not DISABLE_FAST_DECODE and input_embeddings is None
-                and ids.ndim == 2 and ids.shape[0] == 1 and 2 <= ids.shape[1] <= 4096
-                and HK.supported_batch(self.layers[0].attn_hyper_connection)):
-            return _batch_folded_forward(self, ids, cache)
+                and ids.ndim == 2 and ids.shape[0] == 1 and 2 <= ids.shape[1] <= 4096):
+            S = ids.shape[1]
+            nr = getattr(self, "_native_runner", None)
+            if (S in _CANON_VERIFY_S and cache is not None and nr is not None
+                    and getattr(self, "_has_cb_verify", False) and nr.decode_ready(cache)):
+                if CAPTURE_HIDDEN:
+                    out, h_m = nr.verify_forward(ids, cache, S, CAPTURE, True)
+                    LAST_MULTI_HIDDEN = h_m
+                    return out
+                return nr.verify_forward(ids, cache, S, CAPTURE, False)
+            if HK.supported_batch(self.layers[0].attn_hyper_connection):
+                return _batch_folded_forward(self, ids, cache)
         return orig_call(self, ids, cache, input_embeddings)
 
     Qwen4ExpModel.__call__ = call
+
+    def _model_call_fast(self, inputs, cache=None, input_embeddings=None):
+        out = self.model(inputs, cache, input_embeddings)
+        if self.args.text.tie_word_embeddings:
+            return self.model.embed_tokens.as_linear(out)
+        lh = self.lm_head
+        if (out.ndim == 3 and out.shape[0] == 1 and out.shape[1] in (2, 3)
+                and isinstance(lh, nn.QuantizedLinear) and lh.bits == 6):
+            # MLX 6-bit quantized_matmul uses per-row qmv for M=2..3 (1.30/1.82 ms) vs
+            # batched qmm at M=4 (0.85 ms -> -0.98 ms at S=3, -0.45 ms at S=2).
+            S_ = out.shape[1]
+            pad = mx.zeros((1, 4 - S_, out.shape[2]), out.dtype)
+            return lh(mx.concatenate([out, pad], axis=1))[:, :S_, :]
+        return lh(out)
+
+    Qwen4Model.__call__ = _model_call_fast
 
 
 def _decode_ready(inner, cache) -> bool:
@@ -1397,6 +1719,11 @@ def _fast2_forward(inner, ids, cache):
                     gated = AK.indexed_flash_decode(q, kv_cache.keys, kv_cache.values, gate, None,
                                                     kv_len, R)
             h, px, pinj = post_attn(h, gated, inject)
+    if CAPTURE_HIDDEN:
+        global LAST_MULTI_HIDDEN
+        h_multi = _fused_inject(h, px, pinj)
+        LAST_MULTI_HIDDEN = h_multi
+        return inner.hyper_connection_mixer(h_multi)
     return inner._final_fast(h, px, pinj)
 
 

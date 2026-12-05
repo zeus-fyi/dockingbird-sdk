@@ -327,3 +327,251 @@ def dn_step(d, proj: mx.array, conv_state: mx.array, ssm_state: mx.array):
                                beta.reshape(1, 1, Hv), ssm_state)
     z = p[CD:CD + Hv * Dv].reshape(1, 1, Hv, Dv)
     return y, z, conv.reshape(1, K - 1, CD), st
+
+
+# ---------------- v9 Fused Batched DeltaNet (B = 1, S >= 2: verify & prefill) ----------------
+# Replaces ~12 eager dispatches/layer (360 across 30 layers) with 4-5 Metal dispatches and
+# zero JIT recompilation across S (runtime S passed in `meta`).
+
+_SRC_PREP_BATCH = r"""
+    constexpr int KD = Hk * Dk;
+    constexpr int CD = 2 * KD + Hv * Dv;
+    constexpr int CD4 = CD / 4;
+    constexpr int P = CD + Hv * Dv + 2 * Hv;
+    constexpr int P4 = P / 4;
+    int S = meta[0];
+    uint tg = threadgroup_position_in_grid.x;
+    int t = (int)threadgroup_position_in_grid.y;
+    uint lane = thread_index_in_simdgroup;
+    int c4;
+    if (tg < Hk) c4 = (int)(tg * (Dk / 4) + lane);
+    else if (tg < 2 * Hk) c4 = (int)(KD / 4 + (tg - Hk) * (Dk / 4) + lane);
+    else c4 = (int)(2 * KD / 4 + (tg - 2 * Hk) * (Dv / 4) + lane);
+
+    const device half4* cw4 = (const device half4*)conv_w;
+    const device half4* cs4 = (const device half4*)conv_state;
+    const device half4* p4 = (const device half4*)proj;
+
+    int p0 = t - 3, p1 = t - 2, p2 = t - 1;
+    half4 s0 = (p0 < 0) ? cs4[(p0 + 3) * CD4 + c4] : p4[(size_t)p0 * P4 + c4];
+    half4 s1 = (p1 < 0) ? cs4[(p1 + 3) * CD4 + c4] : p4[(size_t)p1 * P4 + c4];
+    half4 s2 = (p2 < 0) ? cs4[(p2 + 3) * CD4 + c4] : p4[(size_t)p2 * P4 + c4];
+    half4 s3 = p4[(size_t)t * P4 + c4];
+
+    if (t == S - 1) {
+        device half4* co4 = (device half4*)conv_out;
+        co4[0 * CD4 + c4] = s1;
+        co4[1 * CD4 + c4] = s2;
+        co4[2 * CD4 + c4] = s3;
+    }
+
+    float4 acc = float4(cw4[0 * CD4 + c4]) * float4(s0)
+               + float4(cw4[1 * CD4 + c4]) * float4(s1)
+               + float4(cw4[2 * CD4 + c4]) * float4(s2)
+               + float4(cw4[3 * CD4 + c4]) * float4(s3);
+    half4 hh = half4(acc);
+    float4 hf = float4(hh);
+    half4 sv = half4(hf / (1.0f + metal::exp(-hf)));
+
+    if (tg < 2 * Hk) {
+        float4 sf = float4(sv);
+        float tot = simd_sum(dot(sf, sf));
+        float inv = metal::precise::rsqrt(tot / float(Dk) + rms_eps[0]);
+        half4 nrm = half4(sf * inv);
+        if (tg < Hk) {
+            ((device half4*)qn)[((size_t)t * Hk + tg) * (Dk / 4) + lane] = scale_q[0] * nrm;
+        } else {
+            ((device half4*)kn)[((size_t)t * Hk + (tg - Hk)) * (Dk / 4) + lane] = scale_k[0] * nrm;
+        }
+    } else {
+        uint hv = tg - 2 * Hk;
+        ((device half4*)vv)[((size_t)t * Hv + hv) * (Dv / 4) + lane] = sv;
+        if (lane == 0) {
+            size_t row_off = (size_t)t * P + CD + Hv * Dv;
+            float b_ = float(proj[row_off + hv]);
+            float a_ = float(proj[row_off + Hv + hv]);
+            float x_ = a_ + dt_bias[hv];
+            float e_ = metal::exp(-metal::abs(x_));
+            float sp = metal::max(x_, 0.0f) + ((e_ < 1e-4f) ? e_ * (1.0f - 0.5f * e_) : metal::log(1.0f + e_));
+            g_out[(size_t)t * Hv + hv] = metal::exp(-metal::exp(A_log[hv]) * sp);
+            beta_out[(size_t)t * Hv + hv] = half(1.0f / (1.0f + metal::exp(-b_)));
+        }
+    }
+"""
+
+_SRC_ALL_STATES_BATCH = r"""
+    constexpr int lanes_per_row = 4;
+    constexpr int rows_per_simdgroup = 32 / lanes_per_row;
+    constexpr int values_per_lane = Dk / lanes_per_row;
+    constexpr int partials_per_lane = values_per_lane / 4;
+    auto hv_idx = thread_position_in_grid.z;
+    auto hk_idx = hv_idx / (Hv / Hk);
+    auto lane = thread_index_in_simdgroup;
+    auto row_in_simdgroup = lane / lanes_per_row;
+    auto lane_in_row = lane & (lanes_per_row - 1);
+    auto dv_idx = thread_position_in_grid.y * rows_per_simdgroup + row_in_simdgroup;
+    auto q_ = q + hk_idx * Dk + lane_in_row * values_per_lane;
+    auto k_ = k + hk_idx * Dk + lane_in_row * values_per_lane;
+    auto v_ = v + hv_idx * Dv;
+    y += hv_idx * Dv;
+    auto i_state = state_in + (hv_idx * Dv + dv_idx) * Dk + lane_in_row * values_per_lane;
+    auto o_state = states + (hv_idx * Dv + dv_idx) * Dk + lane_in_row * values_per_lane;
+    float state[values_per_lane];
+    for (int i = 0; i < values_per_lane; ++i) state[i] = static_cast<float>(i_state[i]);
+    auto g_ = g;
+    auto beta_ = beta;
+    int T = meta[0];
+    for (int t = 0; t < T; ++t) {
+      float gt = static_cast<float>(g_[hv_idx]);
+      float part[partials_per_lane];
+      for (int pb = 0; pb < partials_per_lane; ++pb) {
+        float acc = 0.0f;
+        for (int i = 0; i < 4; ++i) {
+          int e = pb * 4 + i;
+          state[e] = state[e] * gt;
+          acc += state[e] * static_cast<float>(k_[e]);
+        }
+        part[pb] = acc;
+      }
+      float kv_mem = ((part[0] + part[1]) + (part[2] + part[3])) + ((part[4] + part[5]) + (part[6] + part[7]));
+      kv_mem += simd_shuffle_xor(kv_mem, 1);
+      kv_mem += simd_shuffle_xor(kv_mem, 2);
+      auto delta = (static_cast<float>(v_[dv_idx]) - kv_mem) * static_cast<float>(beta_[hv_idx]);
+      for (int pb = 0; pb < partials_per_lane; ++pb) {
+        float acc = 0.0f;
+        for (int i = 0; i < 4; ++i) {
+          int e = pb * 4 + i;
+          state[e] = state[e] + static_cast<float>(k_[e]) * delta;
+          acc += state[e] * static_cast<float>(q_[e]);
+        }
+        part[pb] = acc;
+      }
+      float out = ((part[0] + part[1]) + (part[2] + part[3])) + ((part[4] + part[5]) + (part[6] + part[7]));
+      out += simd_shuffle_xor(out, 1);
+      out += simd_shuffle_xor(out, 2);
+      if (lane_in_row == 0) y[dv_idx] = static_cast<InT>(out);
+      for (int i = 0; i < values_per_lane; ++i) o_state[i] = state[i];
+      o_state += Hv * Dv * Dk;
+      q_ += Hk * Dk; k_ += Hk * Dk; v_ += Hv * Dv; y += Hv * Dv; g_ += Hv; beta_ += Hv;
+    }
+"""
+
+_SRC_NORM_GATED_BATCH = r"""
+    constexpr int CD = 2 * Hk * Dk + Hv * Dv;
+    constexpr int P = CD + Hv * Dv + 2 * Hv;
+    constexpr int P4 = P / 4;
+    constexpr int CD4 = CD / 4;
+    uint hv = threadgroup_position_in_grid.x;
+    int t = (int)threadgroup_position_in_grid.y;
+    uint lane = thread_index_in_simdgroup;
+    size_t y_idx4 = ((size_t)t * Hv + hv) * (Dv / 4) + lane;
+    size_t z_idx4 = (size_t)t * P4 + CD4 + hv * (Dv / 4) + lane;
+    float4 yv = float4(((const device half4*)y)[y_idx4]);
+    float ss = simd_sum(dot(yv, yv));
+    float inv = metal::precise::rsqrt(ss / float(Dv) + eps[0]);
+    float4 nw4 = float4(((const device half4*)nw)[lane]);
+    float4 zv = float4(((const device half4*)proj)[z_idx4]);
+    float4 gv = ACT_SIG ? (1.0f / (1.0f + metal::exp(-zv))) : (zv / (1.0f + metal::exp(-zv)));
+    half4 rn = half4(yv * inv * nw4);
+    ((device half4*)yn)[y_idx4] = half4(float4(rn) * gv);
+"""
+
+_kprep_batch = mx.fast.metal_kernel(
+    name="gdn_prep_batch_v9",
+    input_names=["proj", "conv_state", "conv_w", "A_log", "dt_bias", "rms_eps", "scale_q", "scale_k", "meta"],
+    output_names=["qn", "kn", "vv", "g_out", "beta_out", "conv_out"],
+    source=_SRC_PREP_BATCH,
+)
+_k_all_states_batch = mx.fast.metal_kernel(
+    name="gdn_all_states_batch_v9",
+    input_names=["q", "k", "v", "g", "beta", "state_in", "meta"],
+    output_names=["y", "states"],
+    source=_SRC_ALL_STATES_BATCH,
+)
+_k_norm_gated_batch = mx.fast.metal_kernel(
+    name="dn_norm_gated_batch_v9",
+    input_names=["y", "proj", "nw", "eps"],
+    output_names=["yn"],
+    source=_SRC_NORM_GATED_BATCH,
+)
+
+
+_META_S_CACHE: dict[int, mx.array] = {}
+
+
+def _meta_s(S: int) -> mx.array:
+    m = _META_S_CACHE.get(S)
+    if m is None:
+        m = mx.array([S], mx.int32)
+        mx.eval(m)
+        _META_S_CACHE[S] = m
+    return m
+
+
+def dn_batch_v9_core(d, x: mx.array, conv_state: mx.array, ssm_state: mx.array, *, all_states: bool = False):
+    """Compilable core of dn_batch_v9.
+    If all_states=False: returns (out, conv_out, state, proj, qn, kn, vv, g, bt).
+    If all_states=True (S <= 6 MTP): records every step state in one pass for O(1) rollback
+      and returns (out, conv_out, state_last, proj, states)."""
+    if not hasattr(d, "_dn_v4_consts"):
+        prepare_v4(d)
+    eps_qk, sq, sk, cw_T, eps_n, act_sig = d._dn_v4_consts
+    S = x.shape[1]
+    CD = d.conv_dim
+    Hk, Hv, Dk, Dv = d.n_k, d.n_v, d.dk, d.dv
+    proj = d.in_proj_fused(x)
+    p2 = proj.reshape(S, -1)
+    qn, kn, vv, g, bt, conv_out = _kprep_batch(
+        inputs=[p2, conv_state.reshape(3, CD), cw_T, d.A_log, d.dt_bias, eps_qk, sq, sk, _meta_s(S)],
+        template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv)],
+        grid=((2 * Hk + Hv) * 32, S, 1), threadgroup=(32, 1, 1),
+        output_shapes=[(S, Hk, Dk), (S, Hk, Dk), (S, Hv, Dv), (S, Hv), (S, Hv), (3, CD)],
+        output_dtypes=[mx.float16, mx.float16, mx.float16, mx.float32, mx.float16, conv_state.dtype],
+    )
+    if all_states:
+        y, states = _k_all_states_batch(
+            inputs=[qn, kn, vv, g, bt, ssm_state, _meta_s(S)],
+            template=[("InT", qn.dtype), ("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv)],
+            grid=(32, Dv // 8, Hv), threadgroup=(32, 2, 1),
+            output_shapes=[(1, S, Hv, Dv), (S, Hv, Dv, Dk)],
+            output_dtypes=[qn.dtype, mx.float32],
+        )
+        st = states[-1:]
+    else:
+        qn4, kn4, vv4, g3, bt3 = qn[None], kn[None], vv[None], g[None], bt[None]
+        y, st = gated_delta_kernel(qn4, kn4, vv4, g3, bt3, ssm_state, None)
+    (yn,) = _k_norm_gated_batch(
+        inputs=[y.reshape(-1), p2, d.norm.weight, eps_n],
+        template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv), ("ACT_SIG", act_sig)],
+        grid=(Hv * 32, S, 1), threadgroup=(32, 1, 1),
+        output_shapes=[(1, S, Hv * Dv)],
+        output_dtypes=[mx.float16],
+    )
+    out = d.out_proj(yn)
+    if all_states:
+        return out, conv_out.reshape(1, 3, CD), st, proj, states
+    return out, conv_out.reshape(1, 3, CD), st, proj, qn4, kn4, vv4, g3, bt3
+
+
+def dn_batch_v9(d, x: mx.array, conv_state: mx.array | None, ssm_state: mx.array | None,
+                *, capture: dict | None = None, cache_id: int | None = None):
+    """Fused batched DeltaNet (B = 1, S >= 2, mask is None, fp16) in 5 Metal dispatches:
+    in_proj_fused -> _kprep_batch -> gated_delta_kernel -> _k_norm_gated_batch -> out_proj."""
+    CD = d.conv_dim
+    Hk, Hv, Dk, Dv = d.n_k, d.n_v, d.dk, d.dv
+    if conv_state is None:
+        conv_state = mx.zeros((1, 3, CD), dtype=x.dtype)
+    if ssm_state is None:
+        ssm_state = mx.zeros((1, Hv, Dv, Dk), dtype=mx.float32)
+    out, conv_out, st, proj, qn4, kn4, vv4, g3, bt3 = dn_batch_v9_core(d, x, conv_state, ssm_state)
+    if capture is not None and cache_id is not None:
+        # P5 Zero-All-States lazy capture: zero mx.concatenate during forward!
+        capture[cache_id] = {
+            "conv_in": conv_state,
+            "proj": proj,
+            "CD": CD,
+            "K": d.conv_kernel_size,
+            "state_in": ssm_state,
+            "qn": qn4, "kn": kn4, "vv": vv4, "g": g3, "bt": bt3,
+        }
+    return out, conv_out, st

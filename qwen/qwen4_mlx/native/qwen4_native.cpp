@@ -1124,6 +1124,16 @@ struct LayerSlot {
     PyObject* ple_embed_kv;
     PyObject* ple_tail;
     PyObject* ple_module;
+    // Batch/verify compiled steps (v9)
+    PyObject* cb_dn_inj;
+    PyObject* cb_dn_noinj;
+    PyObject* cb_dn_inj_cap;
+    PyObject* cb_dn_noinj_cap;
+    PyObject* cb_dn_inj_all;
+    PyObject* cb_dn_noinj_all;
+    PyObject* cb_att_step;
+    PyObject* py_conv_dim;
+    PyObject* py_conv_k;
 };
 
 struct DecodeRunnerObj {
@@ -1142,6 +1152,7 @@ struct DecodeRunnerObj {
     PyObject* tile_fn;
     PyObject* tile_reps;
     PyObject* final_fast;
+    PyObject* hc_mixer;
     PyObject* zx;
     PyObject* zi;
     PyObject* mx_array;
@@ -1162,10 +1173,14 @@ static int runner_traverse(DecodeRunnerObj* self, visitproc visit, void* arg) {
             Py_VISIT(s.fast2);
             Py_VISIT(s.pre_attn); Py_VISIT(s.pool_block); Py_VISIT(s.post_attn);
             Py_VISIT(s.ple_embed_kv); Py_VISIT(s.ple_tail); Py_VISIT(s.ple_module);
+            Py_VISIT(s.cb_dn_inj); Py_VISIT(s.cb_dn_noinj);
+            Py_VISIT(s.cb_dn_inj_cap); Py_VISIT(s.cb_dn_noinj_cap);
+            Py_VISIT(s.cb_dn_inj_all); Py_VISIT(s.cb_dn_noinj_all);
+            Py_VISIT(s.cb_att_step); Py_VISIT(s.py_conv_dim); Py_VISIT(s.py_conv_k);
         }
     }
     Py_VISIT(self->embed_tokens); Py_VISIT(self->tile_fn); Py_VISIT(self->tile_reps);
-    Py_VISIT(self->final_fast); Py_VISIT(self->zx); Py_VISIT(self->zi);
+    Py_VISIT(self->final_fast); Py_VISIT(self->hc_mixer); Py_VISIT(self->zx); Py_VISIT(self->zi);
     Py_VISIT(self->mx_array); Py_VISIT(self->mx_int32); Py_VISIT(self->mx_depends);
     Py_VISIT(self->qsa_topk); Py_VISIT(self->indexed_flash_decode);
     Py_VISIT(self->flush_all_tails); Py_VISIT(self->ensure_tail); Py_VISIT(self->l_inject);
@@ -1184,6 +1199,10 @@ static int runner_clear(DecodeRunnerObj* self) {
             Py_XDECREF(s.fast2);
             Py_XDECREF(s.pre_attn); Py_XDECREF(s.pool_block); Py_XDECREF(s.post_attn);
             Py_XDECREF(s.ple_embed_kv); Py_XDECREF(s.ple_tail); Py_XDECREF(s.ple_module);
+            Py_XDECREF(s.cb_dn_inj); Py_XDECREF(s.cb_dn_noinj);
+            Py_XDECREF(s.cb_dn_inj_cap); Py_XDECREF(s.cb_dn_noinj_cap);
+            Py_XDECREF(s.cb_dn_inj_all); Py_XDECREF(s.cb_dn_noinj_all);
+            Py_XDECREF(s.cb_att_step); Py_XDECREF(s.py_conv_dim); Py_XDECREF(s.py_conv_k);
         }
         std::free(old_slots);
     } else {
@@ -1195,7 +1214,7 @@ static int runner_clear(DecodeRunnerObj* self) {
     }
     self->n_ple = 0;
     Py_CLEAR(self->embed_tokens); Py_CLEAR(self->tile_fn); Py_CLEAR(self->tile_reps);
-    Py_CLEAR(self->final_fast); Py_CLEAR(self->zx); Py_CLEAR(self->zi);
+    Py_CLEAR(self->final_fast); Py_CLEAR(self->hc_mixer); Py_CLEAR(self->zx); Py_CLEAR(self->zi);
     Py_CLEAR(self->mx_array); Py_CLEAR(self->mx_int32); Py_CLEAR(self->mx_depends);
     Py_CLEAR(self->qsa_topk); Py_CLEAR(self->indexed_flash_decode);
     Py_CLEAR(self->flush_all_tails); Py_CLEAR(self->ensure_tail); Py_CLEAR(self->l_inject);
@@ -1274,6 +1293,10 @@ static int runner_init(DecodeRunnerObj* self, PyObject* args, PyObject* /*kwds*/
     self->tile_fn = get_dict_req("tile_fn");
     self->tile_reps = Py_BuildValue("(iii)", 1, 1, hc);
     self->final_fast = get_dict_req("final_fast");
+    {
+        PyObject* hm = PyDict_GetItemString(globals_dict, "hc_mixer");
+        if (hm && hm != Py_None) { Py_INCREF(hm); self->hc_mixer = hm; }
+    }
     self->zx = get_dict_req("zx");
     self->zi = get_dict_req("zi");
     self->mx_array = get_dict_req("mx_array");
@@ -1324,6 +1347,15 @@ static int runner_init(DecodeRunnerObj* self, PyObject* args, PyObject* /*kwds*/
         s.ple_embed_kv = opt_ref("ple_embed_kv");
         s.ple_tail = opt_ref("ple_tail");
         s.ple_module = opt_ref("ple_module");
+        s.cb_dn_inj = opt_ref("cb_dn_inj");
+        s.cb_dn_noinj = opt_ref("cb_dn_noinj");
+        s.cb_dn_inj_cap = opt_ref("cb_dn_inj_cap");
+        s.cb_dn_noinj_cap = opt_ref("cb_dn_noinj_cap");
+        s.cb_dn_inj_all = opt_ref("cb_dn_inj_all");
+        s.cb_dn_noinj_all = opt_ref("cb_dn_noinj_all");
+        s.cb_att_step = opt_ref("cb_att_step");
+        s.py_conv_dim = opt_ref("conv_dim");
+        s.py_conv_k = opt_ref("conv_k");
         if (s.has_ple && s.ple_embed_kv) {
             self->ple_layers[self->n_ple++] = i;
         }
@@ -1402,16 +1434,17 @@ static PyObject* runner_decode_ready(DecodeRunnerObj* self, PyObject* const* arg
     Py_RETURN_FALSE;
 }
 
-// Native C++ 40-layer S=1 forward pass: runner.forward(ids, cache, capture_is_none[, use_kv_tail])
+// Native C++ 40-layer S=1 forward pass: runner.forward(ids, cache, capture_is_none[, use_kv_tail[, capture_hidden]])
 static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs < 3 || nargs > 4) {
-        PyErr_SetString(PyExc_TypeError, "forward(ids, cache, capture_is_none[, use_kv_tail]) takes 3 or 4 args");
+    if (nargs < 3 || nargs > 5) {
+        PyErr_SetString(PyExc_TypeError, "forward(ids, cache, capture_is_none[, use_kv_tail[, capture_hidden]]) takes 3 to 5 args");
         return nullptr;
     }
     PyObject* ids = args[0];
     PyObject* cache = args[1];
     bool capture_none = (PyObject_IsTrue(args[2]) == 1);
-    bool tail_enabled = (nargs == 4) ? (PyObject_IsTrue(args[3]) == 1) : self->use_kv_tail;
+    bool tail_enabled = (nargs >= 4) ? (PyObject_IsTrue(args[3]) == 1) : self->use_kv_tail;
+    bool capture_hidden = (nargs >= 5) ? (PyObject_IsTrue(args[4]) == 1) : false;
 
     if (!self->slots || self->n_layers <= 0) {
         PyErr_SetString(PyExc_RuntimeError, "DecodeRunner is not initialised");
@@ -1736,13 +1769,193 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
         }
     }
 
+    if (capture_hidden && self->hc_mixer) {
+        PyObject* ij_args[3] = {h.p, px.p, pinj.p};
+        PyRef hm(PyObject_Vectorcall(self->l_inject, ij_args, 3, nullptr));
+        if (!hm) return nullptr;
+        PyObject* mx_args[1] = {hm.p};
+        PyRef out(PyObject_Vectorcall(self->hc_mixer, mx_args, 1, nullptr));
+        if (!out) return nullptr;
+        return PyTuple_Pack(2, out.p, hm.p);
+    }
     PyObject* fin_args[3] = {h.p, px.p, pinj.p};
     return PyObject_Vectorcall(self->final_fast, fin_args, 3, nullptr);
+}
+
+// Native C++ 40-layer canonical-S (2 <= S <= 64) verify forward pass:
+//   runner.verify_forward(ids, cache, S, cap_dict_or_none, capture_hidden)
+// Eliminates Python loop, dict-key allocation, and ArraysCache indexing on every verify step.
+static PyObject* runner_verify_forward(DecodeRunnerObj* self, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 5) {
+        PyErr_SetString(PyExc_TypeError, "verify_forward(ids, cache, S, cap_dict_or_none, capture_hidden) takes 5 args");
+        return nullptr;
+    }
+    PyObject* ids = args[0];
+    PyObject* cache = args[1];
+    Py_ssize_t S = PyLong_AsSsize_t(args[2]);
+    if (S == -1 && PyErr_Occurred()) return nullptr;
+    PyObject* cap_dict = (args[3] == Py_None) ? nullptr : args[3];
+    bool capture_hidden = (PyObject_IsTrue(args[4]) == 1);
+
+    if (!self->slots || self->n_layers <= 0 || !self->hc_mixer) {
+        PyErr_SetString(PyExc_RuntimeError, "DecodeRunner verify_forward requires hc_mixer and initialized slots");
+        return nullptr;
+    }
+    if (cap_dict && !PyDict_Check(cap_dict)) {
+        PyErr_SetString(PyExc_TypeError, "cap_dict must be a dict or None");
+        return nullptr;
+    }
+    if (!PyList_Check(cache) || PyList_GET_SIZE(cache) != self->n_layers) {
+        PyErr_SetString(PyExc_ValueError, "cache must be a list of length n_layers");
+        return nullptr;
+    }
+
+    PyRef emb;
+    {
+        PyObject* e_args[1] = {ids};
+        emb.reset(PyObject_Vectorcall(self->embed_tokens, e_args, 1, nullptr));
+        if (!emb) return nullptr;
+    }
+    PyRef h;
+    {
+        PyObject* t_args[2] = {emb.p, self->tile_reps};
+        h.reset(PyObject_Vectorcall(self->tile_fn, t_args, 2, nullptr));
+        if (!h) return nullptr;
+    }
+
+    // Shared attention offset scalar
+    Py_ssize_t off = 0;
+    {
+        PyObject* fa_c = PyList_GET_ITEM(cache, self->first_attention);
+        PyRef fa_caches(PyObject_GetAttr(fa_c, G.s_caches));
+        PyObject *kv0 = nullptr, *idx0 = nullptr;
+        if (!fa_caches || !seq_get2(fa_caches.p, &kv0, &idx0)) {
+            if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "CacheList.caches must have >= 2 entries");
+            return nullptr;
+        }
+        PyRef off_py(PyObject_GetAttr(kv0, G.s_offset));
+        if (!off_py) return nullptr;
+        off = PyLong_AsSsize_t(off_py.p);
+        if (off == -1 && PyErr_Occurred()) return nullptr;
+    }
+    PyRef off_py(PyLong_FromSsize_t(off));
+    PyRef off_arr;
+    {
+        PyObject* a_args[2] = {off_py.p, self->mx_int32};
+        off_arr.reset(PyObject_Vectorcall(self->mx_array, a_args, 2, nullptr));
+        if (!off_arr) return nullptr;
+    }
+    PyRef S_py(PyLong_FromSsize_t(S));
+
+    PyRef px, pinj;
+    bool use_all = (cap_dict != nullptr && S <= 6);
+
+    for (int li = 0; li < self->n_layers; ++li) {
+        const auto& sl = self->slots[li];
+        PyObject* c = PyList_GET_ITEM(cache, li);
+
+        if (sl.has_ple) {
+            if (px) {
+                PyObject* ij_args[3] = {h.p, px.p, pinj.p};
+                h.reset(PyObject_Vectorcall(self->l_inject, ij_args, 3, nullptr));
+                if (!h) return nullptr;
+                px.reset();
+                pinj.reset();
+            }
+            PyObject* pm_args[3] = {h.p, ids, c};
+            PyRef ple_add(PyObject_Vectorcall(sl.ple_module, pm_args, 3, nullptr));
+            if (!ple_add) return nullptr;
+            h.reset(PyNumber_Add(h.p, ple_add.p));
+            if (!h) return nullptr;
+        }
+
+        if (sl.is_linear) {
+            PyRef clist(PyObject_GetAttr(c, G.s_cache));
+            if (!clist || !list_n(clist.p, 2, "ArraysCache.cache")) return nullptr;
+            PyObject* cs = PyList_GET_ITEM(clist.p, 0);
+            PyObject* ss = PyList_GET_ITEM(clist.p, 1);
+            // Borrow strong refs to old cs/ss before overwriting clist if capture needs them!
+            PyRef cs_hold, ss_hold;
+            if (cap_dict) {
+                cs_hold = PyRef::borrow(cs);
+                ss_hold = PyRef::borrow(ss);
+            }
+            PyObject* fn = nullptr;
+            if (cap_dict) {
+                if (use_all) fn = px ? sl.cb_dn_inj_all : sl.cb_dn_noinj_all;
+                else fn = px ? sl.cb_dn_inj_cap : sl.cb_dn_noinj_cap;
+            } else {
+                fn = px ? sl.cb_dn_inj : sl.cb_dn_noinj;
+            }
+            if (!fn) {
+                PyErr_Format(PyExc_RuntimeError, "slot %d lacks cb_dn callable for verify_forward", li);
+                return nullptr;
+            }
+            PyRef out;
+            if (px) {
+                PyObject* f_args[5] = {h.p, px.p, pinj.p, cs, ss};
+                out.reset(PyObject_Vectorcall(fn, f_args, 5, nullptr));
+            } else {
+                PyObject* f_args[3] = {h.p, cs, ss};
+                out.reset(PyObject_Vectorcall(fn, f_args, 3, nullptr));
+            }
+            if (!out) return nullptr;
+            Py_ssize_t want_n = cap_dict ? (use_all ? 7 : 11) : 5;
+            if (!tuple_n(out.p, want_n, "cb_dn")) return nullptr;
+            h = PyRef::borrow(PyTuple_GET_ITEM(out.p, 0));
+            px = PyRef::borrow(PyTuple_GET_ITEM(out.p, 1));
+            pinj = PyRef::borrow(PyTuple_GET_ITEM(out.p, 2));
+            list_replace_item(clist.p, 0, PyTuple_GET_ITEM(out.p, 3));
+            list_replace_item(clist.p, 1, PyTuple_GET_ITEM(out.p, 4));
+            if (cap_dict) {
+                PyRef key(PyLong_FromVoidPtr(c));
+                PyRef rec;
+                if (use_all) {
+                    rec.reset(PyTuple_Pack(
+                        6, cs_hold.p, PyTuple_GET_ITEM(out.p, 5), sl.py_conv_dim,
+                        sl.py_conv_k, ss_hold.p, PyTuple_GET_ITEM(out.p, 6)));
+                } else {
+                    rec.reset(PyTuple_Pack(
+                        10, cs_hold.p, PyTuple_GET_ITEM(out.p, 5), sl.py_conv_dim,
+                        sl.py_conv_k, ss_hold.p,
+                        PyTuple_GET_ITEM(out.p, 6), PyTuple_GET_ITEM(out.p, 7),
+                        PyTuple_GET_ITEM(out.p, 8), PyTuple_GET_ITEM(out.p, 9),
+                        PyTuple_GET_ITEM(out.p, 10)));
+                }
+                if (!key || !rec || PyDict_SetItem(cap_dict, key.p, rec.p) < 0) return nullptr;
+            }
+        } else {
+            if (!sl.cb_att_step) {
+                PyErr_Format(PyExc_RuntimeError, "slot %d lacks cb_att_step callable for verify_forward", li);
+                return nullptr;
+            }
+            PyObject* a_args[6] = {h.p, px.p, pinj.p, off_arr.p, c, S_py.p};
+            PyRef a_out(PyObject_Vectorcall(sl.cb_att_step, a_args, 6, nullptr));
+            if (!a_out || !tuple_n(a_out.p, 3, "cb_att_step")) return nullptr;
+            h = PyRef::borrow(PyTuple_GET_ITEM(a_out.p, 0));
+            px = PyRef::borrow(PyTuple_GET_ITEM(a_out.p, 1));
+            pinj = PyRef::borrow(PyTuple_GET_ITEM(a_out.p, 2));
+        }
+    }
+
+    if (px) {
+        PyObject* ij_args[3] = {h.p, px.p, pinj.p};
+        h.reset(PyObject_Vectorcall(self->l_inject, ij_args, 3, nullptr));
+        if (!h) return nullptr;
+    }
+    PyObject* mx_args[1] = {h.p};
+    PyRef res(PyObject_Vectorcall(self->hc_mixer, mx_args, 1, nullptr));
+    if (!res) return nullptr;
+    if (capture_hidden) {
+        return PyTuple_Pack(2, res.p, h.p);
+    }
+    return res.release();
 }
 
 static PyMethodDef runner_methods[] = {
     {"decode_ready", as_pycfunc(runner_decode_ready), METH_FASTCALL, "Fast C-level decode_ready check."},
     {"forward", as_pycfunc(runner_forward), METH_FASTCALL, "Native C++ 40-layer S=1 decode forward."},
+    {"verify_forward", as_pycfunc(runner_verify_forward), METH_FASTCALL, "Native C++ 40-layer S=2..64 verify forward."},
     {nullptr, nullptr, 0, nullptr},
 };
 

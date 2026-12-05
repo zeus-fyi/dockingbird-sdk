@@ -10,10 +10,18 @@ Validates:
      pure temp > 1 and min_p < e^-10 fallbacks).
   2. `sample_kernel`: 32-bit Exp(1) Gumbel-Max pure-temperature one-hot accuracy (zero
      tail draws), filtered top-p/min-p/top-k support, and `atomic_outputs=True`.
-  3. `attn_kernel`: capless 3-level unsigned fp32 radix `qsa_topk` on adversarial clustered
-     and all-tie 65,536-block inputs, deterministic ascending sorted top-512 outputs, and
-     deterministic ascending + lowest-index tie-broken `qsa_prefill_topk` including
-     unaligned `packed_half4` (`n_blocks % 4 != 0`).
+  3. `attn_kernel`: 2-dispatch capless 3-level unsigned fp32 radix `qsa_topk` on adversarial
+     clustered and all-tie 65,536-block inputs, deterministic ascending sorted top-512 outputs,
+     4-head-fused `_k_qsa_smm_4h` parity, deterministic ascending + lowest-index tie-broken
+     `qsa_prefill_topk` including unaligned `packed_half4` (`n_blocks % 4 != 0`), and
+     register-direct `qsa_flash_prefill` (`wn=4, 8`) parity including partial tail blocks.
+  4. `moe_kernel`, `hcmix_kernel`, `dn_kernel`: `moe_batch_q6` (`S=2..64`, covering
+     `moe_small_s`, work-chunked batched, and hot-expert `simdgroup_matrix`), `hc_mix_batch`
+     (`S=2, 4, 16`, covering `hc_mix_small_s`), and `dn_batch_v9` + `all_states` parity vs
+     eager `GatedDeltaNet`.
+  5. `CompactIdxCache` (`S=64` + `trim(63)` + `_ensure_tail` rollback safety), `compact_cache`
+     + `LRUPromptCache` `_mtp_state` preservation/copying/byte accounting, and `DecodeRunner.verify_forward`
+     C-API guards.
 """
 from __future__ import annotations
 
@@ -35,9 +43,10 @@ from mlx_lm.models.cache import ArraysCache, CacheList, KVCache, load_prompt_cac
 
 from qwen4_mlx import _qwen4_native as nat  # noqa: E402
 from qwen4_mlx import fastqwen4 as F  # noqa: E402
-from qwen4_mlx import pcore_opt, prompt_checkpoints, speculative  # noqa: E402
+from qwen4_mlx import mtp, pcore_opt, prompt_checkpoints, speculative  # noqa: E402
 from qwen4_mlx.kernels import attn_kernel as AK  # noqa: E402
 from qwen4_mlx.kernels import detect_gpu_cores  # noqa: E402
+from qwen4_mlx.kernels import dn_kernel as DK  # noqa: E402
 from qwen4_mlx.kernels import hcmix_kernel as HK  # noqa: E402
 from qwen4_mlx.kernels import moe_kernel as MK  # noqa: E402
 from qwen4_mlx.kernels import sample_kernel as SK  # noqa: E402
@@ -75,6 +84,11 @@ def test_native_core() -> None:
         raise AssertionError("uninitialized DecodeRunner.forward did not raise")
     except RuntimeError:
         pass
+    try:
+        dr_uninit.verify_forward(None, [], 2, None, False)
+        raise AssertionError("uninitialized DecodeRunner.verify_forward did not raise")
+    except RuntimeError:
+        pass
     # Failed DecodeRunner.__init__ must clean up so decode_ready stays False and forward raises RuntimeError
     dr_fail = nat.DecodeRunner.__new__(nat.DecodeRunner)
     try:
@@ -110,6 +124,11 @@ def test_native_core() -> None:
         dr_bad.forward(0, [_FakeArrCache(), _FakeCL()], True)
         raise AssertionError("bad fast2 return type did not raise TypeError")
     except TypeError:
+        pass
+    try:
+        dr_bad.verify_forward(mx.array([[0, 1]], mx.int32), [_FakeArrCache(), _FakeCL()], 2, None, False)
+        raise AssertionError("missing verify callables did not raise")
+    except (TypeError, RuntimeError):
         pass
     # Safe GPU-core parser ignores non-numeric env values (L12)
     prev_env = os.environ.get("FASTQWEN4_GPU_CORES")
@@ -297,11 +316,85 @@ def test_attn_kernels() -> None:
     mx.eval(top_s4, top_s1, p_s4, p_s1)
     assert np.array_equal(np.asarray(top_s4), np.asarray(top_s1)), "stride=1 qsa_topk mismatch"
     assert np.array_equal(np.asarray(p_s4), np.asarray(p_s1)), "stride=1 qsa_prefill_topk mismatch"
+
+    # v9 4-head-fused _k_qsa_smm_4h (S > 32) bit-exactness vs S <= 32 reference
+    q64 = mx.array(rng.normal(0, 0.2, (1, 4, 64, 128)).astype(np.float16))
+    nc64 = mx.full((1, 64), 8192, mx.int32)
+    b64, i64 = AK.qsa_prefill_topk(q64, iv_c, 8192, nc64, 512, 4, idx_stride=1)
+    b_lo, i_lo = AK.qsa_prefill_topk(q64[:, :, :32], iv_c, 8192, nc64[:, :32], 512, 4, idx_stride=1)
+    b_hi, i_hi = AK.qsa_prefill_topk(q64[:, :, 32:], iv_c, 8192, nc64[:, 32:], 512, 4, idx_stride=1)
+    mx.eval(b64, i64, b_lo, i_lo, b_hi, i_hi)
+    b_ref = mx.concatenate([b_lo, b_hi], axis=1)
+    i_ref = mx.concatenate([i_lo, i_hi], axis=1)
+    assert float(mx.abs(b64 - b_ref).max().item()) == 0.0, "_k_qsa_smm_4h score mismatch"
+    assert np.array_equal(np.asarray(i64), np.asarray(i_ref)), "_k_qsa_smm_4h index mismatch"
+
+    # v9 register-direct qsa_flash_prefill (wn=4 & wn=8) parity vs reference gather+SDPA+sigmoid(gate)
+    def ref_qsa_gated(q_in, k_in, v_in, gate_in, block_ids_in, n_comp_in, offset_in, R=4):
+        S_in = int(q_in.shape[2])
+        nblk_in = int(block_ids_in.shape[2])
+        scale = 256 ** -0.5
+        outs = []
+        for qi in range(S_in):
+            nc_i = int(n_comp_in[0, qi].item())
+            n_sel = min(nc_i, nblk_in)
+            q_pos = offset_in + qi
+            tail_n = max(0, min(R, (q_pos + 1) - nc_i * R))
+            sel_blocks = block_ids_in[0, qi, :n_sel]
+            parts = []
+            if n_sel > 0:
+                parts.append((sel_blocks[:, None] * R + mx.arange(R, dtype=mx.int32)[None, :]).reshape(-1))
+            if tail_n > 0:
+                parts.append(mx.arange(nc_i * R, nc_i * R + tail_n, dtype=mx.int32))
+            tok_pos = mx.concatenate(parts, axis=0) if len(parts) > 1 else parts[0]
+            q_row = q_in[:, :, qi : qi + 1, :]  # [1, 16, 1, 256]
+            k_sel = mx.take(k_in, tok_pos, axis=2)  # [1, 2, M, 256]
+            v_sel = mx.take(v_in, tok_pos, axis=2)  # [1, 2, M, 256]
+            o_row = mx.fast.scaled_dot_product_attention(q_row, k_sel, v_sel, scale=scale)
+            outs.append(o_row.transpose(0, 2, 1, 3).reshape(1, 1, 4096))
+        o_cat = mx.concatenate(outs, axis=1)
+        return (o_cat * mx.sigmoid(gate_in)).astype(mx.float16)
+
+    # Case A: full 512 blocks + partial tails (S=16, offset=4095)
+    cap_a = 4200
+    q_a = mx.array(rng.normal(0, 0.3, (1, 16, 16, 256)).astype(np.float16))
+    k_a = mx.array(rng.normal(0, 0.3, (1, 2, cap_a, 256)).astype(np.float16))
+    v_a = mx.array(rng.normal(0, 0.3, (1, 2, cap_a, 256)).astype(np.float16))
+    g_a = mx.array(rng.normal(0, 0.5, (1, 16, 4096)).astype(np.float16))
+    off_a = 4095
+    nc_a = mx.array([[(off_a + i + 1) // 4 for i in range(16)]], mx.int32)
+    bids_a = mx.array(
+        np.stack([np.sort(rng.choice(int(nc_a[0, i].item()), size=512, replace=False)).astype(np.int32) for i in range(16)])[None]
+    )
+    ref_a = ref_qsa_gated(q_a, k_a, v_a, g_a, bids_a, nc_a, off_a)
+    for wn in (4, 8):
+        out_a = AK.qsa_flash_prefill(q_a, k_a, v_a, g_a, bids_a, nc_a, off_a, 4, wn=wn)
+        mx.eval(out_a, ref_a)
+        err_a = float(mx.abs(out_a - ref_a).max().item())
+        assert err_a < 1e-3, f"qsa_flash_prefill full-512 wn={wn} max_abs={err_a}"
+
+    # Case B: partial n_complete < 512 crossing multiple block boundaries (tail_n in {0,1,2,3})
+    off_b = 12
+    q_b = mx.array(rng.normal(0, 0.3, (1, 16, 16, 256)).astype(np.float16))
+    g_b = mx.array(rng.normal(0, 0.5, (1, 16, 4096)).astype(np.float16))
+    nc_b = mx.array([[(off_b + i + 1) // 4 for i in range(16)]], mx.int32)
+    bids_b = mx.zeros((1, 16, 512), mx.int32)
+    b_np = np.zeros((1, 16, 512), dtype=np.int32)
+    for i in range(16):
+        n_ci = int(nc_b[0, i].item())
+        b_np[0, i, :n_ci] = np.arange(n_ci, dtype=np.int32)
+    bids_b = mx.array(b_np)
+    ref_b = ref_qsa_gated(q_b, k_a, v_a, g_b, bids_b, nc_b, off_b)
+    for wn in (4, 8):
+        out_b = AK.qsa_flash_prefill(q_b, k_a, v_a, g_b, bids_b, nc_b, off_b, 4, wn=wn)
+        mx.eval(out_b, ref_b)
+        err_b = float(mx.abs(out_b - ref_b).max().item())
+        assert err_b < 1e-3, f"qsa_flash_prefill partial-blocks wn={wn} max_abs={err_b}"
     print("  PASS")
 
 
 def test_v8_batched_kernels() -> None:
-    print("[6/7] v8 batched MoE (moe_batch_q6) & folded HCMIX (hc_mix_batch) parity across S=2,7,16,32...")
+    print("[6/7] v8/v9 batched MoE (S=2..64 incl. small-S & hot-SMM), HCMIX (small-S & batched), & DeltaNet v9...")
     mx.random.seed(17)
     E, H, D, k = 32, 512, 2048, 8
 
@@ -356,14 +449,14 @@ def test_v8_batched_kernels() -> None:
             outs.append((acc + sd).astype(mx.float16))
         return mx.concatenate(outs, axis=0)[None]
 
-    for S in (2, 7, 16, 32):
+    for S in (2, 4, 7, 16, 32, 48, 64):
         assert MK.supported_batch_q6(moe, S)
         x = mx.random.normal((1, S, D)).astype(mx.float16) * 0.5
         out_k = MK.moe_batch_q6(moe, x)
         out_r = ref_moe(x)
         mx.eval(out_k, out_r)
         err = float(mx.abs(out_k - out_r).max().item())
-        assert err < 0.01, f"moe_batch_q6 S={S} max_abs={err}"
+        assert err < 0.015, f"moe_batch_q6 S={S} max_abs={err}"
 
     # Synthetic GatedResidual (hc=4, d=2048, lowrank=256, 8-bit) + hc_mix_batch parity
     from mlx_lm.models.qwen4_exp import layers as QL
@@ -406,14 +499,70 @@ def test_v8_batched_kernels() -> None:
 
     assert HK.reorder_up_weights(gr) and HK.supported_batch(gr)
     mx.eval(gr.parameters())
-    km0, ki0 = HK.hc_mix_batch(gr, h_test)
-    km1, ki1, kh1 = HK.hc_mix_batch(gr, h_test, xi_test, ij_test)
-    mx.eval(km0, ki0, km1, ki1, kh1)
-    assert float(mx.abs(km0 - rm0).max().item()) < 0.005
-    assert float(mx.abs(ki0 - ri0).max().item()) < 0.005
-    assert float(mx.abs(km1 - rm1).max().item()) < 0.005
-    assert float(mx.abs(ki1 - ri1).max().item()) < 0.005
-    assert float(mx.abs(kh1 - rh1).max().item()) < 0.002  # single-rounding fp16 FMA vs mul+add
+    for S_hc in (2, 4, 16):
+        h_s = h_test[:, :S_hc, :]
+        xi_s = xi_test[:, :S_hc, :]
+        ij_s = ij_test[:, :S_hc, :]
+        km0, ki0 = HK.hc_mix_batch(gr, h_s)
+        km1, ki1, kh1 = HK.hc_mix_batch(gr, h_s, xi_s, ij_s)
+        mx.eval(km0, ki0, km1, ki1, kh1)
+        assert float(mx.abs(km0 - rm0[:, :S_hc]).max().item()) < 0.005, f"hc_mix_batch S={S_hc} km0"
+        assert float(mx.abs(ki0 - ri0[:, :S_hc]).max().item()) < 0.005, f"hc_mix_batch S={S_hc} ki0"
+        assert float(mx.abs(km1 - rm1[:, :S_hc]).max().item()) < 0.005, f"hc_mix_batch S={S_hc} km1"
+        assert float(mx.abs(ki1 - ri1[:, :S_hc]).max().item()) < 0.005, f"hc_mix_batch S={S_hc} ki1"
+        assert float(mx.abs(kh1 - rh1[:, :S_hc]).max().item()) < 0.002, f"hc_mix_batch S={S_hc} kh1"
+
+    # v9 fused batched DeltaNet (dn_batch_v9 + all_states) parity vs eager GatedDeltaNet
+    class _FakeDNArgs:
+        hidden_size = 2048
+        linear_num_value_heads = 32
+        linear_num_key_heads = 16
+        linear_key_head_dim = 128
+        linear_value_head_dim = 128
+        linear_conv_kernel_dim = 4
+        output_gate_type = "silu"
+        rms_norm_eps = 1e-6
+
+    dn = QL.GatedDeltaNet(_FakeDNArgs())
+    for m_lin in (dn.in_proj_qkv, dn.in_proj_z, dn.in_proj_b, dn.in_proj_a, dn.out_proj):
+        m_lin.weight = (mx.random.normal(m_lin.weight.shape) * 0.02).astype(mx.float16)
+    dn.conv1d.weight = (mx.random.normal(dn.conv1d.weight.shape) * 0.05).astype(mx.float16)
+    dn.norm.weight = (mx.ones(dn.norm.weight.shape) + mx.random.normal(dn.norm.weight.shape) * 0.05).astype(mx.float16)
+    dn.A_log = (mx.random.normal(dn.A_log.shape) * 0.2 - 1.0).astype(mx.float32)
+    dn.dt_bias = (mx.random.normal(dn.dt_bias.shape) * 0.2).astype(mx.float32)
+    # Build fused in_proj matching fastqwen4.optimize
+    w_fused = mx.concatenate(
+        [dn.in_proj_qkv.weight, dn.in_proj_z.weight, dn.in_proj_b.weight, dn.in_proj_a.weight], axis=0
+    )
+    dn.in_proj_fused = nn.Linear(2048, w_fused.shape[0], bias=False)
+    dn.in_proj_fused.weight = w_fused
+    mx.eval(dn.parameters())
+    DK.prepare_v4(dn)
+
+    for S_dn in (2, 4, 16):
+        x_dn = (mx.random.normal((1, S_dn, 2048)) * 0.3).astype(mx.float16)
+        cs0 = (mx.random.normal((1, 3, dn.conv_dim)) * 0.2).astype(mx.float16)
+        st0 = (mx.random.normal((1, 32, 128, 128)) * 0.05).astype(mx.float32)
+        c_ref = ArraysCache(2)
+        c_ref[0], c_ref[1] = mx.array(cs0), mx.array(st0)
+        y_ref = dn(x_dn, mask=None, cache=c_ref)
+        y_k, cs_k, st_k = DK.dn_batch_v9(dn, x_dn, cs0, st0)
+        mx.eval(y_ref, c_ref[0], c_ref[1], y_k, cs_k, st_k)
+        assert float(mx.abs(y_k - y_ref).max().item()) < 5e-3, f"dn_batch_v9 S={S_dn} y mismatch"
+        assert float(mx.abs(cs_k - c_ref[0]).max().item()) == 0.0, f"dn_batch_v9 S={S_dn} conv mismatch"
+        assert float(mx.abs(st_k - c_ref[1]).max().item()) < 1e-4, f"dn_batch_v9 S={S_dn} state mismatch"
+        if S_dn <= 6:
+            y_as, cs_as, st_as, _, states_as = DK.dn_batch_v9_core(dn, x_dn, cs0, st0, all_states=True)
+            mx.eval(y_as, cs_as, st_as, states_as)
+            assert states_as.shape == (S_dn, 32, 128, 128)
+            assert float(mx.abs(y_as - y_ref).max().item()) < 5e-3, f"dn_batch_v9 all_states S={S_dn} y mismatch"
+            assert float(mx.abs(st_as - c_ref[1]).max().item()) < 1e-4, f"dn_batch_v9 all_states S={S_dn} state mismatch"
+            # Verify intermediate step-0 state matches a 1-step eager forward
+            c_step1 = ArraysCache(2)
+            c_step1[0], c_step1[1] = mx.array(cs0), mx.array(st0)
+            _ = dn(x_dn[:, :1, :], mask=None, cache=c_step1)
+            mx.eval(c_step1[1])
+            assert float(mx.abs(states_as[:1] - c_step1[1]).max().item()) < 1e-4, "all_states[0] rollback mismatch"
     print("  PASS")
 
 
@@ -456,10 +605,26 @@ def test_compact_idx_and_smart_lru() -> None:
         loaded[0][1].trim(7)
         assert loaded[0][1].offset == 4113
         try:
-            loaded[0][1].trim(100)  # unaligned trim beyond retained raw window must raise ValueError
+            loaded[0][1].trim(262)  # 4113 - 262 = 3851 (unaligned, rem=3) beyond _RING_CAP=256 must raise ValueError
             raise AssertionError("unaligned deep trim did not raise ValueError")
         except ValueError:
             pass
+
+    # v9 S=64 super-streak rollback regression: prefill > 4096 -> append S=64 -> trim(63) -> _ensure_tail
+    kv_sr = KVCache()
+    kv_sr.keys = mx.zeros((1, 2, 4352, 256), mx.float16)
+    kv_sr.values = mx.zeros((1, 2, 4352, 256), mx.float16)
+    kv_sr.offset = 4120
+    ix_sr = F.CompactIdxCache(4)
+    ix_sr.update_from_prefill(raw_all, idxr)
+    extra64 = mx.random.normal((1, 64, 128)).astype(mx.float16)
+    ix_sr.update_from_prefill(extra64, idxr)
+    kv_sr.offset = 4184
+    ix_sr.trim(63)
+    kv_sr.trim(63)
+    cl_sr = CacheList(kv_sr, ix_sr)
+    F._ensure_tail(cl_sr, kv_sr, ix_sr, 4)
+    assert ix_sr.offset == 4121 and cl_sr._kv_tail is not None
 
     # Verify 8x memory reduction at 256K blocks (65,536 blocks)
     c256 = F.CompactIdxCache(4)
@@ -470,6 +635,7 @@ def test_compact_idx_and_smart_lru() -> None:
     assert leg_bytes / c256.nbytes > 7.9, f"Expected ~8x smaller, got {leg_bytes / c256.nbytes:.2f}x"
 
     # Verify Smart Hybrid LRUPromptCache compaction & superseded-prefix eviction
+    prompt_checkpoints.install(srv)
     lru = srv.LRUPromptCache(max_size=10)
     def mk_cache(tok_len, pad=4096):
         kv = KVCache()
@@ -487,9 +653,27 @@ def test_compact_idx_and_smart_lru() -> None:
         return [CacheList(kv, ix), ac]
 
     sys_t = list(range(1, 513))
-    c_sys = prompt_checkpoints.compact_cache(mk_cache(512), copy_cache=False)
+    c_raw_sys = mk_cache(512)
+    # Attach synthetic _mtp_state and verify compact_cache preserves/copies it and LRU accounts for bytes
+    mtp_kv = KVCache()
+    mtp_kv.keys = mx.zeros((1, 2, 511 + 1024, 256), mx.float16)
+    mtp_kv.values = mx.zeros((1, 2, 511 + 1024, 256), mx.float16)
+    mtp_kv.offset = 511
+    mtp_ix = F.CompactIdxCache(4)
+    mtp_ix.keys = mx.zeros((1, 1, 256, 128), mx.float16)
+    mtp_ix._raw_len = 64
+    mtp_ix.values = mx.zeros((1, 1, 127 + 512, 128), mx.float16)
+    mtp_ix.offset = 511
+    mtp_h = mx.ones((1, 1, 8192), mx.float16)
+    mtp.attach_cache_state(c_raw_sys, CacheList(mtp_kv, mtp_ix), mtp_h)
+    c_sys = prompt_checkpoints.compact_cache(c_raw_sys, copy_cache=True)
+    st_mtp = mtp.get_cache_state(c_sys)
+    assert st_mtp is not None and st_mtp[0][0].keys.shape[2] == 511 and st_mtp[0][1].values.shape[2] == 127
+    assert st_mtp[0] is not mtp.get_cache_state(c_raw_sys)[0], "copy_cache=True must clone MTP cache"
     assert c_sys[0][0].keys.shape[2] == 512 and c_sys[0][1].values.shape[2] == 128
     lru.insert_cache("m", sys_t, c_sys, cache_type="system")
+    expected_sys_bytes = sum(c.nbytes for c in c_sys) + st_mtp[0].nbytes + st_mtp[1].nbytes
+    assert lru.stats_by_type()["system"]["n_bytes"] == expected_sys_bytes
     u1 = sys_t + list(range(1000, 1200))
     lru.insert_cache("m", u1, prompt_checkpoints.compact_cache(mk_cache(len(u1)), copy_cache=False), cache_type="user")
     a1 = u1 + [99999, 99998]

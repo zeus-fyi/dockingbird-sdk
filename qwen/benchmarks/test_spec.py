@@ -20,7 +20,7 @@ from mlx.utils import tree_flatten  # noqa: E402
 from mlx_lm import load  # noqa: E402
 from mlx_lm.sample_utils import make_sampler  # noqa: E402
 
-from qwen4_mlx import fastqwen4, pcore_opt, speculative  # noqa: E402
+from qwen4_mlx import fastqwen4, mtp, pcore_opt, speculative  # noqa: E402
 
 G = importlib.import_module("mlx_lm.generate")
 mx.set_cache_limit(int(os.environ.get("FASTQWEN4_CACHE_LIMIT_GB", "8")) * 1024**3)
@@ -49,6 +49,10 @@ def main() -> None:
     model, tok = load(args.model)
     has_bf16 = any(isinstance(v, mx.array) and v.dtype == mx.bfloat16 for _, v in tree_flatten(model.parameters()))
     fastqwen4.optimize(model, fp16=has_bf16, fuse_proj=True, compile_step=False, q6_moe=True, kernels_v4=True)
+    mtp_path = mtp.find_mtp_weights(Path(args.model))
+    if mtp_path is not None:
+        mtp.load_mtp_head(model, mtp_path)
+        print(f"[test_spec] loaded native 1-layer MTP head from {mtp_path}", flush=True)
     orig = G.generate_step
     speculative.install()
     from mlx_lm.sample_utils import make_sampler as spec_make_sampler
@@ -76,27 +80,38 @@ def main() -> None:
         G.generate_step = orig
         a, tps_a = run(model, tok, ids, 600, sampler)
         G.generate_step = spec
-        speculative.STATS.update(verify=0, drafted=0, accepted=0)
+        speculative.STATS.update(verify=0, drafted=0, accepted=0, mtp_verify=0, mtp_drafted=0, mtp_accepted=0)
         b, tps_b = run(model, tok, ids, 600, sampler)
         st = dict(speculative.STATS)
         div = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), None)
+        mtp_note = (
+            f", mtp {st['mtp_accepted']}/{st['mtp_drafted']} ({st['mtp_verify']}v)"
+            if st.get("mtp_verify", 0)
+            else ""
+        )
         print(
             f"[{name}/greedy] baseline {tps_a:6.1f} tok/s | speculative {tps_b:6.1f} tok/s "
             f"(x{tps_b/tps_a:.2f}) | lens {len(a)}/{len(b)} | first divergence: {div} | "
-            f"verifies {st['verify']}, accepted {st['accepted']}/{st['drafted']}",
+            f"verifies {st['verify']}, accepted {st['accepted']}/{st['drafted']}{mtp_note}",
             flush=True,
         )
 
     ids = tok.apply_chat_template(prompts["code-edit"], add_generation_prompt=True, reasoning_effort="off")
     G.generate_step = spec
-    speculative.STATS.update(verify=0, drafted=0, accepted=0)
+    speculative.STATS.update(verify=0, drafted=0, accepted=0, mtp_verify=0, mtp_drafted=0, mtp_accepted=0)
     b, tps_b = run(model, tok, ids, 600, spec_make_sampler(1.0, 0.95, 0.0, 1, 20))
     G.generate_step = orig
     _, tps_a = run(model, tok, ids, 600, spec_make_sampler(1.0, 0.95, 0.0, 1, 20))
+    st = dict(speculative.STATS)
+    mtp_note = (
+        f", mtp {st['mtp_accepted']}/{st['mtp_drafted']} ({st['mtp_verify']}v)"
+        if st.get("mtp_verify", 0)
+        else ""
+    )
     print(
         f"[code-edit/sampling t=1.0] baseline {tps_a:6.1f} | speculative {tps_b:6.1f} tok/s "
-        f"(x{tps_b/tps_a:.2f}) | accepted {speculative.STATS['accepted']}/{speculative.STATS['drafted']} "
-        f"in {speculative.STATS['verify']} verifies",
+        f"(x{tps_b/tps_a:.2f}) | accepted {st['accepted']}/{st['drafted']} "
+        f"in {st['verify']} verifies{mtp_note}",
         flush=True,
     )
 

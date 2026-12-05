@@ -9,7 +9,11 @@ Usage:
 Environment toggles:
   FASTQWEN4=0               Run unmodified stock mlx_lm for A/B comparison.
   FASTQWEN4_NATIVE=0        Disable _qwen4_native C++20 extension (use Python/ctypes fallback).
-  FASTQWEN4_SPEC=0          Disable lossless prompt-lookup speculative decoding.
+  FASTQWEN4_SPEC=0          Disable lossless speculative decoding (PromptLookup + optional MTP).
+  FASTQWEN4_MTP=0           Disable native 1-layer MTP head even if mtp_head.safetensors exists.
+  FASTQWEN4_MTP_PATH        Explicit path to mtp_head.safetensors (auto-detected in model dir).
+  FASTQWEN4_MTP_K_MIN/MAX   Adaptive MTP draft horizon bounds (default: 1..2).
+  FASTQWEN4_MTP_GATE        EMA break-even acceptance gate (default: 0.78; 0 disables backoff).
   FASTQWEN4_CHECKPOINTS=0   Disable server multi-turn prompt-cache checkpointing.
   FASTQWEN4_REF_ENCODER=0   Disable optional Qwen4 reference tiktoken chat encoder.
   FASTQWEN4_BATCH=1         Keep mlx_lm batched server mode (disables single-stream fast decode).
@@ -71,17 +75,28 @@ def _fast_load(*args, **kwargs):
             q6_moe=True,
             kernels_v4=True,
         )
+        model_dir = Path(args[0] if args else kwargs.get("path_or_hf_repo", ""))
+        mtp_status = "disabled"
+        try:
+            from qwen4_mlx import mtp
+
+            mtp_path = mtp.find_mtp_weights(model_dir)
+            if mtp_path is not None:
+                mtp.load_mtp_head(model, mtp_path)
+                mtp_status = f"enabled ({mtp_path.name})"
+        except Exception as exc:
+            print(f"[fast_mlx] warning: failed to load MTP head: {exc}", file=sys.stderr)
         print(
-            "[fast_mlx] fastqwen4 optimizations applied (v8: C++20/NEON/GCD _qwen4_native + "
-            "DecodeRunner, native 6-bit dual-stream S=1 + work-chunked expert-major batched MoE, "
-            "split + folded-inject batched HCMIX, 4-dispatch DeltaNet, overlapped PLE, "
-            "CompactIdxCache 8x stride-1 QSA + Zero-CoW KVTail + reserve_kv, "
-            "Zero-All-States P5 + 5-gram adaptive S=16->32 streak spec, "
-            "smart hybrid LRU compaction/eviction, exact radix Metal sampler)",
+            "[fast_mlx] fastqwen4 optimizations applied (v9: C++20/NEON/GCD _qwen4_native + "
+            "DecodeRunner.forward/verify_forward, native 6-bit MoE small-S/batched/hot-SMM S<=64, "
+            "fused batched DeltaNet, split + small-S/folded-inject HCMIX, "
+            "2-dispatch qsa_topk + 4-head-fused QSA indexer + register-direct FlashPrefill, "
+            "CompactIdxCache + Zero-CoW KVTail + 4-layer prefill boundary, "
+            f"P5 + S=16->64 PromptLookup + native 1-layer MTP [{mtp_status}], "
+            "smart hybrid LRU checkpoints, exact radix Metal sampler)",
             file=sys.stderr,
         )
         ref = ROOT / "qwen4_reference_tokenizer"
-        model_dir = Path(args[0] if args else kwargs.get("path_or_hf_repo", ""))
         if (
             os.environ.get("FASTQWEN4_REF_ENCODER", "1") != "0"
             and (ref / "tiktoken.model").exists()
