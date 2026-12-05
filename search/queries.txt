@@ -31,6 +31,8 @@ where do I ask for help	docs/faq.md
 
 # Steps of the first week, from install to uninstall
 install dockingbird on a mac	docs/getting-started/install.md
+one step install script for dockingbird	docs/getting-started/install.md|README.md|docs/quickstart.md
+where are dockingbird binaries installed	docs/getting-started/install.md|README.md|docs/reference/files/home-layout.md
 command not found	docs/troubleshooting/install-fails.md|docs/getting-started/install.md
 make a repository ready with init	docs/getting-started/first-run.md|docs/quickstart.md
 how do I stop everything	docs/guides/daily-loop.md

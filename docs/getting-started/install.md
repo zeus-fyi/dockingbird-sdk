@@ -1,11 +1,13 @@
 ---
 title: Install
-summary: Install the dockingbird command from Zeusfyi's release index with a license key, and check that it runs.
+summary: Install Dockingbird with the one-step sh script or manually from Zeusfyi's release index, check binary paths and PATH setup, activate your computer, and install the GUI and tab completion.
 audience: first-day
 commands:
   - uv tool install
   - dockingbird --version
   - uv tool update-shell
+  - dockingbird license activate
+  - dockingbird ui --install
   - dockingbird completion --install
 ---
 
@@ -13,15 +15,121 @@ commands:
 
 # Install
 
-This page installs the `dockingbird` command from Zeusfyi's release index, checks that it runs, and adds tab completion.
-Activation comes next, on the [activate](activate.md) page.
+This page installs the `dockingbird` command from Zeusfyi's release index, explains where every required and managed binary lives, activates your computer, and installs the GUI and tab completion.
+You can run the one-step `sh` script below to handle everything at once, or follow the manual step-by-step commands.
+Activation details live on the [activate](activate.md) page.
 
 ## Before you start
 
-- The items on [prerequisites](prerequisites.md) pass their checks: `docker version`, `docker buildx version`, `uv --version` and `git --version`.
+- The items on [prerequisites](prerequisites.md) pass their checks: `docker version`, `docker buildx version`, and `/usr/bin/git --version` (the one-step script installs `uv` automatically if it is missing).
 - A license key obtained after signing up with your email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) (free for non-commercial personal usage). The release index serves active license keys only.
 
-## 1. Install on a Mac
+## One-step install script (macOS & Linux)
+
+Copy and paste this script into your terminal (or save it to `install-dockingbird.sh` and run `sh install-dockingbird.sh`). It checks architecture, `/usr/bin/git`, `docker`, and `docker buildx`, installs `uv` if missing, reads your license key securely from `/dev/tty` without echoing it or writing it to shell history, installs `dockingbird` from `https://license.zeus.fyi/simple/`, adds `~/.local/bin` to your shell `PATH`, activates this computer (automatically downloading and SHA-256-verifying `zeusfyi-license`), installs `dockingbird-gui`, and configures tab completion. It is safe to re-run:
+
+```sh
+#!/bin/sh
+(
+  set -eu
+  export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+  OS="$(uname -s)"
+  ARCH="$(uname -m)"
+  if [ "$OS" != "Darwin" ] && [ "$OS" != "Linux" ]; then
+    echo "Unsupported OS: $OS (Dockingbird supports Apple silicon macOS and arm64 Linux)." >&2
+    exit 1
+  fi
+  if [ "$ARCH" != "arm64" ] && [ "$ARCH" != "aarch64" ]; then
+    echo "Unsupported architecture: $ARCH (Dockingbird requires Apple silicon arm64 or arm64 Linux)." >&2
+    exit 1
+  fi
+
+  if [ ! -x /usr/bin/git ]; then
+    echo "Missing /usr/bin/git. On macOS run: xcode-select --install; on Linux install git." >&2
+    exit 1
+  fi
+  if ! command -v docker >/dev/null 2>&1; then
+    echo "Missing docker on PATH. Install Docker Desktop (macOS) or Docker Engine + docker-buildx-plugin (Linux)." >&2
+    exit 1
+  fi
+  if ! docker buildx version >/dev/null 2>&1; then
+    echo "Missing docker buildx plugin. Update Docker Desktop or install docker-buildx-plugin." >&2
+    exit 1
+  fi
+
+  if ! command -v uv >/dev/null 2>&1; then
+    if [ "$OS" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
+      brew install uv
+    elif command -v curl >/dev/null 2>&1; then
+      curl -LsSf https://astral.sh/uv/install.sh | sh
+    else
+      echo "Missing uv and curl. Install uv from https://docs.astral.sh/uv/ and re-run." >&2
+      exit 1
+    fi
+    export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+  fi
+
+  if [ ! -r /dev/tty ]; then
+    echo "No interactive terminal (/dev/tty) available for the license key prompt." >&2
+    exit 1
+  fi
+
+  KEY=""
+  cleanup() {
+    stty echo </dev/tty 2>/dev/null || true
+    unset KEY UV_INDEX_ZEUSFYI_PASSWORD
+  }
+  trap cleanup EXIT INT TERM
+
+  printf "Paste your Dockingbird license key (from https://dockingbird.zeus.fyi/account/) and press Enter: " >/dev/tty
+  stty -echo </dev/tty
+  IFS= read -r KEY </dev/tty
+  stty echo </dev/tty
+  printf "\n" >/dev/tty
+  KEY="$(printf '%s' "$KEY" | tr -d '\r\n\t ')"
+  if [ -z "$KEY" ]; then
+    echo "No license key entered." >&2
+    exit 1
+  fi
+
+  UV_INDEX_ZEUSFYI_USERNAME=license UV_INDEX_ZEUSFYI_PASSWORD="$KEY" \
+    uv tool install --force dockingbird --index zeusfyi=https://license.zeus.fyi/simple/
+  uv tool update-shell
+  UV_BIN="$(uv tool dir --bin)"
+  export PATH="$UV_BIN:$HOME/.local/bin:$PATH"
+
+  dockingbird --version
+  printf '%s\n' "$KEY" | dockingbird license activate
+  unset KEY UV_INDEX_ZEUSFYI_PASSWORD
+
+  dockingbird ui --install
+  dockingbird completion --install || true
+  dockingbird license status
+
+  printf '\nInstalled and activated. Open a new terminal (so %s is on PATH), then run:\n' "$UV_BIN"
+  printf '  cd your-repo && dockingbird init && dockingbird claude\n'
+  printf '  dockingbird ui\n'
+)
+```
+
+## Where binaries live and PATH requirements
+
+You do not need to manually download or place `zeusfyi-license`, `dockingbird-gui`, or any agent CLI (`claude`, `codex`, `agy`). Dockingbird installs and SHA-256-verifies its own binaries inside `~/.local/share/dockingbird` (or `$DOCKINGBIRD_HOME`) and links user-facing commands into `~/.local/bin`:
+
+| Binary | Location | Notes |
+|---|---|---|
+| `git` | `/usr/bin/git` | Dockingbird looks specifically for `/usr/bin/git` (not only a Homebrew copy). On macOS, run `xcode-select --install` if missing; on Linux, install your distro's `git` package. |
+| `docker` + `buildx` | Absolute `PATH` directory outside `DOCKINGBIRD_HOME` (e.g. `/usr/local/bin/docker` on macOS, `/usr/bin/docker` on Linux) | Provided by Docker Desktop (macOS) or Docker Engine + `docker-buildx-plugin` (Linux). In non-interactive SSH shells on macOS, make sure `/usr/local/bin` and `/opt/homebrew/bin` are on `PATH`. |
+| `uv` | Absolute `PATH` directory outside `DOCKINGBIRD_HOME` (e.g. `/opt/homebrew/bin/uv` or `~/.local/bin/uv`) | Required for initial install and for `dockingbird update`. |
+| `dockingbird` | `~/.local/bin/dockingbird` (`$(uv tool dir --bin)/dockingbird`) | Installed by `uv tool install`; `uv tool update-shell` adds `~/.local/bin` to `~/.zshrc`, `~/.bashrc`, or fish config. On `dockingbird update`, releases unpack under `~/.local/share/dockingbird/programs/<version>/` and atomically switch `~/.local/bin/dockingbird`. |
+| `zeusfyi-license` | `~/.local/share/dockingbird/bin/zeusfyi-license` (`0700`, notices in `bin/zeusfyi-license.legal/NOTICES.txt`) | Downloaded automatically and SHA-256-verified on `dockingbird license activate`. Never download or copy manually. |
+| `dockingbird-gui` | `~/.local/share/dockingbird/bin/dockingbird-gui` (notices in `bin/dockingbird-gui.legal/`) and symlinked at `~/.local/bin/dockingbird-gui` | Downloaded over authenticated HTTPS and SHA-256-verified by `dockingbird ui --install` (and kept updated automatically by `dockingbird update` on macOS). |
+| `claude`, `codex`, `agy` | `~/.local/share/dockingbird/programs/` | Downloaded automatically on the first start of each tool — no host-side installation required. |
+
+If a shell reports `dockingbird: command not found` after installing, run `uv tool update-shell` (or add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` or `~/.bashrc`) and open a new terminal.
+
+## 1. Manual install on a Mac
 
 Copy your key from your sign-up email (or your [account portal](https://dockingbird.zeus.fyi/account/)), then run the line below.
 uv gets the key through its environment, so your shell history never holds it.

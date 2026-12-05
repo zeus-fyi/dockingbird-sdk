@@ -9,7 +9,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Dockingbird](README.md): Dockingbird runs Claude Code, Codex and Antigravity (Gemini) side by side on your git repo, each agent in its own container.
 - [Quickstart](docs/quickstart.md): The one-page path from a fresh computer to a first agent, a daily loop and a clean uninstall.
 - [Prerequisites](docs/getting-started/prerequisites.md): What a computer needs before Dockingbird installs, with one check for each item.
-- [Install](docs/getting-started/install.md): Install the dockingbird command from Zeusfyi's release index with a license key, and check that it runs.
+- [Install](docs/getting-started/install.md): Install Dockingbird with the one-step sh script or manually from Zeusfyi's release index, check binary paths and PATH setup, activate your computer, and install the GUI and tab completion.
 - [Activate](docs/getting-started/activate.md): Give this computer its seat with a license key and read the result.
 - [First run](docs/getting-started/first-run.md): Make a repository ready with init, start the first agent, sign it in, and learn what the product prints at each point.
 - [Choose a topology](docs/getting-started/choose-a-topology.md): Pick one computer, two computers over ssh, a cloud VM or a team pool, and see which pages and examples each needs.
