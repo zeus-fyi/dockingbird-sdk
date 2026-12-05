@@ -9,8 +9,8 @@ Validated against an all-float32 reference: float16 (10 mantissa bits vs 7 in bf
 more accurate than bfloat16 (2.36x lower KLD) and faster on Apple Silicon GPUs.
 
 Usage:
-  python convert_fp16.py <src_model_dir> <dst_model_dir>
-  python convert_fp16.py <model_dir> --in-place
+  python scripts/convert_fp16.py <src_model_dir> <dst_model_dir>
+  python scripts/convert_fp16.py <model_dir> --in-place
 """
 from __future__ import annotations
 

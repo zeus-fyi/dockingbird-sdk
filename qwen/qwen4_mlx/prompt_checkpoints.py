@@ -48,7 +48,7 @@ def install(server_mod, *, im_start_token: str = "<|im_start|>"):
 
     def tokenize(self, tokenizer, request, args):
         try:
-            import pcore_opt
+            from . import pcore_opt
             pcore_opt.pin_pcores()
         except Exception:
             pass
@@ -64,7 +64,7 @@ def install(server_mod, *, im_start_token: str = "<|im_start|>"):
 
     def stream_generate(*, model, prompt, prompt_cache=None, prefill_step_size=2048, **kw):
         try:
-            import pcore_opt
+            from . import pcore_opt
             pcore_opt.pin_pcores()
         except Exception:
             pass
@@ -91,7 +91,7 @@ def install(server_mod, *, im_start_token: str = "<|im_start|>"):
                 bounds.append(last)
         pos = cached
         progress = kw.get("prompt_progress_callback")
-        import fastqwen4
+        from . import fastqwen4
         for bi, b in enumerate(bounds):
             reserved_b = False
             # Keep intermediate system-prompt checkpoint compact (exact size b); reserve
@@ -112,7 +112,7 @@ def install(server_mod, *, im_start_token: str = "<|im_start|>"):
             logging.info(f"[prompt-checkpoint] stored {b} tokens (prefilled {b - cached} new)")
         _tls.tokens = None
         try:
-            import speculative
+            from . import speculative
             speculative.set_context_tokens(full)
         except Exception:
             pass

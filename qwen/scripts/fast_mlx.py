@@ -2,9 +2,9 @@
 """Run mlx_lm (generate / server / chat) with the Qwen4-35B-A3B Apple Silicon MLX speedups.
 
 Usage:
-  ./fast_mlx.py generate --model /path/to/Qwen4-35B-A3B-MLX --prompt "..." -m 512
-  ./fast_mlx.py server   --model /path/to/Qwen4-35B-A3B-MLX --port 8765
-  ./fast_mlx.py chat     --model /path/to/Qwen4-35B-A3B-MLX
+  ./scripts/fast_mlx.py generate --model /path/to/Qwen4-35B-A3B-MLX --prompt "..." -m 512
+  ./scripts/fast_mlx.py server   --model /path/to/Qwen4-35B-A3B-MLX --port 8765
+  ./scripts/fast_mlx.py chat     --model /path/to/Qwen4-35B-A3B-MLX
 
 Environment toggles:
   FASTQWEN4=0               Run unmodified stock mlx_lm for A/B comparison.
@@ -21,13 +21,14 @@ import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 
-# Pin the main Python / Metal-encoding thread to Apple Silicon Performance cores
-# (QOS_CLASS_USER_INTERACTIVE) before MLX initializes so background host load cannot
-# demote inference onto Efficiency cores (measured: 52 -> 118 tok/s under host load).
+# Apply Apple Silicon Performance-core QoS scheduling hint (QOS_CLASS_USER_INTERACTIVE)
+# before MLX initializes so background host load does not demote inference onto
+# Efficiency cores (measured: 52 -> 118 tok/s under host load).
 try:
-    import pcore_opt
+    from qwen4_mlx import pcore_opt
 
     pcore_opt.pin_pcores()
 except Exception:
@@ -56,7 +57,7 @@ def _fast_load(*args, **kwargs):
         "qwen4_moe",
         "qwen4_exp",
     ):
-        import fastqwen4
+        from qwen4_mlx import fastqwen4
 
         fp16 = any(
             v.dtype == mx.bfloat16
@@ -74,17 +75,17 @@ def _fast_load(*args, **kwargs):
             "[fast_mlx] fastqwen4 optimizations applied (v7: C++20/NEON/GCD _qwen4_native + "
             "DecodeRunner, native 6-bit dual-stream MoE, split uchar4 HCMIX, 4-dispatch DeltaNet, "
             "overlapped PLE, Zero-CoW KVTail + reserve_kv, deterministic capless radix + 64x64 SMM QSA, "
-            "76-core exact Metal sampler)",
+            "exact radix Metal sampler)",
             file=sys.stderr,
         )
-        ref = Path(__file__).resolve().parent / "qwen4_reference_tokenizer"
+        ref = ROOT / "qwen4_reference_tokenizer"
         model_dir = Path(args[0] if args else kwargs.get("path_or_hf_repo", ""))
         if (
             os.environ.get("FASTQWEN4_REF_ENCODER", "1") != "0"
             and (ref / "tiktoken.model").exists()
             and (model_dir / "encoding_qwen4.py").exists()
         ):
-            import qwen4_chat
+            from qwen4_mlx import qwen4_chat
 
             qwen4_chat.install(out[1], ref, model_dir)
             print("[fast_mlx] Qwen4 reference chat encoder installed", file=sys.stderr)
@@ -122,7 +123,7 @@ def main():
         _hold_gpu_lock()
     mu.load = _fast_load
     if os.environ.get("FASTQWEN4", "1") != "0" and os.environ.get("FASTQWEN4_SPEC", "1") != "0":
-        import speculative
+        from qwen4_mlx import speculative
 
         speculative.install()
         print("[fast_mlx] lossless prompt-lookup speculative decoding enabled", file=sys.stderr)
@@ -141,7 +142,7 @@ def main():
 
         mod.ModelProvider._load = _load
         if os.environ.get("FASTQWEN4_CHECKPOINTS", "1") != "0":
-            import prompt_checkpoints
+            from qwen4_mlx import prompt_checkpoints
 
             prompt_checkpoints.install(mod)
     sys.argv[0] = f"mlx_lm.{cmd}"

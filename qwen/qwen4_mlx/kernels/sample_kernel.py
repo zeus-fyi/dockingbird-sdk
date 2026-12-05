@@ -11,18 +11,20 @@ thresholding (10-bit coarse [1024] + 6-bit fine [64]) + exact Gumbel-Max samplin
   - Order-preserving bijection: half -> uint16 `ord16 = (b & 0x8000) ? ~b : (b ^ 0x8000)`.
   - 76 TGs (1 TG per M2 Ultra GPU core) read the 496 KB logits from SLC in O(V) time (~80 us).
   - Exact filter composition: `keep(x) <=> (ord >= thr_top_p) && (x >= M + log(min_p)) && (ord >= thr_top_k)`,
-    mathematically identical to `mlx_lm`'s `apply_top_p -> apply_min_p -> apply_top_k -> /temp`.
-  - Exact Gumbel-Max: `argmax_{i kept} ((x_i - M) / temp - log(-log(u_i)))` with SplitMix64 PRNG
-    seeded from MLX's RNG state (`mx.random.randint`).
+    matching `mlx_lm`'s `apply_top_p -> apply_min_p -> apply_top_k -> /temp` (note: `top_k` keeps
+    all tokens tied at the k-th fp16 logit value rather than cutting arbitrarily by token ID).
+  - Exact 32-bit Exp(1) Gumbel-Max: `argmax_{i kept} ((x_i - M) / temp - log(e_i))` with SplitMix64
+    PRNG seeded from MLX's RNG state (`mx.random.randint`).
 """
 
 from __future__ import annotations
 
 import math
-import os
 import mlx.core as mx
 
-_NTG = max(16, min(256, int(os.environ.get("FASTQWEN4_GPU_CORES", "76"))))  # Default 76 = 1 TG/core on M2 Ultra
+from . import detect_gpu_cores
+
+_NTG = detect_gpu_cores()  # 1 TG/GPU core (auto-detected via IORegistry; override with FASTQWEN4_GPU_CORES)
 
 _HDR_SAMP = r"""
 inline uint16_t half_to_ord16(half x) {

@@ -2,6 +2,7 @@
 """Build `_qwen4_native` C++20 + CPython C-API + ARMv8.2-FP16 NEON + Apple GCD extension."""
 from __future__ import annotations
 
+import hashlib
 import os
 import platform
 import subprocess
@@ -23,6 +24,7 @@ def build() -> Path:
             f"_qwen4_native requires macOS Apple Silicon (darwin/arm64); "
             f"detected {sys.platform}/{platform.machine()}"
         )
+    src_sha = hashlib.sha256(SRC.read_bytes()).hexdigest()[:16]
     cpu_flag = os.environ.get("QWEN4_CPU_FLAG", "-mcpu=native")
     tmp = ROOT / f"._qwen4_native.{os.getpid()}{EXT}"
     cmd = [
@@ -32,6 +34,7 @@ def build() -> Path:
         cpu_flag,
         "-fPIC",
         "-fblocks",
+        f'-DQWEN4_SRC_SHA="{src_sha}"',
         "-Wall",
         "-Wextra",
         "-Wno-unused-parameter",

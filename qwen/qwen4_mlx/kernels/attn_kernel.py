@@ -13,10 +13,11 @@
 from __future__ import annotations
 
 import math
-import os
 import mlx.core as mx
 
-_DEFAULT_NTG = max(16, min(256, int(os.environ.get("FASTQWEN4_GPU_CORES", "76"))))
+from . import detect_gpu_cores
+
+_DEFAULT_NTG = detect_gpu_cores()
 
 # ---------------- 1. QSA Indexer Scoring ----------------
 # Grid: ceil(n_blocks / 16) * 256, TG: 256 (16 half-simdgroups = 16 blocks per TG).
@@ -727,6 +728,12 @@ _SRC_RADIX_ROWS = r"""
         return;
     }
 
+    threadgroup int sid[TOPK];
+    threadgroup half ssc[TOPK];
+    threadgroup uint sub_found[3];
+    threadgroup uint ifound[2];
+    threadgroup atomic_uint sub_gt_cnt;
+    threadgroup atomic_uint sub_eq_cnt;
     threadgroup atomic_uint hist[1024];
     for (uint i = tid; i < 1024; i += 256) atomic_store_explicit(&hist[i], 0u, memory_order_relaxed);
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -790,7 +797,7 @@ _SRC_RADIX_ROWS = r"""
             uint bn = (bs[m] >= 0x8000u) ? 0u : min((uint)(bs[m] >> 5), 1023u);
             if (bn > t_bin) {
                 uint pos = atomic_fetch_add_explicit(&out_cnt, 1u, memory_order_relaxed);
-                if (pos < TOPK) { out_row[pos] = base_idx + m; out_sc[pos] = hs[m]; }
+                if (pos < TOPK) { sid[pos] = base_idx + m; ssc[pos] = hs[m]; }
             } else if (bn == t_bin) {
                 atomic_fetch_add_explicit(&sub_hist[bs[m] & 31u], 1u, memory_order_relaxed);
             }
@@ -802,73 +809,146 @@ _SRC_RADIX_ROWS = r"""
         uint bn = (b >= 0x8000u) ? 0u : min((uint)(b >> 5), 1023u);
         if (bn > t_bin) {
             uint pos = atomic_fetch_add_explicit(&out_cnt, 1u, memory_order_relaxed);
-            if (pos < TOPK) { out_row[pos] = i; out_sc[pos] = v; }
+            if (pos < TOPK) { sid[pos] = i; ssc[pos] = v; }
         } else if (bn == t_bin) {
             atomic_fetch_add_explicit(&sub_hist[b & 31u], 1u, memory_order_relaxed);
         }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    if (need == 0) return;
-
-    threadgroup uint sub_found[2];
-    if (sg == 0) {
-        uint sb = 31u - lane;
-        uint scnt = atomic_load_explicit(&sub_hist[sb], memory_order_relaxed);
-        uint pre = simd_prefix_exclusive_sum(scnt);
-        if (pre < need && pre + scnt >= need) {
-            sub_found[0] = sb;
-            sub_found[1] = pre;
+    if (need > 0) {
+        if (sg == 0) {
+            uint sb = 31u - lane;
+            uint scnt = atomic_load_explicit(&sub_hist[sb], memory_order_relaxed);
+            uint pre = simd_prefix_exclusive_sum(scnt);
+            if (pre < need && pre + scnt >= need) {
+                sub_found[0] = sb;
+                sub_found[1] = pre;
+                sub_found[2] = scnt;
+            }
         }
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    uint s_bin = sub_found[0];
-    uint n_sub_above = sub_found[1];
-    uint eq_need = need - n_sub_above;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        uint s_bin = sub_found[0];
+        uint n_sub_above = sub_found[1];
+        uint eq_need = need - n_sub_above;
+        uint n_eq = sub_found[2];
 
-    threadgroup atomic_uint sub_gt_cnt;
-    threadgroup atomic_uint sub_eq_cnt;
-    if (tid == 0) {
-        atomic_store_explicit(&sub_gt_cnt, 0u, memory_order_relaxed);
-        atomic_store_explicit(&sub_eq_cnt, 0u, memory_order_relaxed);
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
+        // Deterministic tie-breaking among blocks whose fp16 score equals the threshold value:
+        // lowest block index wins via a 2-level 10+10-bit radix select over indices (runs only
+        // on rows where n_eq > eq_need).
+        uint idx_thr = 0xffffffffu;
+        if (n_eq > eq_need) {
+            uint hi_sel = 0u, rem_need = eq_need;
+            for (int lv = 0; lv < 2; ++lv) {
+                for (uint i = tid; i < 1024u; i += 256u) atomic_store_explicit(&hist[i], 0u, memory_order_relaxed);
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+                for (int i = (int)tid; i < lim; i += 256) {
+                    ushort b = as_type<ushort>(row[i]);
+                    uint bn = (b >= 0x8000u) ? 0u : min((uint)(b >> 5), 1023u);
+                    if (bn == t_bin && ((uint)b & 31u) == s_bin) {
+                        uint hi = min((uint)i >> 10, 1023u);
+                        if (lv == 0) atomic_fetch_add_explicit(&hist[hi], 1u, memory_order_relaxed);
+                        else if (hi == hi_sel) atomic_fetch_add_explicit(&hist[(uint)i & 1023u], 1u, memory_order_relaxed);
+                    }
+                }
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+                uint cc[4];
+                uint tot2 = 0;
+                for (int j = 0; j < 4; ++j) {
+                    cc[j] = atomic_load_explicit(&hist[tid * 4u + (uint)j], memory_order_relaxed);
+                    tot2 += cc[j];
+                }
+                uint pre2 = simd_prefix_exclusive_sum(tot2);
+                if (lane == 31) sg_sum[sg] = pre2 + tot2;
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+                uint off2 = 0;
+                for (uint i = 0; i < sg; ++i) off2 += sg_sum[i];
+                uint base2 = off2 + pre2;
+                for (int j = 0; j < 4; ++j) {
+                    if (base2 < rem_need && base2 + cc[j] >= rem_need) {
+                        ifound[0] = tid * 4u + (uint)j;
+                        ifound[1] = base2;
+                    }
+                    base2 += cc[j];
+                }
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+                if (lv == 0) { hi_sel = ifound[0]; rem_need -= ifound[1]; }
+                else idx_thr = (hi_sel << 10) | ifound[0];
+            }
+        }
 
-    for (int i = (int)tid; i < lim4; i += 256) {
-        half4 v = half4(row4[i]);
-        ushort4 bv = as_type<ushort4>(v);
-        int base_idx = i * 4;
-        ushort bs[4] = {bv.x, bv.y, bv.z, bv.w};
-        half hs[4] = {v.x, v.y, v.z, v.w};
-        for (int m = 0; m < 4; ++m) {
-            uint bn = (bs[m] >= 0x8000u) ? 0u : min((uint)(bs[m] >> 5), 1023u);
+        if (tid == 0) {
+            atomic_store_explicit(&sub_gt_cnt, 0u, memory_order_relaxed);
+            atomic_store_explicit(&sub_eq_cnt, 0u, memory_order_relaxed);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        for (int i = (int)tid; i < lim4; i += 256) {
+            half4 v = half4(row4[i]);
+            ushort4 bv = as_type<ushort4>(v);
+            int base_idx = i * 4;
+            ushort bs[4] = {bv.x, bv.y, bv.z, bv.w};
+            half hs[4] = {v.x, v.y, v.z, v.w};
+            for (int m = 0; m < 4; ++m) {
+                uint bn = (bs[m] >= 0x8000u) ? 0u : min((uint)(bs[m] >> 5), 1023u);
+                if (bn == t_bin) {
+                    uint sb = bs[m] & 31u;
+                    if (sb > s_bin) {
+                        uint pos = n_above + atomic_fetch_add_explicit(&sub_gt_cnt, 1u, memory_order_relaxed);
+                        if (pos < TOPK) { sid[pos] = base_idx + m; ssc[pos] = hs[m]; }
+                    } else if (sb == s_bin) {
+                        uint ii = (uint)(base_idx + m);
+                        if (((min(ii >> 10, 1023u) << 10) | (ii & 1023u)) <= idx_thr) {
+                            uint pos = atomic_fetch_add_explicit(&sub_eq_cnt, 1u, memory_order_relaxed);
+                            if (pos < eq_need) { sid[n_above + n_sub_above + pos] = base_idx + m; ssc[n_above + n_sub_above + pos] = hs[m]; }
+                        }
+                    }
+                }
+            }
+        }
+        for (int i = lim4 * 4 + (int)tid; i < lim; i += 256) {
+            half v = row[i];
+            ushort b = as_type<ushort>(v);
+            uint bn = (b >= 0x8000u) ? 0u : min((uint)(b >> 5), 1023u);
             if (bn == t_bin) {
-                uint sb = bs[m] & 31u;
+                uint sb = b & 31u;
                 if (sb > s_bin) {
                     uint pos = n_above + atomic_fetch_add_explicit(&sub_gt_cnt, 1u, memory_order_relaxed);
-                    if (pos < TOPK) { out_row[pos] = base_idx + m; out_sc[pos] = hs[m]; }
+                    if (pos < TOPK) { sid[pos] = i; ssc[pos] = v; }
                 } else if (sb == s_bin) {
-                    uint pos = atomic_fetch_add_explicit(&sub_eq_cnt, 1u, memory_order_relaxed);
-                    if (pos < eq_need) { out_row[n_above + n_sub_above + pos] = base_idx + m; out_sc[n_above + n_sub_above + pos] = hs[m]; }
+                    uint ii = (uint)i;
+                    if (((min(ii >> 10, 1023u) << 10) | (ii & 1023u)) <= idx_thr) {
+                        uint pos = atomic_fetch_add_explicit(&sub_eq_cnt, 1u, memory_order_relaxed);
+                        if (pos < eq_need) { sid[n_above + n_sub_above + pos] = i; ssc[n_above + n_sub_above + pos] = v; }
+                    }
                 }
             }
         }
     }
-    for (int i = lim4 * 4 + (int)tid; i < lim; i += 256) {
-        half v = row[i];
-        ushort b = as_type<ushort>(v);
-        uint bn = (b >= 0x8000u) ? 0u : min((uint)(b >> 5), 1023u);
-        if (bn == t_bin) {
-            uint sb = b & 31u;
-            if (sb > s_bin) {
-                uint pos = n_above + atomic_fetch_add_explicit(&sub_gt_cnt, 1u, memory_order_relaxed);
-                if (pos < TOPK) { out_row[pos] = i; out_sc[pos] = v; }
-            } else if (sb == s_bin) {
-                uint pos = atomic_fetch_add_explicit(&sub_eq_cnt, 1u, memory_order_relaxed);
-                if (pos < eq_need) { out_row[n_above + n_sub_above + pos] = i; out_sc[n_above + n_sub_above + pos] = v; }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    // Ascending bitonic sort of the TOPK (id, score) pairs by id: output order is completely
+    // independent of Metal thread scheduling, guaranteeing run-to-run bit-identical prefill
+    // and speculative verification across contexts.
+    if ((TOPK & (TOPK - 1)) == 0) {
+        for (uint k = 2; k <= (uint)TOPK; k <<= 1) {
+            for (uint j = k >> 1; j > 0; j >>= 1) {
+                for (uint i = tid; i < (uint)TOPK; i += 256) {
+                    uint ixj = i ^ j;
+                    if (ixj > i) {
+                        bool asc = ((i & k) == 0);
+                        int a = sid[i], b = sid[ixj];
+                        if ((asc && a > b) || (!asc && a < b)) {
+                            sid[i] = b; sid[ixj] = a;
+                            half t = ssc[i]; ssc[i] = ssc[ixj]; ssc[ixj] = t;
+                        }
+                    }
+                }
+                threadgroup_barrier(mem_flags::mem_threadgroup);
             }
         }
     }
+    for (uint i = tid; i < (uint)TOPK; i += 256) { out_row[i] = sid[i]; out_sc[i] = ssc[i]; }
 """
 
 _k_qsa_smm64 = mx.fast.metal_kernel(
@@ -878,7 +958,7 @@ _k_qsa_smm64 = mx.fast.metal_kernel(
     source=_SRC_QSA_SMM64,
 )
 _k_radix_rows = mx.fast.metal_kernel(
-    name="qsa_radix_topk_rows_f16_v5",
+    name="qsa_radix_topk_rows_f16_v6",
     input_names=["scores", "n_complete", "meta"],
     output_names=["top_idx", "top_sc"],
     source=_SRC_RADIX_ROWS,

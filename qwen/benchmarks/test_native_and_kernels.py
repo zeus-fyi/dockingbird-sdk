@@ -2,16 +2,18 @@
 """Standalone Apple Silicon Metal + C++20/NEON/GCD verification suite (no model weights required).
 
 Validates:
-  1. `_qwen4_native` C++20 extension: P-core QoS pinning, L2 FastPromptLookup parity,
-     KVTail cyclic-GC collection (zero reference-cycle leaks) & deepcopy remapping,
-     C-API misuse guards (zero segfaults), and zero-copy PEP 3118 NEON+GCD `neon_accept`
-     (greedy, sampled production defaults, partial-prefix unbiased fallback, SeededRng
-     reproducibility, pure temp > 1 and min_p < e^-10 fallbacks).
+  1. `_qwen4_native` C++20 extension: P-core QoS scheduling hint, L2 FastPromptLookup parity,
+     cycle-free KVTail refcount release & deepcopy remapping, DecodeRunner GC tracking &
+     C-API misuse/type guards (zero segfaults), reserve_kv fresh-cache step bump, GPU-core
+     auto-detection, and zero-copy PEP 3118 NEON+GCD `neon_accept` (greedy, sampled
+     production defaults, partial-prefix unbiased fallback, SeededRng reproducibility,
+     pure temp > 1 and min_p < e^-10 fallbacks).
   2. `sample_kernel`: 32-bit Exp(1) Gumbel-Max pure-temperature one-hot accuracy (zero
      tail draws), filtered top-p/min-p/top-k support, and `atomic_outputs=True`.
   3. `attn_kernel`: capless 3-level unsigned fp32 radix `qsa_topk` on adversarial clustered
      and all-tie 65,536-block inputs, deterministic ascending sorted top-512 outputs, and
-     unaligned `packed_half4` handling for `n_blocks % 4 != 0` in `qsa_prefill_topk`.
+     deterministic ascending + lowest-index tie-broken `qsa_prefill_topk` including
+     unaligned `packed_half4` (`n_blocks % 4 != 0`).
 """
 from __future__ import annotations
 
@@ -29,12 +31,12 @@ import numpy as np  # noqa: E402
 import mlx.core as mx  # noqa: E402
 from mlx_lm.models.cache import CacheList, KVCache  # noqa: E402
 
-import _qwen4_native as nat  # noqa: E402
-import attn_kernel as AK  # noqa: E402
-import fastqwen4 as F  # noqa: E402
-import pcore_opt  # noqa: E402
-import sample_kernel as SK  # noqa: E402
-import speculative  # noqa: E402
+from qwen4_mlx import _qwen4_native as nat  # noqa: E402
+from qwen4_mlx import fastqwen4 as F  # noqa: E402
+from qwen4_mlx import pcore_opt, speculative  # noqa: E402
+from qwen4_mlx.kernels import attn_kernel as AK  # noqa: E402
+from qwen4_mlx.kernels import detect_gpu_cores  # noqa: E402
+from qwen4_mlx.kernels import sample_kernel as SK  # noqa: E402
 
 
 def test_native_core() -> None:
@@ -52,56 +54,112 @@ def test_native_core() -> None:
         pl_py.append(t)
         assert pl_nat.draft(15) == pl_py.draft(15), "FastPromptLookup draft mismatch"
 
-    # Misuse guards must raise clean Python exceptions, never segfault
+    # Misuse & type guards must raise clean Python exceptions, never segfault
     pl_uninit = nat.FastPromptLookup.__new__(nat.FastPromptLookup)
     try:
         pl_uninit.append(1)
         raise AssertionError("uninitialized FastPromptLookup.append did not raise")
     except RuntimeError:
         pass
+    assert pl_nat.draft(-1) == []
     dr_uninit = nat.DecodeRunner.__new__(nat.DecodeRunner)
+    assert gc.is_tracked(dr_uninit), "DecodeRunner must be GC-tracked"
+    assert dr_uninit.decode_ready([]) is False
     try:
         dr_uninit.forward(None, [], True)
         raise AssertionError("uninitialized DecodeRunner.forward did not raise")
     except RuntimeError:
         pass
+    # Failed DecodeRunner.__init__ must clean up so decode_ready stays False and forward raises RuntimeError
+    dr_fail = nat.DecodeRunner.__new__(nat.DecodeRunner)
+    try:
+        dr_fail.__init__([{"is_linear": True, "has_ple": False, "sparse_attention": False, "R": 1, "block_topk": 0, "token_budget": 0}], {}, 0, 4, 4096, 256, 1)
+        raise AssertionError("DecodeRunner with empty globals did not raise")
+    except KeyError:
+        pass
+    assert dr_fail.decode_ready([]) is False
+    # Bad return type from slot callable must raise TypeError, never segfault
+    class _FakeArrCache:
+        def __init__(self):
+            self.cache = [None, 0]
+            self.lengths = None
+            self.left_padding = None
+    class _FakeKV:
+        offset = 0
+        left_padding = None
+    class _FakeCL:
+        def __init__(self):
+            self.caches = (_FakeKV(), _FakeKV())
+            self._kv_tail = None
+    nop = lambda *a, **k: None
+    bad_globals = {k: nop for k in (
+        "embed_tokens", "tile_fn", "final_fast", "zx", "zi", "mx_array", "mx_int32",
+        "mx_depends", "qsa_topk", "indexed_flash_decode", "flush_all_tails", "ensure_tail", "l_inject",
+    )}
+    bad_slots = [
+        {"is_linear": True, "has_ple": False, "sparse_attention": False, "R": 1, "block_topk": 0, "token_budget": 0, "fast2": lambda *a: "not_a_tuple"},
+        {"is_linear": False, "has_ple": False, "sparse_attention": True, "R": 4, "block_topk": 512, "token_budget": 2048, "pre_attn": nop, "pool_block": nop, "post_attn": nop},
+    ]
+    dr_bad = nat.DecodeRunner(bad_slots, bad_globals, 1, 4, 4096, 256, 1)
+    try:
+        dr_bad.forward(0, [_FakeArrCache(), _FakeCL()], True)
+        raise AssertionError("bad fast2 return type did not raise TypeError")
+    except TypeError:
+        pass
+    # Safe GPU-core parser ignores non-numeric env values (L12)
+    prev_env = os.environ.get("FASTQWEN4_GPU_CORES")
+    try:
+        os.environ["FASTQWEN4_GPU_CORES"] = "auto"
+        assert 16 <= detect_gpu_cores() <= 256
+    finally:
+        if prev_env is None:
+            os.environ.pop("FASTQWEN4_GPU_CORES", None)
+        else:
+            os.environ["FASTQWEN4_GPU_CORES"] = prev_env
+    # reserve_kv bumps step even on a fresh KVCache with keys=None (L13)
+    fresh_cl = CacheList(KVCache(), KVCache())
+    F.reserve_kv([fresh_cl], 8192, step=4096)
+    assert fresh_cl[0].step == 4096 and fresh_cl[1].step == 4096
+    assert getattr(nat, "SRC_SHA", ""), "missing SRC_SHA provenance tag"
     print("  PASS")
 
 
 def test_kvtail_gc_and_deepcopy() -> None:
-    print("[2/5] Native KVTail cyclic-GC collection (0 MB retained) and deepcopy remapping...")
+    print("[2/5] Cycle-free native KVTail immediate refcount free (gc disabled!) & deepcopy...")
     assert gc.is_tracked(nat.KVTail(0, 0, None, None, None, None, None, None))
     gc.collect()
     mx.clear_cache()
     base = mx.get_active_memory()
     objs, refs = [], []
-    for _ in range(4):
-        kv, ix = KVCache(), KVCache()
-        kv.keys = mx.zeros((1, 2, 4096, 256), mx.float16) + 1
-        kv.values = mx.zeros((1, 2, 4096, 256), mx.float16) + 1
-        ix.keys = mx.zeros((1, 1, 4096, 128), mx.float16) + 1
-        ix.values = mx.zeros((1, 1, 4096, 128), mx.float16) + 1
-        kv.offset = ix.offset = 4094
-        mx.eval(kv.keys, kv.values, ix.keys, ix.values)
-        c = CacheList(kv, ix)
-        F._ensure_tail(c, c[0], c[1], 4)
-        objs.append(c)
-        refs.append(weakref.ref(c[0]))
+    gc.disable()
+    try:
+        for _ in range(4):
+            kv, ix = KVCache(), KVCache()
+            kv.keys = mx.zeros((1, 2, 4096, 256), mx.float16) + 1
+            kv.values = mx.zeros((1, 2, 4096, 256), mx.float16) + 1
+            ix.keys = mx.zeros((1, 1, 4096, 128), mx.float16) + 1
+            ix.values = mx.zeros((1, 1, 4096, 128), mx.float16) + 1
+            kv.offset = ix.offset = 4094
+            mx.eval(kv.keys, kv.values, ix.keys, ix.values)
+            c = CacheList(kv, ix)
+            F._ensure_tail(c, c[0], c[1], 4)
+            objs.append(c)
+            refs.append(weakref.ref(c[0]))
 
-    # Verify deepcopy remaps kv_cache / idx_cache / _tail_owner cleanly
-    c_copy = copy.deepcopy(objs[0])
-    assert isinstance(c_copy._kv_tail, nat.KVTail)
-    assert c_copy._kv_tail is not objs[0]._kv_tail
-    assert c_copy._kv_tail.kv_cache is c_copy[0] and c_copy._kv_tail.idx_cache is c_copy[1]
-    assert c_copy[0]._tail_owner is c_copy
+        # Verify deepcopy remaps kv_cache / idx_cache cleanly
+        c_copy = copy.deepcopy(objs[0])
+        assert isinstance(c_copy._kv_tail, nat.KVTail)
+        assert c_copy._kv_tail is not objs[0]._kv_tail
+        assert c_copy._kv_tail.kv_cache is c_copy[0] and c_copy._kv_tail.idx_cache is c_copy[1]
 
-    del objs, c, kv, ix, c_copy
-    gc.collect()
-    mx.clear_cache()
-    alive = sum(r() is not None for r in refs)
-    held_mb = (mx.get_active_memory() - base) / (1024**2)
-    assert alive == 0 and held_mb < 1.0, f"GC leak: alive={alive}, held_mb={held_mb:.1f}"
-    print(f"  PASS (alive={alive}/4, held_mb={held_mb:.2f} MB)")
+        del objs, c, kv, ix, c_copy
+        mx.clear_cache()
+        alive_no_gc = sum(r() is not None for r in refs)
+        held_mb = (mx.get_active_memory() - base) / (1024**2)
+    finally:
+        gc.enable()
+    assert alive_no_gc == 0 and held_mb < 1.0, f"Refcount cycle leak: alive={alive_no_gc}, held_mb={held_mb:.1f}"
+    print(f"  PASS (gc disabled: alive={alive_no_gc}/4, held_mb={held_mb:.2f} MB)")
 
 
 def test_neon_accept() -> None:
@@ -195,15 +253,33 @@ def test_attn_kernels() -> None:
     assert len(np.unique(sel_np)) == 512 and np.all(sel_np[:-1] < sel_np[1:])
     assert float(np.max(np.abs(np.sort(s_np)[-512:] - np.sort(s_np[sel_np])))) == 0.0
 
-    # M2 unaligned n_blocks % 4 != 0 in qsa_prefill_topk (S=68 SMM64 + S=16 verify)
+    # M2 unaligned n_blocks % 4 != 0 + N4 deterministic ascending & tie-broken qsa_prefill_topk
     for nb in (4097, 4098, 4099):
         qf = mx.array(rng.normal(0, 0.2, (1, 4, 68, 128)).astype(np.float16))
         iv = mx.array(rng.normal(0, 0.2, (1, 1, nb * 4, 128)).astype(np.float16))
         nc = mx.full((1, 68), nb, mx.int32)
-        b68, i68 = AK.qsa_prefill_topk(qf, iv, nb, nc, 512, 4)
-        b16, i16 = AK.qsa_prefill_topk(qf[:, :, :16], iv, nb, nc[:, :16], 512, 4)
-        mx.eval(b68, i68, b16, i16)
-        assert b68.shape == (1, 68, 512) and i16.shape == (1, 16, 512)
+        b68_a, i68_a = AK.qsa_prefill_topk(qf, iv, nb, nc, 512, 4)
+        b68_b, i68_b = AK.qsa_prefill_topk(qf, iv, nb, nc, 512, 4)
+        b16_a, i16_a = AK.qsa_prefill_topk(qf[:, :, :16], iv, nb, nc[:, :16], 512, 4)
+        b16_b, i16_b = AK.qsa_prefill_topk(qf[:, :, :16], iv, nb, nc[:, :16], 512, 4)
+        mx.eval(b68_a, i68_a, b68_b, i68_b, b16_a, i16_a, b16_b, i16_b)
+        assert b68_a.shape == (1, 68, 512) and i16_a.shape == (1, 16, 512)
+        assert np.array_equal(np.asarray(i68_a), np.asarray(i68_b)), "qsa_prefill_topk S=68 non-deterministic"
+        assert np.array_equal(np.asarray(i16_a), np.asarray(i16_b)), "qsa_prefill_topk S=16 non-deterministic"
+        idx68 = np.asarray(i68_a)[0]
+        assert np.all(idx68[:, :-1] < idx68[:, 1:]), "qsa_prefill_topk IDs not strictly ascending"
+
+    # N4 lowest-index deterministic tie-breaking on all-tied scores in qsa_prefill_topk
+    nb_tie = 4096
+    q_tie = mx.ones((1, 4, 16, 128), mx.float16) * mx.array(0.25, mx.float16)
+    iv_tie = mx.ones((1, 1, nb_tie * 4, 128), mx.float16) * mx.array(0.5, mx.float16)
+    nc_tie = mx.full((1, 16), nb_tie, mx.int32)
+    _, i_tie = AK.qsa_prefill_topk(q_tie, iv_tie, nb_tie, nc_tie, 512, 4)
+    mx.eval(i_tie)
+    expected_tie = np.arange(512, dtype=np.int32)[None, :]
+    assert np.array_equal(np.asarray(i_tie)[0], np.broadcast_to(expected_tie, (16, 512))), (
+        "qsa_prefill_topk did not break ties deterministically by lowest block index"
+    )
     print("  PASS")
 
 

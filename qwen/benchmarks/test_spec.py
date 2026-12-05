@@ -16,12 +16,11 @@ os.environ.setdefault("MLX_MAX_OPS_PER_BUFFER", "100")
 os.environ.setdefault("MLX_MAX_MB_PER_BUFFER", "4000")
 
 import mlx.core as mx  # noqa: E402
+from mlx.utils import tree_flatten  # noqa: E402
 from mlx_lm import load  # noqa: E402
 from mlx_lm.sample_utils import make_sampler  # noqa: E402
 
-import fastqwen4  # noqa: E402
-import pcore_opt  # noqa: E402
-import speculative  # noqa: E402
+from qwen4_mlx import fastqwen4, pcore_opt, speculative  # noqa: E402
 
 G = importlib.import_module("mlx_lm.generate")
 mx.set_cache_limit(int(os.environ.get("FASTQWEN4_CACHE_LIMIT_GB", "8")) * 1024**3)
@@ -48,13 +47,14 @@ def main() -> None:
     args = ap.parse_args()
 
     model, tok = load(args.model)
-    fastqwen4.optimize(model, fp16=False, fuse_proj=True, compile_step=False, q6_moe=True, kernels_v4=True)
+    has_bf16 = any(isinstance(v, mx.array) and v.dtype == mx.bfloat16 for _, v in tree_flatten(model.parameters()))
+    fastqwen4.optimize(model, fp16=has_bf16, fuse_proj=True, compile_step=False, q6_moe=True, kernels_v4=True)
     orig = G.generate_step
     speculative.install()
     from mlx_lm.sample_utils import make_sampler as spec_make_sampler
 
     spec = G.generate_step
-    code = (ROOT / "hcmix_kernel.py").read_text(encoding="utf-8")[:6000]
+    code = (ROOT / "qwen4_mlx" / "kernels" / "hcmix_kernel.py").read_text(encoding="utf-8")[:6000]
     prompts = {
         "code-edit": [{
             "role": "user",

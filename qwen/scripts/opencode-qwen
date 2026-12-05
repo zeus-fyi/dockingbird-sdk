@@ -6,17 +6,17 @@
 # and stops the server when the last opencode-qwen session exits.
 #
 # Usage:
-#   ./opencode-qwen [opencode args...]      e.g. ./opencode-qwen ~/code/myrepo
-#   ./opencode-qwen --server-status
-#   ./opencode-qwen --stop-server
+#   ./scripts/opencode-qwen [opencode args...]      e.g. ./scripts/opencode-qwen ~/code/myrepo
+#   ./scripts/opencode-qwen --server-status
+#   ./scripts/opencode-qwen --stop-server
 #
 # Environment overrides:
-#   QWEN_DIR          Directory containing fast_mlx.py and .venv (default: script directory)
+#   QWEN_DIR          Root qwen/ directory containing scripts/ and .venv (default: script parent)
 #   QWEN_MODEL        Path to Qwen4-35B-A3B MLX checkpoint directory
 #   QWEN_PORT         Local HTTP port (default: 8765)
 #   QWEN_KEEP_SERVER  Set to 1 to leave the server running after opencode exits
 
-DIR="${QWEN_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+DIR="${QWEN_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
 MODEL="${QWEN_MODEL:-$DIR/Qwen4-35B-A3B-abliterated-MLX-43GB}"
 PORT="${QWEN_PORT:-8765}"
 URL="http://127.0.0.1:$PORT"
@@ -43,11 +43,11 @@ started=0
 if ! server_up; then
   if [[ ! -d "$MODEL" ]]; then
     echo "[opencode-qwen] model directory not found: $MODEL" >&2
-    echo "Set QWEN_MODEL=/path/to/your/Qwen4-MLX-checkpoint or run ./setup.sh first." >&2
+    echo "Set QWEN_MODEL=/path/to/your/Qwen4-MLX-checkpoint or run ./scripts/setup.sh first." >&2
     exit 1
   fi
   echo "[opencode-qwen] starting optimized MLX server on $URL (log: $LOG)"
-  nohup "$DIR/.venv/bin/python" "$DIR/fast_mlx.py" server \
+  nohup "$DIR/.venv/bin/python" "$DIR/scripts/fast_mlx.py" server \
     --model "$MODEL" --host 127.0.0.1 --port "$PORT" \
     --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 --max-tokens 131072 \
     --chat-template-args '{"reasoning_effort":"high","preserve_thinking":true}' \

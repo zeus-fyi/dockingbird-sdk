@@ -1,11 +1,11 @@
-"""Apple Silicon Performance-core (P-core) caching, QoS pinning, and selective CPU offload
+"""Apple Silicon Performance-core (P-core) caching, QoS scheduling hint, and selective CPU offload
 for Qwen4-35B-A3B-abliterated-MLX on M2 Ultra (16 P-cores, 4x16 MiB L2 = 64 MiB L2).
 
-Provides three empirically verified, 100% mathematically exact wins:
-  1. `pin_pcores()`: Pins the calling Python/Metal-encoding thread (including HTTP worker
-     threads, since macOS does NOT inherit USER_INTERACTIVE QoS across threads) onto
-     Performance cores via `pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)`.
-     Eliminates 11-41 ms/tok scheduling stalls under host load (52 -> 118 tok/s).
+Provides three empirically verified wins:
+  1. `pin_pcores()`: Applies the `QOS_CLASS_USER_INTERACTIVE` QoS scheduling hint to the calling
+     Python/Metal-encoding thread (including HTTP worker threads, since macOS does NOT inherit
+     USER_INTERACTIVE QoS across threads) via `pthread_set_qos_class_self_np`, biasing scheduling
+     onto Performance cores and eliminating 11-41 ms/tok stalls under host load (52 -> 118 tok/s).
   2. `FastPromptLookup`: L2-cache-resident flat open-addressed C++ hash table (4 MiB total
      for 3-gram + 5-gram tables inside a 16 MiB P-core L2 cluster) with exact n-gram
      verification. Cuts 64K build from ~34 ms to ~1.3 ms (~26x faster) with zero Python
@@ -14,11 +14,13 @@ Provides three empirically verified, 100% mathematically exact wins:
      `dispatch_apply` offload for speculative verification (`S<=16`, `[S, 248320]` fp16 =
      <=7.95 MiB, 100% resident in a single 16 MiB P-core L2 cluster via zero-copy PEP 3118
      unified memory). Cuts sampled verify (`top_p + min_p + top_k + temp`) from ~3.7-5.3 ms
-     on GPU to ~0.08-0.30 ms on P-cores, matching `mlx_lm.sample_utils` exact filter semantics
-     with exact partial-prefix fallback (zero re-test bias) and reproducible `mx.random` seeding.
+     on GPU to ~0.08-0.30 ms on P-cores, matching `mlx_lm.sample_utils` filter semantics
+     (with omitted Z-tail mass below `m - 20` bounded by `V * e^-20 <= 5.1e-4`), unbiased
+     partial-prefix fallback, and per-backend reproducible `mx.random` seeding.
 
 Delegates directly to the compiled C++20 CPython C-API extension `_qwen4_native` when present,
-with an automatic ctypes/C fallback if `_qwen4_native` has not been built yet.
+with an automatic ctypes/C fallback if `_qwen4_native` has not been built yet (note: seeded
+PRNG streams differ between the native `SeededRng` backend and the NumPy fallback).
 """
 
 from __future__ import annotations
@@ -29,20 +31,38 @@ import os
 import subprocess
 import sys
 import tempfile
+import warnings
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 
 # Prefer the compiled C++20 CPython C-API extension `_qwen4_native` (zero ctypes / NumPy overhead).
-_NATIVE = None
-if os.environ.get("FASTQWEN4_NATIVE", "1") != "0":
+def _load_native():
+    if os.environ.get("FASTQWEN4_NATIVE", "1") == "0":
+        return None
     try:
-        import _qwen4_native as _NATIVE  # type: ignore
+        from . import _qwen4_native as mod  # type: ignore
     except Exception:
-        _NATIVE = None
+        return None
+    src = Path(__file__).resolve().parent / "native" / "qwen4_native.cpp"
+    built_sha = getattr(mod, "SRC_SHA", None)
+    if src.exists() and built_sha:
+        cur_sha = hashlib.sha256(src.read_bytes()).hexdigest()[:16]
+        if cur_sha != built_sha:
+            warnings.warn(
+                f"_qwen4_native binary is stale (built={built_sha}, src={cur_sha}); "
+                "rebuild with `python qwen4_mlx/native/build.py`. Falling back to ctypes/Python.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return None
+    return mod
 
-# ----------------------------------------------------------------- P-core QoS pinning
+
+_NATIVE = _load_native()
+
+# ----------------------------------------------------------------- P-core QoS hint
 
 _LIBSYS = None
 if _NATIVE is None and sys.platform == "darwin":
@@ -57,7 +77,7 @@ QOS_CLASS_USER_INTERACTIVE = 0x21
 
 
 def pin_pcores() -> int:
-    """Pin the calling thread to Apple Silicon Performance cores (QOS_CLASS_USER_INTERACTIVE)."""
+    """Apply Apple Silicon P-core QoS scheduling hint (QOS_CLASS_USER_INTERACTIVE)."""
     if _NATIVE is not None:
         return int(_NATIVE.pin_pcores())
     if _LIBSYS is None:
@@ -69,7 +89,7 @@ def pin_pcores() -> int:
 
 
 def make_rng():
-    """Create a per-generation verification RNG seeded from `mx.random` (reproducible requests)."""
+    """Create a per-generation verification RNG seeded from `mx.random` (reproducible per backend)."""
     import mlx.core as mx
     seeds = mx.random.randint(0, 0x7FFFFFFF, shape=(4,)).tolist()
     if _NATIVE is not None:
@@ -230,17 +250,21 @@ static int cmp_cand_desc(const void* a, const void* b) {
 
 static inline int32_t neon_argmax_f16_row(const _Float16* __restrict a, int32_t V) {
     int32_t i = 0;
-    float16x8_t vmax = vdupq_n_f16((_Float16)-65504.0f);
+    float16x8_t vmax = vdupq_n_f16((_Float16)-INFINITY);
     for (; i + 32 <= V; i += 32) {
         float16x8_t v0 = vld1q_f16((const __fp16*)(a + i));
         float16x8_t v1 = vld1q_f16((const __fp16*)(a + i + 8));
         float16x8_t v2 = vld1q_f16((const __fp16*)(a + i + 16));
         float16x8_t v3 = vld1q_f16((const __fp16*)(a + i + 24));
+        uint16x8_t ok = vandq_u16(vandq_u16(vceqq_f16(v0, v0), vceqq_f16(v1, v1)),
+                                  vandq_u16(vceqq_f16(v2, v2), vceqq_f16(v3, v3)));
+        if (vminvq_u16(ok) == 0) return -1;
         vmax = vmaxq_f16(vmax, vmaxq_f16(vmaxq_f16(v0, v1), vmaxq_f16(v2, v3)));
     }
     float m = (float)vmaxvq_f16(vmax);
     for (; i < V; ++i) {
         float x = (float)a[i];
+        if (isnan(x)) return -1;
         if (x > m) m = x;
     }
     if (!isfinite(m)) return -1;
@@ -582,10 +606,10 @@ def _load_lib():
         return None
     tag = hashlib.sha256(_C_SOURCE.encode("utf-8")).hexdigest()[:12]
     cache_dir = Path.home() / "Library" / "Caches" / "qwen4-mlx"
-    cache_dir.mkdir(parents=True, exist_ok=True)
     so_path = cache_dir / f"_pcore_opt_{tag}.dylib"
     if not so_path.exists():
         try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory() as td:
                 c_file = Path(td) / "pcore_opt.c"
                 tmp_so = cache_dir / f"._pcore_opt_{tag}.{os.getpid()}.dylib"
@@ -679,7 +703,7 @@ class _CtypesPromptLookup:
 
     def draft(self, k: int) -> list[int]:
         n = self._n
-        if n < 3:
+        if n < 3 or k <= 0:
             return []
         c = int(self._lib.pl_draft_pos(
             self._buf.ctypes.data, n,
@@ -731,12 +755,13 @@ def neon_accept(logits_mx, drafts: list[int], params: Optional[dict], *, rng=Non
         top_k = int(params.get("top_k", 0))
         ua = us = None
         nat_rng = None
-        if rng is not None:
-            if isinstance(rng, _NATIVE.SeededRng):
-                nat_rng = rng
-            else:
-                ua = rng.random(max(n, 1), dtype=np.float32)
-                us = rng.random(S, dtype=np.float32)
+        if rng is None:
+            rng = make_rng()
+        if isinstance(rng, _NATIVE.SeededRng):
+            nat_rng = rng
+        else:
+            ua = rng.random(max(n, 1), dtype=np.float32)
+            us = rng.random(S, dtype=np.float32)
         res = _NATIVE.neon_accept(
             logits_mx, drafts, temp, top_p, min_p, min_keep, top_k,
             ua, us, return_pds, nat_rng,
@@ -773,7 +798,7 @@ def neon_accept(logits_mx, drafts: list[int], params: Optional[dict], *, rng=Non
     min_keep = int(params.get("min_tokens_to_keep", 1))
     top_k = int(params.get("top_k", 0))
 
-    rgen = rng if rng is not None else _RNG
+    rgen = rng if rng is not None else make_rng()
     u_acc = rgen.random(max(n, 1), dtype=np.float32)
     u_samp = rgen.random(S, dtype=np.float32)
     lses = np.empty(S, dtype=np.float32)

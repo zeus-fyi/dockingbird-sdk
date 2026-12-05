@@ -26,7 +26,7 @@ import numpy as np  # noqa: E402
 from mlx_lm import load  # noqa: E402
 
 try:
-    import pcore_opt
+    from qwen4_mlx import pcore_opt
 
     pcore_opt.pin_pcores()
 except Exception:
@@ -44,7 +44,7 @@ def corpus_tokens(tok, n: int) -> np.ndarray:
         if len(t) >= n:
             return t[:n]
     ids: list[int] = []
-    sources = sorted(ROOT.glob("*.py")) + sorted((ROOT / "native").glob("*.cpp"))
+    sources = sorted((ROOT / "qwen4_mlx").rglob("*.py")) + sorted((ROOT / "qwen4_mlx" / "native").glob("*.cpp"))
     for f in sources:
         ids += tok.encode(f"\n\n# ===== {f.name} =====\n" + f.read_text(errors="ignore"))
     if not ids:
@@ -83,9 +83,11 @@ def main() -> None:
         )
         mx.eval(model.parameters())
     elif args.cfg == "opt":
-        import fastqwen4
+        from mlx.utils import tree_flatten
+        from qwen4_mlx import fastqwen4
 
-        fastqwen4.optimize(model, fp16=False, fuse_proj=True, compile_step=False, q6_moe=True, kernels_v4=True)
+        has_bf16 = any(isinstance(v, mx.array) and v.dtype == mx.bfloat16 for _, v in tree_flatten(model.parameters()))
+        fastqwen4.optimize(model, fp16=has_bf16, fuse_proj=True, compile_step=False, q6_moe=True, kernels_v4=True)
         mx.clear_cache()
         mx.reset_peak_memory()
 
@@ -106,7 +108,7 @@ def main() -> None:
             mx.eval(out, [c.state for c in cache])
             pos = e
             if args.reserve_kv and pos == args.step:
-                import fastqwen4
+                from qwen4_mlx import fastqwen4
 
                 fastqwen4.reserve_kv(cache, cps[-1] + 4096, step=4096)
             if not args.reserve_kv:

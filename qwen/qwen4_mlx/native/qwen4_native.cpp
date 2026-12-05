@@ -6,8 +6,8 @@
 //     vectorcalls and PEP 3118 zero-copy PyObject_GetBuffer directly onto MLX unified
 //     memory arrays (`format='e'` IEEE-754 _Float16).
 //   - Direct Apple Silicon hardware APIs: <arm_neon.h> float16x8_t / float32x4_t,
-//     <dispatch/dispatch.h> dispatch_apply on QOS_CLASS_USER_INTERACTIVE P-cores,
-//     and <pthread/qos.h> pthread_set_qos_class_self_np.
+//     <dispatch/dispatch.h> dispatch_apply on QOS_CLASS_USER_INTERACTIVE queues,
+//     and <pthread/qos.h> pthread_set_qos_class_self_np (P-core QoS scheduling hint).
 //   - Flat L1-resident C++ DecodeRunner eliminating ~589 Python calls, 132 getattr,
 //     82 Module.__getattr__, and 197 Cache.__getitem__/__setitem__ calls per token.
 
@@ -18,6 +18,7 @@
 #include <arm_neon.h>
 #include <dispatch/dispatch.h>
 #include <pthread/qos.h>
+#include <stdlib.h>
 
 #include <cmath>
 #include <cstdint>
@@ -56,7 +57,6 @@ struct Interns {
     PyObject* s_left_padding = nullptr;
     PyObject* s_bits = nullptr;
     PyObject* s_kv_tail = nullptr;
-    PyObject* s_tail_owner = nullptr;
     PyObject* s_update_and_fetch = nullptr;
     PyObject* s_kw_idx_vals_tail = nullptr;
     PyObject* s_kw_base_blocks = nullptr;
@@ -65,31 +65,28 @@ struct Interns {
     PyObject* s_kw_base_len = nullptr;
     PyObject* kwnames_qsa = nullptr;
     PyObject* kwnames_flash = nullptr;
-    PyObject* tile_reps = nullptr;
     PyObject* slice_1[256] = {};
     PyObject* slice_4[256] = {};
 
     bool init() {
         auto mk = [](const char* s) -> PyObject* { return PyUnicode_InternFromString(s); };
-        s_cache = mk("cache");
-        s_caches = mk("caches");
-        s_keys = mk("keys");
-        s_values = mk("values");
-        s_offset = mk("offset");
-        s_lengths = mk("lengths");
-        s_left_padding = mk("left_padding");
-        s_bits = mk("bits");
-        s_kv_tail = mk("_kv_tail");
-        s_tail_owner = mk("_tail_owner");
-        s_update_and_fetch = mk("update_and_fetch");
-        s_kw_idx_vals_tail = mk("idx_vals_tail");
-        s_kw_base_blocks = mk("base_blocks");
-        s_kw_keys_tail = mk("keys_tail");
-        s_kw_values_tail = mk("values_tail");
-        s_kw_base_len = mk("base_len");
-        kwnames_qsa = PyTuple_Pack(2, s_kw_idx_vals_tail, s_kw_base_blocks);
-        kwnames_flash = PyTuple_Pack(3, s_kw_keys_tail, s_kw_values_tail, s_kw_base_len);
-        if (!s_cache || !kwnames_qsa || !kwnames_flash) return false;
+        if (!(s_cache = mk("cache"))) return false;
+        if (!(s_caches = mk("caches"))) return false;
+        if (!(s_keys = mk("keys"))) return false;
+        if (!(s_values = mk("values"))) return false;
+        if (!(s_offset = mk("offset"))) return false;
+        if (!(s_lengths = mk("lengths"))) return false;
+        if (!(s_left_padding = mk("left_padding"))) return false;
+        if (!(s_bits = mk("bits"))) return false;
+        if (!(s_kv_tail = mk("_kv_tail"))) return false;
+        if (!(s_update_and_fetch = mk("update_and_fetch"))) return false;
+        if (!(s_kw_idx_vals_tail = mk("idx_vals_tail"))) return false;
+        if (!(s_kw_base_blocks = mk("base_blocks"))) return false;
+        if (!(s_kw_keys_tail = mk("keys_tail"))) return false;
+        if (!(s_kw_values_tail = mk("values_tail"))) return false;
+        if (!(s_kw_base_len = mk("base_len"))) return false;
+        if (!(kwnames_qsa = PyTuple_Pack(2, s_kw_idx_vals_tail, s_kw_base_blocks))) return false;
+        if (!(kwnames_flash = PyTuple_Pack(3, s_kw_keys_tail, s_kw_values_tail, s_kw_base_len))) return false;
 
         PyRef slice_all(PySlice_New(Py_None, Py_None, Py_None));
         if (!slice_all) return false;
@@ -115,7 +112,7 @@ struct Interns {
 
 static Interns G;
 
-// Fast thread-local Xoshiro128++ PRNG (zero Python/NumPy RNG overhead).
+// Fast thread-local xoroshiro128+-style PRNG (zero Python/NumPy RNG overhead).
 struct FastRng {
     uint64_t s0, s1;
     explicit FastRng(uint64_t seed) {
@@ -143,7 +140,14 @@ struct FastRng {
     }
 };
 
-static thread_local FastRng TL_RNG(0x9e3779b97f4a7c15ULL ^ reinterpret_cast<uintptr_t>(&G));
+static inline FastRng* get_tl_rng() {
+    static thread_local FastRng tl_rng = []() {
+        uint64_t seed = 0;
+        arc4random_buf(&seed, sizeof(seed));
+        return FastRng(seed);
+    }();
+    return &tl_rng;
+}
 
 // Helper to silence -Wcast-function-type-mismatch cleanly for METH_FASTCALL entries.
 template <typename Fn>
@@ -160,9 +164,9 @@ static inline void list_replace_item(PyObject* list, Py_ssize_t idx, PyObject* n
 }
 
 // =========================================================================
-// 0. SeededRng — lightweight per-generation native Xoshiro128++ PRNG
-//    Seeded from mx.random so request `seed` is 100% reproducible with zero
-//    NumPy/Python overhead on every speculative verify step.
+// 0. SeededRng — lightweight per-generation native xoroshiro128+ PRNG
+//    Seeded from mx.random so request `seed` is reproducible per backend
+//    with zero NumPy/Python overhead on every speculative verify step.
 // =========================================================================
 
 struct SeededRngObj {
@@ -182,16 +186,16 @@ static int seeded_rng_init(SeededRngObj* self, PyObject* args, PyObject* /*kwds*
 
 static PyTypeObject SeededRngType = {
     PyVarObject_HEAD_INIT(nullptr, 0)
-    .tp_name = "_qwen4_native.SeededRng",
+    .tp_name = "qwen4_mlx._qwen4_native.SeededRng",
     .tp_basicsize = sizeof(SeededRngObj),
     .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_doc = "Lightweight native Xoshiro128++ PRNG seeded from mx.random for reproducible verify.",
+    .tp_doc = "Lightweight native xoroshiro128+ PRNG seeded from mx.random for reproducible verify.",
     .tp_init = reinterpret_cast<initproc>(seeded_rng_init),
     .tp_new = PyType_GenericNew,
 };
 
 // =========================================================================
-// 1. pin_pcores() — Apple Silicon Performance-core QoS pinning
+// 1. pin_pcores() — Apple Silicon Performance-core QoS scheduling hint
 // =========================================================================
 
 static PyObject* py_pin_pcores(PyObject* /*self*/, PyObject* /*args*/) {
@@ -344,19 +348,22 @@ static int pl_init(FastPromptLookupObj* self, PyObject* args, PyObject* kwds) {
     }
     PyErr_Clear();
 
-    // General Python sequence (list/tuple)
+    // General Python sequence (list/tuple): keep self->n = 0 until every item parses
+    // and pl_rebuild() populates the hash tables so a failed __init__ never leaves n > 0
+    // over uninitialised tables.
     PyRef fast(PySequence_Fast(seq_obj, "tokens must be a sequence"));
-    if (!fast) return -1;
+    if (!fast) { self->n = 0; return -1; }
     Py_ssize_t total = PySequence_Fast_GET_SIZE(fast.p);
     PyObject** items = PySequence_Fast_ITEMS(fast.p);
     Py_ssize_t start = (total > MAX_INDEX_TOKENS) ? (total - MAX_INDEX_TOKENS) : 0;
     int32_t n = static_cast<int32_t>(total - start);
-    self->n = n;
+    self->n = 0;
     for (int32_t i = 0; i < n; ++i) {
         long v = PyLong_AsLong(items[start + i]);
         if (v == -1 && PyErr_Occurred()) return -1;
         self->h[i] = static_cast<int32_t>(v);
     }
+    self->n = n;
     pl_rebuild(self);
     return 0;
 }
@@ -451,7 +458,7 @@ static PyMethodDef pl_methods[] = {
 
 static PyTypeObject FastPromptLookupType = {
     PyVarObject_HEAD_INIT(nullptr, 0)
-    .tp_name = "_qwen4_native.FastPromptLookup",
+    .tp_name = "qwen4_mlx._qwen4_native.FastPromptLookup",
     .tp_basicsize = sizeof(FastPromptLookupObj),
     .tp_dealloc = reinterpret_cast<destructor>(pl_dealloc),
     .tp_flags = Py_TPFLAGS_DEFAULT,
@@ -496,7 +503,7 @@ static inline float32x4_t neon_exp_f32x4(float32x4_t x) {
 
 static inline int32_t neon_argmax_f16_row(const _Float16* __restrict a, int32_t V) {
     int32_t i = 0;
-    float16x8_t vmax = vdupq_n_f16(static_cast<_Float16>(-65504.0f));
+    float16x8_t vmax = vdupq_n_f16(static_cast<_Float16>(-INFINITY));
     for (; i + 32 <= V; i += 32) {
         float16x8_t v0 = vld1q_f16(reinterpret_cast<const __fp16*>(a + i));
         float16x8_t v1 = vld1q_f16(reinterpret_cast<const __fp16*>(a + i + 8));
@@ -537,7 +544,7 @@ static int neon_eval_sampled_row(
     int32_t* out_accepted, int32_t* out_sample_tok, float* out_lse, float* out_pd
 ) {
     int32_t i = 0;
-    float16x8_t vmax = vdupq_n_f16(static_cast<_Float16>(-65504.0f));
+    float16x8_t vmax = vdupq_n_f16(static_cast<_Float16>(-INFINITY));
     for (; i + 32 <= V; i += 32) {
         float16x8_t v0 = vld1q_f16(reinterpret_cast<const __fp16*>(logits + i));
         float16x8_t v1 = vld1q_f16(reinterpret_cast<const __fp16*>(logits + i + 8));
@@ -560,6 +567,8 @@ static int neon_eval_sampled_row(
         if (min_keep <= 1) tc_f = lm;
         else if (!topp_on && lm < tc_f) tc_f = lm;
     }
+    // Z prefilter skips logits below m - 20 (each contributes <= e^-20 ~= 2.06e-9,
+    // so omitted tail mass is bounded by V * e^-20 <= 5.1e-4 at V = 248,320).
     if (tc_f < m - 20.0f) return 0;  // below Z prefilter -> GPU path
     _Float16 thr_z = static_cast<_Float16>(m - 20.0f);
     _Float16 thr_c = static_cast<_Float16>(tc_f);
@@ -784,11 +793,13 @@ static PyObject* py_neon_accept(PyObject* /*self*/, PyObject* const* args, Py_ss
         Py_RETURN_NONE;
     }
 
-    FastRng* rng_ptr = &TL_RNG;
-    if (rng_obj != Py_None && Py_IS_TYPE(rng_obj, &SeededRngType)) {
+    FastRng* rng_ptr = nullptr;
+    if (rng_obj == Py_None) {
+        rng_ptr = get_tl_rng();
+    } else if (Py_IS_TYPE(rng_obj, &SeededRngType)) {
         rng_ptr = &reinterpret_cast<SeededRngObj*>(rng_obj)->rng;
         if (rng_ptr->s0 == 0 && rng_ptr->s1 == 0) rng_ptr->s0 = 0x243f6a8885a308d3ULL;
-    } else if (rng_obj != Py_None) {
+    } else {
         PyBuffer_Release(&view);
         PyErr_SetString(PyExc_TypeError, "rng must be a SeededRng or None");
         return nullptr;
@@ -978,12 +989,12 @@ static int kvtail_init(KVTailObj* self, PyObject* args, PyObject* /*kwds*/) {
     if (!PyArg_ParseTuple(args, "nnOOOOOO", &bl, &len, &kk, &kv, &ik, &iv, &kc, &ic)) return -1;
     self->base_len = bl;
     self->length = len;
-    Py_XINCREF(kk); Py_XDECREF(self->kv_k); self->kv_k = kk;
-    Py_XINCREF(kv); Py_XDECREF(self->kv_v); self->kv_v = kv;
-    Py_XINCREF(ik); Py_XDECREF(self->idx_k); self->idx_k = ik;
-    Py_XINCREF(iv); Py_XDECREF(self->idx_v); self->idx_v = iv;
-    Py_XINCREF(kc); Py_XDECREF(self->kv_cache); self->kv_cache = kc;
-    Py_XINCREF(ic); Py_XDECREF(self->idx_cache); self->idx_cache = ic;
+    Py_XSETREF(self->kv_k, Py_XNewRef(kk));
+    Py_XSETREF(self->kv_v, Py_XNewRef(kv));
+    Py_XSETREF(self->idx_k, Py_XNewRef(ik));
+    Py_XSETREF(self->idx_v, Py_XNewRef(iv));
+    Py_XSETREF(self->kv_cache, Py_XNewRef(kc));
+    Py_XSETREF(self->idx_cache, Py_XNewRef(ic));
     return 0;
 }
 
@@ -1016,7 +1027,7 @@ static PyMethodDef kvtail_methods[] = {
 
 static PyTypeObject KVTailType = {
     PyVarObject_HEAD_INIT(nullptr, 0)
-    .tp_name = "_qwen4_native.KVTail",
+    .tp_name = "qwen4_mlx._qwen4_native.KVTail",
     .tp_basicsize = sizeof(KVTailObj),
     .tp_dealloc = reinterpret_cast<destructor>(kvtail_dealloc),
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
@@ -1085,24 +1096,70 @@ struct DecodeRunnerObj {
     PyObject* l_inject;
 };
 
-static void runner_dealloc(DecodeRunnerObj* self) {
+static int runner_traverse(DecodeRunnerObj* self, visitproc visit, void* arg) {
     if (self->slots) {
         for (int i = 0; i < self->n_layers; ++i) {
             auto& s = self->slots[i];
+            Py_VISIT(s.py_R); Py_VISIT(s.py_block_topk);
+            Py_VISIT(s.fast2);
+            Py_VISIT(s.pre_attn); Py_VISIT(s.pool_block); Py_VISIT(s.post_attn);
+            Py_VISIT(s.ple_embed_kv); Py_VISIT(s.ple_tail); Py_VISIT(s.ple_module);
+        }
+    }
+    Py_VISIT(self->embed_tokens); Py_VISIT(self->tile_fn); Py_VISIT(self->tile_reps);
+    Py_VISIT(self->final_fast); Py_VISIT(self->zx); Py_VISIT(self->zi);
+    Py_VISIT(self->mx_array); Py_VISIT(self->mx_int32); Py_VISIT(self->mx_depends);
+    Py_VISIT(self->qsa_topk); Py_VISIT(self->indexed_flash_decode);
+    Py_VISIT(self->flush_all_tails); Py_VISIT(self->ensure_tail); Py_VISIT(self->l_inject);
+    return 0;
+}
+
+static int runner_clear(DecodeRunnerObj* self) {
+    if (self->slots) {
+        LayerSlot* old_slots = self->slots;
+        int nl = self->n_layers;
+        self->slots = nullptr;
+        self->n_layers = 0;
+        for (int i = 0; i < nl; ++i) {
+            auto& s = old_slots[i];
             Py_XDECREF(s.py_R); Py_XDECREF(s.py_block_topk);
             Py_XDECREF(s.fast2);
             Py_XDECREF(s.pre_attn); Py_XDECREF(s.pool_block); Py_XDECREF(s.post_attn);
             Py_XDECREF(s.ple_embed_kv); Py_XDECREF(s.ple_tail); Py_XDECREF(s.ple_module);
         }
-        std::free(self->slots);
+        std::free(old_slots);
+    } else {
+        self->n_layers = 0;
     }
-    if (self->ple_layers) std::free(self->ple_layers);
-    Py_XDECREF(self->embed_tokens); Py_XDECREF(self->tile_fn); Py_XDECREF(self->tile_reps);
-    Py_XDECREF(self->final_fast); Py_XDECREF(self->zx); Py_XDECREF(self->zi);
-    Py_XDECREF(self->mx_array); Py_XDECREF(self->mx_int32); Py_XDECREF(self->mx_depends);
-    Py_XDECREF(self->qsa_topk); Py_XDECREF(self->indexed_flash_decode);
-    Py_XDECREF(self->flush_all_tails); Py_XDECREF(self->ensure_tail); Py_XDECREF(self->l_inject);
+    if (self->ple_layers) {
+        std::free(self->ple_layers);
+        self->ple_layers = nullptr;
+    }
+    self->n_ple = 0;
+    Py_CLEAR(self->embed_tokens); Py_CLEAR(self->tile_fn); Py_CLEAR(self->tile_reps);
+    Py_CLEAR(self->final_fast); Py_CLEAR(self->zx); Py_CLEAR(self->zi);
+    Py_CLEAR(self->mx_array); Py_CLEAR(self->mx_int32); Py_CLEAR(self->mx_depends);
+    Py_CLEAR(self->qsa_topk); Py_CLEAR(self->indexed_flash_decode);
+    Py_CLEAR(self->flush_all_tails); Py_CLEAR(self->ensure_tail); Py_CLEAR(self->l_inject);
+    return 0;
+}
+
+static void runner_dealloc(DecodeRunnerObj* self) {
+    PyObject_GC_UnTrack(self);
+    runner_clear(self);
     Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
+}
+
+static inline bool tuple_n(PyObject* o, Py_ssize_t n, const char* what) {
+    if (PyTuple_CheckExact(o) && PyTuple_GET_SIZE(o) >= n) return true;
+    PyErr_Format(PyExc_TypeError, "%s must return a tuple of >= %zd items", what, n);
+    return false;
+}
+
+static inline bool list_n(PyObject* o, Py_ssize_t n, const char* what) {
+    if (PyList_CheckExact(o) && PyList_GET_SIZE(o) >= n) return true;
+    PyErr_Format(PyExc_TypeError, "%s must be a list of >= %zd items", what, n);
+    return false;
 }
 
 static int runner_init(DecodeRunnerObj* self, PyObject* args, PyObject* /*kwds*/) {
@@ -1140,12 +1197,19 @@ static int runner_init(DecodeRunnerObj* self, PyObject* args, PyObject* /*kwds*/
     self->slots = static_cast<LayerSlot*>(std::calloc(static_cast<size_t>(nl), sizeof(LayerSlot)));
     self->ple_layers = static_cast<int*>(std::calloc(static_cast<size_t>(nl > 0 ? nl : 1), sizeof(int)));
     self->n_ple = 0;
-    if (!self->slots || !self->ple_layers) { PyErr_NoMemory(); return -1; }
+    if (!self->slots || !self->ple_layers) {
+        runner_clear(self);
+        PyErr_NoMemory();
+        return -1;
+    }
 
     auto get_dict_req = [&](const char* key) -> PyObject* {
         PyObject* v = PyDict_GetItemString(globals_dict, key);
-        if (!v) PyErr_Format(PyExc_KeyError, "missing global '%s'", key);
-        else Py_INCREF(v);
+        if (!v) {
+            if (!PyErr_Occurred()) PyErr_Format(PyExc_KeyError, "missing global '%s'", key);
+            return nullptr;
+        }
+        Py_INCREF(v);
         return v;
     };
     self->embed_tokens = get_dict_req("embed_tokens");
@@ -1162,18 +1226,20 @@ static int runner_init(DecodeRunnerObj* self, PyObject* args, PyObject* /*kwds*/
     self->flush_all_tails = get_dict_req("flush_all_tails");
     self->ensure_tail = get_dict_req("ensure_tail");
     self->l_inject = get_dict_req("l_inject");
-    if (PyErr_Occurred()) return -1;
+    if (PyErr_Occurred()) { runner_clear(self); return -1; }
 
     PyObject** items = PySequence_Fast_ITEMS(fast_s.p);
     for (int i = 0; i < nl; ++i) {
         PyObject* d = items[i];
         if (!PyDict_Check(d)) {
             PyErr_Format(PyExc_TypeError, "slot %d must be a dict", i);
+            runner_clear(self);
             return -1;
         }
         for (const char* key : {"is_linear", "has_ple", "sparse_attention", "R", "block_topk", "token_budget"}) {
             if (!PyDict_GetItemString(d, key)) {
                 PyErr_Format(PyExc_KeyError, "slot %d lacks '%s'", i, key);
+                runner_clear(self);
                 return -1;
             }
         }
@@ -1203,7 +1269,13 @@ static int runner_init(DecodeRunnerObj* self, PyObject* args, PyObject* /*kwds*/
         if (s.has_ple && s.ple_embed_kv) {
             self->ple_layers[self->n_ple++] = i;
         }
-        if (PyErr_Occurred()) return -1;
+        if (PyErr_Occurred()) { runner_clear(self); return -1; }
+        if ((s.is_linear ? !s.fast2 : (!s.pre_attn || !s.pool_block || !s.post_attn || s.R < 1)) ||
+            (s.has_ple && !s.ple_module) || (s.ple_embed_kv && !s.ple_tail)) {
+            PyErr_Format(PyExc_ValueError, "slot %d lacks a required callable or has R < 1", i);
+            runner_clear(self);
+            return -1;
+        }
     }
     return 0;
 }
@@ -1240,6 +1312,7 @@ static inline bool seq_get2(PyObject* seq, PyObject** out0, PyObject** out1) {
 
 // Fast C-level decode_ready(cache) — replaces 40-layer Python getattr/hasattr loop!
 static bool check_decode_ready(DecodeRunnerObj* self, PyObject* cache_obj) {
+    if (!self->slots || self->n_layers <= 0) return false;
     if (!PyList_Check(cache_obj) || PyList_GET_SIZE(cache_obj) != self->n_layers) return false;
     for (int i = 0; i < self->n_layers; ++i) {
         PyObject* c = PyList_GET_ITEM(cache_obj, i);
@@ -1324,13 +1397,16 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
             const auto& sl = self->slots[li];
             PyObject* c = PyList_GET_ITEM(cache, li);
             PyRef clist(PyObject_GetAttr(c, G.s_cache));
-            if (!clist) return nullptr;
+            if (!clist || !PyList_CheckExact(clist.p)) {
+                if (!PyErr_Occurred()) PyErr_SetString(PyExc_TypeError, "ArraysCache.cache must be a list");
+                return nullptr;
+            }
             if (PyList_GET_SIZE(clist.p) >= 4 &&
                 PyList_GET_ITEM(clist.p, 2) != Py_None &&
                 PyList_GET_ITEM(clist.p, 3) != Py_None) {
                 PyObject* ek_args[2] = {ids, PyList_GET_ITEM(clist.p, 3)};
                 PyRef ek_out(PyObject_Vectorcall(sl.ple_embed_kv, ek_args, 2, nullptr));
-                if (!ek_out) return nullptr;
+                if (!ek_out || !tuple_n(ek_out.p, 2, "ple_embed_kv")) return nullptr;
                 ple_kv[li] = PyRef::borrow(PyTuple_GET_ITEM(ek_out.p, 0));
                 ple_nc3[li] = PyRef::borrow(PyTuple_GET_ITEM(ek_out.p, 1));
             }
@@ -1393,11 +1469,11 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
         if (sl.has_ple) {
             if (ple_kv[li]) {
                 PyRef clist(PyObject_GetAttr(c, G.s_cache));
-                if (!clist) return nullptr;
+                if (!clist || !list_n(clist.p, 4, "ArraysCache.cache")) return nullptr;
                 PyObject* c2 = PyList_GET_ITEM(clist.p, 2);
                 PyObject* pt_args[5] = {h.p, px.p, pinj.p, ple_kv[li].p, c2};
                 PyRef pt_out(PyObject_Vectorcall(sl.ple_tail, pt_args, 5, nullptr));
-                if (!pt_out) return nullptr;
+                if (!pt_out || !tuple_n(pt_out.p, 2, "ple_tail")) return nullptr;
                 h = PyRef::borrow(PyTuple_GET_ITEM(pt_out.p, 0));
                 list_replace_item(clist.p, 2, PyTuple_GET_ITEM(pt_out.p, 1));
                 list_replace_item(clist.p, 3, ple_nc3[li].p);
@@ -1420,14 +1496,14 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
         if (sl.is_linear) {
             // Direct PyList access to ArraysCache.cache[0], cache[1] — zero Cache.__getitem__/__setitem__!
             PyRef clist(PyObject_GetAttr(c, G.s_cache));
-            if (!clist) return nullptr;
+            if (!clist || !list_n(clist.p, 2, "ArraysCache.cache")) return nullptr;
             PyObject* f_args[5] = {
                 h.p, px.p, pinj.p,
                 PyList_GET_ITEM(clist.p, 0),
                 PyList_GET_ITEM(clist.p, 1),
             };
             PyRef out(PyObject_Vectorcall(sl.fast2, f_args, 5, nullptr));
-            if (!out) return nullptr;
+            if (!out || !tuple_n(out.p, 5, "fast2")) return nullptr;
             h = PyRef::borrow(PyTuple_GET_ITEM(out.p, 0));
             px = PyRef::borrow(PyTuple_GET_ITEM(out.p, 1));
             pinj = PyRef::borrow(PyTuple_GET_ITEM(out.p, 2));
@@ -1444,7 +1520,7 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
 
             PyObject* pa_args[4] = {h.p, px.p, pinj.p, off_arr.p};
             PyRef pa_out(PyObject_Vectorcall(sl.pre_attn, pa_args, 4, nullptr));
-            if (!pa_out) return nullptr;
+            if (!pa_out || !tuple_n(pa_out.p, 8, "pre_attn")) return nullptr;
             h = PyRef::borrow(PyTuple_GET_ITEM(pa_out.p, 0));
             PyObject* inject = PyTuple_GET_ITEM(pa_out.p, 1);
             PyObject* q = PyTuple_GET_ITEM(pa_out.p, 2);
@@ -1464,6 +1540,7 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
                     auto* cand = reinterpret_cast<KVTailObj*>(tail_ref.p);
                     if (cand->kv_cache == kv_cache &&
                         off == cand->base_len + cand->length &&
+                        cand->length >= 0 &&
                         cand->length < self->tail_cap) {
                         tail = cand;
                     }
@@ -1479,6 +1556,10 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
                     tail = reinterpret_cast<KVTailObj*>(tail_ref.p);
                 }
                 Py_ssize_t pos = tail->length;
+                if (pos < 0 || pos >= self->tail_cap || (need_blk && pos < 3)) {
+                    PyErr_SetString(PyExc_RuntimeError, "KVTail length out of range");
+                    return nullptr;
+                }
                 PyObject* sl1 = G.slice_1[pos];
                 if (PyObject_SetItem(tail->kv_k, sl1, k) < 0) return nullptr;
                 if (PyObject_SetItem(tail->kv_v, sl1, v) < 0) return nullptr;
@@ -1574,7 +1655,7 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
 
             PyObject* po_args[3] = {h.p, gated.p, inject};
             PyRef po_out(PyObject_Vectorcall(sl.post_attn, po_args, 3, nullptr));
-            if (!po_out) return nullptr;
+            if (!po_out || !tuple_n(po_out.p, 3, "post_attn")) return nullptr;
             h = PyRef::borrow(PyTuple_GET_ITEM(po_out.p, 0));
             px = PyRef::borrow(PyTuple_GET_ITEM(po_out.p, 1));
             pinj = PyRef::borrow(PyTuple_GET_ITEM(po_out.p, 2));
@@ -1593,11 +1674,13 @@ static PyMethodDef runner_methods[] = {
 
 static PyTypeObject DecodeRunnerType = {
     PyVarObject_HEAD_INIT(nullptr, 0)
-    .tp_name = "_qwen4_native.DecodeRunner",
+    .tp_name = "qwen4_mlx._qwen4_native.DecodeRunner",
     .tp_basicsize = sizeof(DecodeRunnerObj),
     .tp_dealloc = reinterpret_cast<destructor>(runner_dealloc),
-    .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
     .tp_doc = "Native C++ 40-layer S=1 decode orchestrator using flat LayerSlot table + PyObject_Vectorcall.",
+    .tp_traverse = reinterpret_cast<traverseproc>(runner_traverse),
+    .tp_clear = reinterpret_cast<inquiry>(runner_clear),
     .tp_methods = runner_methods,
     .tp_init = reinterpret_cast<initproc>(runner_init),
     .tp_new = PyType_GenericNew,
@@ -1608,7 +1691,8 @@ static PyTypeObject DecodeRunnerType = {
 // =========================================================================
 
 static PyMethodDef module_methods[] = {
-    {"pin_pcores", py_pin_pcores, METH_NOARGS, "Pin calling thread to Apple Silicon P-cores (QOS_CLASS_USER_INTERACTIVE)."},
+    {"pin_pcores", py_pin_pcores, METH_NOARGS,
+     "Apply Apple Silicon P-core QoS scheduling hint (QOS_CLASS_USER_INTERACTIVE) to calling thread."},
     {"neon_accept", as_pycfunc(py_neon_accept), METH_FASTCALL,
      "Zero-copy PEP 3118 ARMv8.2-FP16 NEON + Apple GCD speculative verification."},
     {nullptr, nullptr, 0, nullptr},
@@ -1642,5 +1726,10 @@ PyMODINIT_FUNC PyInit__qwen4_native(void) {
     PyModule_AddObject(m, "KVTail", reinterpret_cast<PyObject*>(&KVTailType));
     Py_INCREF(&DecodeRunnerType);
     PyModule_AddObject(m, "DecodeRunner", reinterpret_cast<PyObject*>(&DecodeRunnerType));
+#ifdef QWEN4_SRC_SHA
+    PyModule_AddStringConstant(m, "SRC_SHA", QWEN4_SRC_SHA);
+#else
+    PyModule_AddStringConstant(m, "SRC_SHA", "");
+#endif
     return m;
 }

@@ -31,7 +31,7 @@ from mlx_lm.generate import generate_step  # noqa: E402
 from mlx_lm.sample_utils import make_sampler  # noqa: E402
 
 try:
-    import pcore_opt
+    from qwen4_mlx import pcore_opt
 
     pcore_opt.pin_pcores()
 except Exception:
@@ -44,7 +44,7 @@ DECODE_PREFIX = 64
 
 
 def _sample_text() -> str:
-    for p in (ROOT / "OPTIMIZATION_REPORT.md", ROOT / "README.md", ROOT / "fastqwen4.py"):
+    for p in (ROOT / "OPTIMIZATION_REPORT.md", ROOT / "README.md", ROOT / "qwen4_mlx" / "fastqwen4.py"):
         if p.exists():
             return p.read_text(encoding="utf-8", errors="ignore")
     return "def fibonacci(n):\n    return n if n <= 1 else fibonacci(n - 1) + fibonacci(n - 2)\n" * 64
@@ -168,11 +168,14 @@ def main() -> None:
         )
         mx.eval(model.parameters())
     if any((a.fp16, a.fuse, a.compile, a.q8_experts, a.hc_kernel, a.merge_shared, a.kernels_v2, a.q6_moe, a.kernels_v4)):
-        import fastqwen4
+        from mlx.utils import tree_flatten
+        from qwen4_mlx import fastqwen4
 
+        has_bf16 = any(isinstance(v, mx.array) and v.dtype == mx.bfloat16 for _, v in tree_flatten(model.parameters()))
+        use_fp16 = a.fp16 or (has_bf16 and any((a.hc_kernel, a.kernels_v2, a.q6_moe, a.kernels_v4)))
         fastqwen4.optimize(
             model,
-            fp16=a.fp16,
+            fp16=use_fp16,
             fuse_proj=a.fuse,
             compile_step=a.compile,
             q8_experts=a.q8_experts,

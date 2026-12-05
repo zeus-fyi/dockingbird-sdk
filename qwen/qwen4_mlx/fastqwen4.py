@@ -1,5 +1,8 @@
 """Inference speedups for Qwen4-35B-A3B (mlx-lm `qwen4_exp`) on Apple Silicon.
 
+Portions of the layer-glue methods adapt `mlx_lm.models.qwen4_exp.layers`
+(Copyright (c) 2026 Apple Inc., MIT License; see `qwen/NOTICE`).
+
 All changes are applied after `mlx_lm.load` and keep the checkpoint format untouched:
 
   fp16     cast every bf16 tensor (quant scales/biases, norms) to float16, the M1/M2-native
@@ -13,9 +16,12 @@ All changes are applied after `mlx_lm.load` and keep the checkpoint format untou
 
 from __future__ import annotations
 
+import hashlib
 import math
 import os
+import warnings
 from functools import partial
+from pathlib import Path
 
 import mlx.core as mx
 import mlx.nn as nn
@@ -23,10 +29,30 @@ import mlx.nn as nn
 from mlx_lm.layers.recurrent import gated_delta_update, normalize_qk
 from mlx_lm.models.qwen4_exp import layers as L
 
-try:
-    import _qwen4_native as _NATIVE  # type: ignore
-except Exception:
-    _NATIVE = None
+
+def _load_native_checked():
+    if os.environ.get("FASTQWEN4_NATIVE", "1") == "0":
+        return None
+    try:
+        from . import _qwen4_native as mod  # type: ignore
+    except Exception:
+        return None
+    src = Path(__file__).resolve().parent / "native" / "qwen4_native.cpp"
+    built_sha = getattr(mod, "SRC_SHA", None)
+    if src.exists() and built_sha:
+        cur_sha = hashlib.sha256(src.read_bytes()).hexdigest()[:16]
+        if cur_sha != built_sha:
+            warnings.warn(
+                f"_qwen4_native binary is stale (built={built_sha}, src={cur_sha}); "
+                "rebuild with `python qwen4_mlx/native/build.py`. Falling back to Python path.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return None
+    return mod
+
+
+_NATIVE = _load_native_checked()
 
 # Batch mode (`FASTQWEN4_BATCH=1`) uses BatchKVCache.merge/left-padding which is incompatible
 # with single-stream KV-tail and block-end pooling; disable fast decode safely in batch mode.
@@ -143,7 +169,7 @@ def _deltanet_call(self, x, mask=None, cache=None):
     q, k = normalize_qk(q, k, inv_scale=self.dk**-0.5, eps=1e-6)
     state = cache[1] if cache is not None else None
     if CAPTURE is not None and cache is not None and mask is None and B == 1:
-        import speculative
+        from . import speculative
 
         out, states = speculative.gated_delta_all_states(
             q, k, v, a=a, b=b, A_log=self.A_log, dt_bias=self.dt_bias, state=state)
@@ -284,7 +310,7 @@ _ORIG_INDEXER_CALL = L.QSAIndexer.__call__
 
 
 def _patch_fused_calls():
-    import attn_kernel as AK
+    from .kernels import attn_kernel as AK
 
     L.GatedDeltaNet.__call__ = _deltanet_call
     L.MLP.__call__ = _shared_mlp_call
@@ -480,7 +506,7 @@ def compile_decode(model: nn.Module, use_kernel: bool = False) -> None:
 def _make_fast_layer(layer, use_kernel=False):
     hc_a, hc_m, moe = layer.attn_hyper_connection, layer.mlp_hyper_connection, layer.mlp
     if use_kernel:
-        import hcmix_kernel as K
+        from .kernels import hcmix_kernel as K
         _a, _m = hc_a, hc_m
         hc_a = lambda h: K.hc_mix(_a, h)  # noqa: E731
         hc_m = lambda h: K.hc_mix(_m, h)  # noqa: E731
@@ -599,9 +625,11 @@ def reserve_kv(cache, n_rows: int, step: int = 4096) -> None:
             continue
         arrs = []
         for kv in (c[0], c[1]):
-            if type(kv) is not KVCache or kv.keys is None:
+            if type(kv) is not KVCache:
                 continue
             kv.step = max(int(getattr(kv, "step", 256)), int(step))
+            if kv.keys is None:
+                continue
             pad = int(n_rows) - int(kv.keys.shape[2])
             if pad > 0:
                 for name in ("keys", "values"):
@@ -650,44 +678,33 @@ def _install_kv_tail_hooks() -> None:
     global _KV_TAIL_HOOKED
     if _KV_TAIL_HOOKED:
         return
-    from mlx_lm.models.cache import CacheList, KVCache
+    from mlx_lm.models.cache import CacheList
 
-    orig_get = KVCache.state.fget
-    orig_set = KVCache.state.fset
-    orig_trim = KVCache.trim
+    # Hook CacheList.state and CacheList.trim directly (zero back-reference from KVCache
+    # to CacheList -> cycle-free so dropped caches release KV memory immediately via refcount!).
+    orig_cl_get = CacheList.state.fget
+    orig_cl_set = CacheList.state.fset
     orig_cl_trim = CacheList.trim
 
-    def state_get(self):
-        owner = getattr(self, "_tail_owner", None)
-        if owner is not None and getattr(owner, "_kv_tail", None) is not None:
-            arrs = _flush_tail(owner, sync=True)
-            if arrs:
-                mx.eval(arrs)
-        return orig_get(self)
-
-    def state_set(self, v):
-        owner = getattr(self, "_tail_owner", None)
-        if owner is not None:
-            owner._kv_tail = None
-        return orig_set(self, v)
-
-    def kv_trim(self, n):
-        owner = getattr(self, "_tail_owner", None)
-        if owner is not None and getattr(owner, "_kv_tail", None) is not None:
-            arrs = _flush_tail(owner, sync=True)
-            if arrs:
-                mx.eval(arrs)
-        return orig_trim(self, n)
-
-    def cl_trim(self, n):
+    def _flush_now(self):
         if getattr(self, "_kv_tail", None) is not None:
             arrs = _flush_tail(self, sync=True)
             if arrs:
                 mx.eval(arrs)
+
+    def cl_state_get(self):
+        _flush_now(self)
+        return orig_cl_get(self)
+
+    def cl_state_set(self, v):
+        self._kv_tail = None
+        return orig_cl_set(self, v)
+
+    def cl_trim(self, n):
+        _flush_now(self)
         return orig_cl_trim(self, n)
 
-    KVCache.state = property(state_get, state_set)
-    KVCache.trim = kv_trim
+    CacheList.state = property(cl_state_get, cl_state_set)
     CacheList.trim = cl_trim
     _KV_TAIL_HOOKED = True
 
@@ -721,8 +738,6 @@ def _ensure_tail(c, kv_cache, idx_cache, R: int) -> _KVTail:
         idx_v[..., :rem, :] = idx_cache.values[..., base_len:off, :]
     tail = _KVTail(base_len, rem, kv_k, kv_v, idx_k, idx_v, kv_cache, idx_cache)
     c._kv_tail = tail
-    kv_cache._tail_owner = c
-    idx_cache._tail_owner = c
     return tail
 
 
@@ -731,12 +746,27 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
     + fp16 router + prefetch in v4), split low-register hyper-connection mixer with residual
     inject folded in, 4-dispatch DeltaNet (v4) / coalesced float4 recurrence (v3), and
     compiled+fused sparse/dense Attention+QSAIndexer."""
-    import attn_kernel as AK
-    import dn_kernel as DK
-    import hcmix_kernel as HK
-    import moe_kernel as MK
-    import ple_kernel as PK
+    from mlx.utils import tree_flatten
     from mlx_lm.models.qwen4_exp.model import Qwen4ExpModel
+    from .kernels import attn_kernel as AK
+    from .kernels import dn_kernel as DK
+    from .kernels import hcmix_kernel as HK
+    from .kernels import moe_kernel as MK
+    from .kernels import ple_kernel as PK
+
+    # Guard: custom Metal fp16 decode kernels read half/half4 pointers directly; reject bf16 weights.
+    if any(isinstance(v, mx.array) and v.dtype == mx.bfloat16 for _, v in tree_flatten(model.parameters())):
+        raise ValueError(
+            "Custom Metal fp16 decode kernels require fp16=True (or a scripts/convert_fp16.py checkpoint); "
+            "found bfloat16 parameters."
+        )
+    # Guard: fast decode pools 4-row QSA blocks (need_blk = n_new % 4 == 0, slice_4).
+    for layer in model.layers:
+        if layer.layer_type != "linear_attention" and int(layer.self_attn.indexer.compress_ratio) != 4:
+            raise ValueError(
+                f"fast decode supports indexer_compress_ratio == 4 only "
+                f"(got {layer.self_attn.indexer.compress_ratio})"
+            )
 
     _install_kv_tail_hooks()
     inner = model.model

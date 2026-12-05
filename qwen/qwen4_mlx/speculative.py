@@ -1,5 +1,8 @@
 """Lossless speculative decoding with prompt-lookup drafts for Qwen4 (hybrid DeltaNet).
 
+The `_SRC_ALL` recurrence kernel adapts `mlx_lm.kernels.gated_delta`
+(Copyright (c) 2025 Apple Inc., MIT License; see `qwen/NOTICE`).
+
 Draft: the continuation of the most recent earlier occurrence of the last 3 tokens in
 the context (prompt + generated). Coding agents re-emit large spans of code they have
 read, so these drafts are often long and right.
@@ -26,13 +29,13 @@ import math
 
 import mlx.core as mx
 
-import fastqwen4
+from . import fastqwen4
 try:
-    import pcore_opt
+    from . import pcore_opt
 except Exception:
     pcore_opt = None
 try:
-    import sample_kernel
+    from .kernels import sample_kernel
 except Exception:
     sample_kernel = None
 from mlx_lm.layers.recurrent import compute_g
