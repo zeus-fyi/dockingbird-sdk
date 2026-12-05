@@ -14,7 +14,7 @@ commands:
 
 # License refused
 
-This page tells each license failure as a story. The stories are a key that is not taken, seats that are full, a computer that was freed, a trial already used and a term that is over. Each part gives the message id, what the screen shows and the fix. The commands behind it are on the [licensing guide](../guides/licensing.md). A start refused for a license, `LICENSE_REFUSED`, is not yet available.
+This page tells each license failure as a story. The stories are a key that is not taken, seats that are full, a computer that was freed, a trial already used, a term that ended or a revoked/suspended license, and an unreachable license server. Each part gives the message id, what the screen shows and the fix. The commands behind it are on the [licensing guide](../guides/licensing.md). Licensing is enforced (`zeusfyi-license 0.1.6`, `LICENSE_GATE_ENFORCED = 1`): new agent starts without a valid license are refused with [`LICENSE_REFUSED`](../troubleshooting.md#license_refused), while running agents and non-gated commands (`sync`, `stop`, `clean`, `status`, `results`, `read`, `inbox`, `serve`, `update`, `login`, `ui`) keep working.
 
 ## Before you start
 
@@ -46,7 +46,7 @@ Every computer this license admits is linked, so this one can't join.
 Free one: dockingbird license activations --release ID
 ```
 
-Under those lines the command names each linked computer, the one seen longest ago first, with its id. Pick the computer you no longer use and free it.
+Under those lines the command names each linked computer, the one seen longest ago first, with its id. Pick the computer you no longer use and free it (you can also release a linked computer from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi)).
 
 ```bash
 dockingbird license activations --release ID
@@ -90,22 +90,29 @@ lets in only an activated computer. Nothing changed.
 Activate it: dockingbird license activate
 ```
 
-## 5. The term is over
+## 5. The term is over, or the license is revoked or suspended
 
-The term is the period the license names. Before it ends, an agent start prints one line from [LICENSE_NOTE](../troubleshooting.md#license_note) and the agent starts.
+The term is the period the license names. Before it ends, or while a short grace period runs after it ends, an agent start prints one warning line from [LICENSE_NOTE](../troubleshooting.md#license_note) and the agent starts.
 
 ```text
 Your Dockingbird license ends {until}; renew it to keep starting new agents.
 ```
 
-After it ends, `dockingbird license status` prints this.
+Once the term and its grace period are over (`EXPIRED`), or if the license is revoked or suspended (`REVOKED`), `dockingbird license status` prints the reason and starting a new agent stops with [LICENSE_REFUSED](../troubleshooting.md#license_refused) and exit 1:
 
 ```text
-The license's term ended.
+Your Dockingbird license ended, so no new agent starts; running ones go on.
 Renew it, then: dockingbird license status --refresh
 ```
 
-The installed version keeps working. New releases need a renewed license. Renew, then run `dockingbird license status --refresh` to read the new term. The grace period after a term ends is the length the license names.
+Or when revoked or suspended:
+
+```text
+{publisher} ended this license, so no new agent starts.
+Activate a current key: dockingbird license activate
+```
+
+An expired (past grace), revoked, or suspended license also cannot download Dockingbird updates or `dockingbird-gui` from `https://license.zeus.fyi/`. Renew (then run `dockingbird license status --refresh`) or activate a current key (`dockingbird license activate`). Running agents continue undisturbed, and `sync`, `stop`, `clean`, `status`, `results`, `read`, `inbox`, `serve`, `update`, `login`, and `ui` are never gated so you always keep access to your work.
 
 ## 6. The server or the license program is out of reach
 
@@ -116,7 +123,7 @@ Dockingbird couldn't reach the license server, so nothing changed.
 Try again later.
 ```
 
-The license program is a small file Dockingbird downloads on the first `dockingbird license` command. Three ids mean it is missing or damaged, and each prints its fix.
+The license program (`zeusfyi-license 0.1.6`) is a small file Dockingbird downloads on the first `dockingbird license` command or enforced agent start. Three ids mean it is missing or damaged, and each prints its fix.
 
 - [LICENSE_CLIENT_UNAVAILABLE](../troubleshooting.md#license_client_unavailable): the download failed. Run `dockingbird license status`, which downloads it again.
 - [LICENSE_CLIENT_DAMAGED](../troubleshooting.md#license_client_damaged): the program did not answer as expected. Run `dockingbird update`.
@@ -126,14 +133,15 @@ The license program is a small file Dockingbird downloads on the first `dockingb
 
 | Message id | What it means and the fix |
 |---|---|
+| [LICENSE_REFUSED](../troubleshooting.md#license_refused) | New agent start refused (`NO_LICENSE`, `EXPIRED`, `REVOKED`, offline past lease, or freed seat). Follow the printed next step (`activate`, `status --refresh`, or `update`). |
 | [LICENSE_KEY_IN_ARGV](../troubleshooting.md#license_key_in_argv) | Paste the key when asked. |
 | [LICENSE_KEY_INVALID](../troubleshooting.md#license_key_invalid) | Copy the key again. |
-| [LICENSE_SEATS_FULL](../troubleshooting.md#license_seats_full) | Free a computer. |
+| [LICENSE_SEATS_FULL](../troubleshooting.md#license_seats_full) | Free a computer with `--release ID` or from `dockingbird.zeus.fyi`. |
 | [LICENSE_ACTIVATION_RELEASED](../troubleshooting.md#license_activation_released) | Informs only, exit 0. |
 | [LICENSE_SHOWN](../troubleshooting.md#license_shown) | The state of the license, exit 0. |
 | [LICENSE_TRIAL_USED](../troubleshooting.md#license_trial_used) | Activate with a key. |
 | [LICENSE_UPDATE_NEEDS_LICENSE](../troubleshooting.md#license_update_needs_license) | Activate, then update. |
-| [LICENSE_NOTE](../troubleshooting.md#license_note) | The agent starts; read `dockingbird license status`. |
+| [LICENSE_NOTE](../troubleshooting.md#license_note) | The agent starts with a warning; read `dockingbird license status`. |
 | [LICENSE_AUTHORITY_UNAVAILABLE](../troubleshooting.md#license_authority_unavailable) | Get online. |
 | [LICENSE_CLIENT_UNAVAILABLE](../troubleshooting.md#license_client_unavailable) | Run `dockingbird license status`. |
 | [LICENSE_CLIENT_DAMAGED](../troubleshooting.md#license_client_damaged) | Run `dockingbird update`. |

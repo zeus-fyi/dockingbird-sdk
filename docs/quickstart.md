@@ -62,7 +62,7 @@ dockingbird completion --install
 On Linux, `read -rs UV_INDEX_ZEUSFYI_PASSWORD` reads the key without echo, and `unset` clears it afterwards.
 [Install](getting-started/install.md) shows the whole Linux sequence.
 
-Never run a bare `uv tool install dockingbird`. That name on PyPI is not this product, so the line above must carry `--index`.
+Never run a bare `uv tool install dockingbird`: `dockingbird` on public PyPI is only a placeholder stub — real releases come exclusively from `https://license.zeus.fyi/simple/` with your license key, so the line above must carry `--index`.
 
 Done when `dockingbird --version` prints a line that starts with `dockingbird` and a version.
 `dockingbird completion --install` then prints "Open a new terminal." for tab completion.
@@ -155,7 +155,7 @@ dockingbird stop
 - A one-shot works too: `dockingbird claude -p "Summarize the open TODOs"` prints only the answer.
 - `dockingbird login claude` signs in again, `dockingbird update` gets the latest versions, and `dockingbird clean` frees disk space.
 - A second computer joins with `dockingbird fleet hosts set NAME --ssh DEST`, or with `--gcloud VM --zone ZONE --project PROJECT`. [Choose a topology](getting-started/choose-a-topology.md) compares the options.
-- `dockingbird ui --install` installs the GUI, and `dockingbird ui` shows every agent in one window with your inbox beside it. See [the GUI](guides/gui.md).
+- `dockingbird ui --install` downloads the pinned `dockingbird-gui` (`0.1.26`) and its five legal/checksum files (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `dockingbird-gui-licences.json`, `SHA256SUMS`) over HTTPS from `https://license.zeus.fyi/gui/<version>/` using your activation's download token, SHA-256 verified, into `~/.local/share/dockingbird/bin/dockingbird-gui` and `~/.local/bin/dockingbird-gui` (`dockingbird update` keeps it current on macOS). `dockingbird ui` opens every agent in one window with your inbox beside it. See [the GUI](guides/gui.md).
 
 ## 6. Delegate
 

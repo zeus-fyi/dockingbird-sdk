@@ -23,15 +23,15 @@ This page gives this computer its seat with `dockingbird license activate`, or s
 
 ## What a seat is
 
-A seat is one person, who may link up to three computers.
+A seat is one person, who may link up to three computers simultaneously.
 A laptop, a desktop and a cloud VM are one seat.
 A second Dockingbird home on the same computer, set with another `DOCKINGBIRD_HOME`, shares that computer.
 Agents, containers and repos are never counted.
 Licensing sends Zeusfyi nothing from a repo or an agent.
 
-Refusing a start for a missing or ended license is not yet available.
-In this release every start goes ahead, and a start prints one line when licensing has something to say.
-Only a new agent's start ever concerns the license. `sync`, `stop`, `clean`, `status`, `update` and every running agent never stop for it.
+Licensing is enforced (`zeusfyi-license 0.1.6`, `LICENSE_GATE_ENFORCED = 1`): new agent starts require an active license (`dockingbird license activate`).
+Revoked, suspended, or expired (past grace) licenses refuse new agent starts (`LICENSE_REFUSED` — `REVOKED` / `EXPIRED`) and cannot download updates or the GUI.
+Only a new agent's start is ever gated by licensing: `sync`, `stop`, `clean`, `status`, `results`, `read`, `inbox`, `serve`, `update`, `login`, `ui`, and every running agent are never gated, so you always keep access to your work.
 
 ## 1. Activate with a key
 
@@ -107,9 +107,9 @@ Paste it when asked: dockingbird license activate
 
 ## 5. Seats full, and freeing one
 
-When every computer the license admits is linked, activation stops with exit 1.
+When every computer the license admits is linked (for example, attempting to link a 4th computer on a 1-seat license), activation is refused (`LICENSE_SEATS_FULL` / `SEATS_FULL`) with exit 1.
 It says "Every computer this license admits is linked, so this one can't join." and lists each linked computer with its id.
-`dockingbird license activations` lists the computers, and `--release ID` frees one.
+`dockingbird license activations` lists the computers, and `--release ID` frees one (you can also release a linked computer from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi)).
 
 ```bash
 dockingbird license activations --release ID
@@ -128,15 +128,16 @@ Run `dockingbird license deactivate` before you destroy one. An unreleased seat 
 
 The license file is `license.json` in the Dockingbird home, readable by you alone.
 It holds the license document, this computer's id and label, the last check-in, the terms accepted and the download token.
-`dockingbird update` uses that token as the index's password, so an activated computer updates with no key.
-The first `license` command also downloads Zeusfyi's license program, `zeusfyi-license`, into the `bin` folder of the home.
+`dockingbird update` and `dockingbird ui --install` use that download token over HTTPS against `https://license.zeus.fyi/`, so an activated computer updates and installs the GUI with no key.
+The first `license` command or enforced agent start also downloads Zeusfyi's license program, `zeusfyi-license` (`0.1.6`), and its pinned notices into the `bin` folder of the home.
 A computer offline, or an outage at Zeusfyi, interrupts nothing, because the license keeps working for its lease.
 
 ## When it fails
 
+- Starting a new agent without an active license, or with a revoked, suspended, or expired (past grace) license, gives [`LICENSE_REFUSED`](../troubleshooting.md#license_refused) and exit 1. Follow the printed next step (`activate`, `status --refresh`, or `update`); running agents and ungated commands (`sync`, `stop`, `clean`, `status`, `results`, `read`, `inbox`, `serve`, `update`, `login`, `ui`) keep working.
 - Typing the key after the command name gives [`LICENSE_KEY_IN_ARGV`](../troubleshooting.md#license_key_in_argv) and exit 2. Nothing ran.
 - A key the license server has never seen gives [`LICENSE_KEY_INVALID`](../troubleshooting.md#license_key_invalid). Copy it again from the email.
-- When every computer of the license is linked, activation ends with [`LICENSE_SEATS_FULL`](../troubleshooting.md#license_seats_full). Free one with `--release ID` and retry.
+- When every computer of the license is linked, activation ends with [`LICENSE_SEATS_FULL`](../troubleshooting.md#license_seats_full). Free one with `--release ID` (or from `dockingbird.zeus.fyi`) and retry.
 - A second `license trial` on the same Mac gives [`LICENSE_TRIAL_USED`](../troubleshooting.md#license_trial_used), because each computer gets one trial.
 - `update` on an index install with no activation stops with [`LICENSE_UPDATE_NEEDS_LICENSE`](../troubleshooting.md#license_update_needs_license).
 - With the license server unreachable you get [`LICENSE_AUTHORITY_UNAVAILABLE`](../troubleshooting.md#license_authority_unavailable). Nothing changed, so retry once you are online.

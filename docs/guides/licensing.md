@@ -15,21 +15,21 @@ commands:
 
 # Licensing
 
-Take a seat, read it, free it, move it to a new laptop, give it back. Each of those is one command under dockingbird license, and each is below with the line it prints when it worked. After them come the trial, the offline behavior and a table of every license message. This release does not enforce licensing, so no start is refused for a license. A refused start and its grace periods are not yet available.
+Take a seat, read it, free it, move it to a new laptop, give it back. Each of those is one command under `dockingbird license`, and each is below with the line it prints when it worked. After them come the trial, the offline behavior and a table of every license message. Licensing is enforced (`zeusfyi-license 0.1.6`, `LICENSE_GATE_ENFORCED = 1`): new agent starts require an active license, while running agents and commands that inspect, sync, or stop work are never gated.
 
 ## Before you start
 
 - Dockingbird is installed. Check with `dockingbird --version`, which prints a version. If it is not, see [install fails](../troubleshooting/install-fails.md).
 - You have the license key from your purchase email. Dockingbird never prints it back.
-- The computer can reach the license server. The first `dockingbird license` command downloads a small license program from it, so an offline first run stops with `LICENSE_AUTHORITY_UNAVAILABLE`.
+- The computer can reach the license server. The first `dockingbird license` command or enforced agent start downloads the pinned `zeusfyi-license` (`0.1.6`) binary and its notices from it, so an offline first run stops with `LICENSE_AUTHORITY_UNAVAILABLE` or `LICENSE_CLIENT_UNAVAILABLE`.
 
 ## What a seat is
 
-A seat is one person. That person may link up to three computers to it, for example a laptop, a desktop and a cloud VM. A license with 10 seats admits 30 computers.
+A seat is one person. That person may link up to three computers simultaneously, for example a laptop, a desktop and a cloud VM. A license with 10 seats admits 30 computers. Attempting to link a 4th computer on a 1-seat license is refused (`LICENSE_SEATS_FULL` / `SEATS_FULL`), naming the 3 linked computers so you can release one with `dockingbird license activations --release ID` or from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi).
 
 A second Dockingbird home on the same computer shares that computer's link. Agents, containers and repos are never counted. A computer rebuilt with a new identifier counts as a new computer each time. That covers a re-imaged VM, a cloud instance recreated on each deploy, and a container or CI runner with no machine id.
 
-Licensing only concerns a new agent's start. `sync`, `stop`, `clean`, `status`, `results`, `read`, `inbox`, `update` and every running agent never wait on it, so your work always comes back.
+Licensing only gates new agent starts (`claude`, `codex`, `agy`, `start`, your own config's command, and `agent_start` over MCP). Reconnecting to a running agent is not a new start. Revoked, suspended, or expired (past grace) licenses refuse new agent starts (`LICENSE_REFUSED` — `REVOKED` / `EXPIRED`) and cannot download updates or the GUI, while `sync`, `stop`, `clean`, `status`, `results`, `read`, `inbox`, `serve`, `update`, `login`, and `ui` are never gated (and running agents continue undisturbed), so you always keep access to your work.
 
 ## Activate a computer
 
@@ -96,7 +96,7 @@ The list above gives each computer an id. Pass the id of the computer you want t
 The seat of activation {id} is free again.
 ```
 
-Use this for a laptop that was lost or wiped. A seat that nobody frees stops counting after 90 days.
+Use this for a laptop that was lost or wiped. You can also release a linked computer from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi). A seat that nobody frees stops counting after 90 days.
 
 ## Move a seat to a new laptop
 
@@ -104,8 +104,8 @@ You change laptops, and the license already links three computers. The seat move
 
 1. On the old laptop, if you still have it, run `dockingbird license deactivate`. Skip this step when the old laptop is lost.
 2. On the new laptop, install Dockingbird as the [install guide](../getting-started/install.md) describes.
-3. Run `dockingbird license activate` on the new laptop. With the old link still held, it prints `LICENSE_SEATS_FULL` and names every linked computer with its id.
-4. Free the old laptop with `dockingbird license activations --release ID`, then run `dockingbird license activate` again.
+3. Run `dockingbird license activate` on the new laptop. With the old link still held, it prints `LICENSE_SEATS_FULL` (`SEATS_FULL`) and names every linked computer with its id.
+4. Free the old laptop with `dockingbird license activations --release ID` (or from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi)), then run `dockingbird license activate` again.
 
 Run `dockingbird license status --refresh` on the new laptop to confirm. If the old laptop is still on, the same command there prints `This computer's seat was freed from another computer.` and the next step `dockingbird license activate`.
 
@@ -141,14 +141,16 @@ A second trial on the same computer prints `LICENSE_TRIAL_USED`, and the next st
 
 `dockingbird license status` needs no network, so it works anywhere. A command that asks the license server, such as `--refresh`, `activations` or `deactivate`, prints `LICENSE_AUTHORITY_UNAVAILABLE` when the server is out of reach. It exits 1 and changes nothing.
 
-Without a check-in the license keeps working for its lease, so an offline computer or an outage at the license server interrupts nothing. The status screen names the stage the computer is in.
+Without a check-in the license keeps working for its lease, so an offline computer or an outage at the license server interrupts nothing. When a new agent starts more than a day after the last check-in, Dockingbird checks in automatically (a failed check-in never stops a start while the lease holds). The status screen names the stage the computer is in.
 
 | What status prints | What it means | What you run |
 |---|---|---|
-| `The license server hasn't answered lately; agents start while the lease lasts.` | The last check-in is old. The lease still holds. | `dockingbird license status --refresh` |
-| `It ends soon: renew it to keep starting new agents after that.` | The term ends within the warning window. | Renew the license. |
-| `The license's term ended.` | The term is over. The installed version keeps working. New releases need a renewed license. | Renew, then `dockingbird license status --refresh` |
-| `The license server hasn't answered for too long.` | The offline gap passed the limit. | Get online, then `dockingbird license status --refresh` |
+| `The license server hasn't answered lately; agents start while the lease lasts.` | The last check-in is old. The lease still holds and new starts warn (`LICENSE_NOTE`) and continue. | `dockingbird license status --refresh` |
+| `It ends soon: renew it to keep starting new agents after that.` | The term ends within the warning window. New starts warn (`LICENSE_NOTE`) and continue. | Renew the license. |
+| `The license ended; agents still start for a short grace time.` | The term ended and its grace period is running. New starts warn (`LICENSE_NOTE`) and continue until grace ends. | Renew, then `dockingbird license status --refresh` |
+| `The license's term ended.` | The term and its grace period are over (`EXPIRED`). New agent starts are refused (`LICENSE_REFUSED`) and updates and GUI downloads stop, while running agents and `sync`, `stop`, `clean`, `status`, `results`, `read`, `inbox`, `serve`, `update`, `login`, and `ui` keep working. | Renew, then `dockingbird license status --refresh` |
+| `{publisher} ended this license.` | The license was revoked or suspended (`REVOKED`). New agent starts are refused (`LICENSE_REFUSED`) and updates and GUI downloads stop, while running agents and ungated commands keep working. | `dockingbird license activate` with a current key |
+| `The license server hasn't answered for too long.` | The offline gap passed the lease limit. New agent starts are refused (`LICENSE_REFUSED`) until this computer checks in. | Get online, then `dockingbird license status --refresh` |
 
 Four figures are each the term the license names. They are the warning window, the length of a lease, the offline limit and the grace after a term ends. The status screen prints the lease end as `Lease until` and the last check-in as `Last check-in`. The one fixed figure on a customer page is 90 days for a seat nobody released.
 
@@ -158,9 +160,11 @@ A message id also arrives as `id` in `--json` output. The links lead to the cata
 
 | Message id | What it means | Exit |
 |---|---|---|
+| `LICENSE_REFUSED` | A new agent start was refused (no license, `EXPIRED` past grace, `REVOKED`/suspended, offline past lease, seat freed elsewhere, foreign/unreadable license file, or older Dockingbird). Running agents continue. | 1 |
+| `LICENSE_NOTE` | A new agent started with a license warning (term ending soon, offline check-in overdue while lease holds, or expired in grace period). | 0 |
 | `LICENSE_KEY_IN_ARGV` | The key was typed as an argument. Nothing ran. | 2 |
 | `LICENSE_KEY_INVALID` | The license server does not know that key, or the text is not a key. | 1 |
-| `LICENSE_SEATS_FULL` | Every computer the license admits is linked. Free one. | 1 |
+| `LICENSE_SEATS_FULL` | Every computer the license admits is linked (`SEATS_FULL`). Free one via CLI or your account portal on `dockingbird.zeus.fyi`. | 1 |
 | `LICENSE_TRIAL_USED` | This computer has had its trial. Activate with a key. | 1 |
 | `LICENSE_UPDATE_NEEDS_LICENSE` | An index install updates only on an activated computer. | 1 |
 | `LICENSE_AUTHORITY_UNAVAILABLE` | The license server was out of reach. Nothing changed. | 1 |
@@ -175,9 +179,10 @@ Four more ids mean the license program is missing or damaged: `LICENSE_CLIENT_DA
 
 | Message id | What it means and the fix |
 |---|---|
+| [LICENSE_REFUSED](../troubleshooting.md#license_refused) | New agent start refused (`NO_LICENSE`, `EXPIRED`, `REVOKED`, offline past lease, or freed seat). Follow the printed command (`activate`, `status --refresh`, or `update`). |
 | [LICENSE_KEY_IN_ARGV](../troubleshooting.md#license_key_in_argv) | Paste the key when asked. |
 | [LICENSE_KEY_INVALID](../troubleshooting.md#license_key_invalid) | Check the key from your purchase email. |
-| [LICENSE_SEATS_FULL](../troubleshooting.md#license_seats_full) | Free a computer with `--release ID`. |
+| [LICENSE_SEATS_FULL](../troubleshooting.md#license_seats_full) | Free a computer with `--release ID` or from `dockingbird.zeus.fyi`. |
 | [LICENSE_TRIAL_USED](../troubleshooting.md#license_trial_used) | Activate with a key. |
 | [LICENSE_UPDATE_NEEDS_LICENSE](../troubleshooting.md#license_update_needs_license) | Activate, then update again. |
 | [LICENSE_AUTHORITY_UNAVAILABLE](../troubleshooting.md#license_authority_unavailable) | Get online and run the command again. |

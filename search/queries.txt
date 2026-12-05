@@ -115,3 +115,8 @@ how do I sync after squashing or rebasing commits or deleting a branch	docs/guid
 how do I extract uncommitted work from a container before stopping it	docs/guides/debugging-agents.md
 how do I release a repository registration with dockingbird repo release	docs/guides/daily-loop.md
 how do I pick up a stopped agent and keep its /tmp files	docs/guides/debugging-agents.md|docs/guides/daily-loop.md|docs/guides/updates.md
+
+# HTTPS GUI download and active license enforcement
+GUI_NEEDS_LICENSE	docs/troubleshooting.md#gui_needs_license
+GUI_LICENSE_REFUSED	docs/troubleshooting.md#gui_license_refused
+LICENSE_REFUSED	docs/troubleshooting.md#license_refused

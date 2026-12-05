@@ -18988,10 +18988,10 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### GUI_INSTALLING
 
-When: You ran `dockingbird ui --install`, or `dockingbird update` found no dockingbird-gui installed, or one at another version than the one this Dockingbird expects. Dockingbird is getting that version from the GUI repository with your own git and SSH key. With none installed, `dockingbird update` gets it only once Dockingbird is set up, and never on a computer this Dockingbird pins no dockingbird-gui build for.
+When: You ran `dockingbird ui --install`, or `dockingbird update` found no dockingbird-gui installed, or one at another version than the one this Dockingbird expects. Dockingbird is downloading that version over HTTPS from the release server (`https://license.zeus.fyi/gui/<version>/`) using your activation's download token. With none installed, `dockingbird update` gets it only once Dockingbird is set up, and never on a computer this Dockingbird pins no dockingbird-gui build for.
 
 ```text
-Getting dockingbird-gui {version} from {gui_repo} ...
+Getting dockingbird-gui {version} from the release server ...
 ```
 
 Next step: none; it only informs.
@@ -19144,61 +19144,46 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### GUI_FETCH_FAILED
 
-When: Getting dockingbird-gui failed, so nothing was installed and the one you had stays. Usually git couldn't read the private GUI repository over SSH (the line shows git's own words, such as a refused key), or that version has no release there. Other forms say git isn't on your `PATH` or couldn't start, that no answer came in time, or that the answer was larger than Dockingbird reads.
+When: Getting dockingbird-gui failed, so nothing was installed and the one you had stays. The HTTPS download from the release server didn't finish (run with `--verbose` to see why).
 
 ```text
 Dockingbird couldn't get dockingbird-gui {version}.
-git said:
-  {said}
-Check that your git can read this repository:
-  git@github.com:{gui_repo}.git
-Then run dockingbird ui --install again.
+Check the network and that this computer's license is active
+(dockingbird license status), then run dockingbird ui --install again.
 ```
 
-Or:
-
-```text
-Dockingbird couldn't get dockingbird-gui {version}.
-It needs git, and git isn't on your PATH or doesn't start.
-Install git, then run dockingbird ui --install again.
-```
-
-Or:
-
-```text
-Dockingbird couldn't get dockingbird-gui {version}.
-No answer came within {elapsed} from:
-  git@github.com:{gui_repo}.git
-Check the network, then run dockingbird ui --install again.
-```
-
-Or:
-
-```text
-Dockingbird couldn't get dockingbird-gui {version}.
-git's answer was over {limit}.
-That is more than Dockingbird reads.
-Nothing was installed.
-```
-
-Next step, as the message gives it:
-
-- dockingbird ui --install
-- none, where the message only informs
+Next step: dockingbird ui --install
 
 Exit status: 1 (a problem Dockingbird printed).
 
-### GUI_INDEX_UNAVAILABLE
+### GUI_NEEDS_LICENSE
 
-When: You ran `dockingbird ui --install` or `dockingbird update` on an install from the Dockingbird package index, which does not distribute the desktop GUI yet. Nothing was downloaded or written, and the command-line commands work without it.
+When: You ran `dockingbird ui --install` or `dockingbird update` on an install from the release index, and this computer has no active license yet: the release server downloads dockingbird-gui only with an activated computer's download token. Nothing changed; activate with `dockingbird license activate`, then run `dockingbird ui --install`.
 
 ```text
-Dockingbird GUI is not on the package index yet; CLI commands work without it.
+Installing dockingbird-gui needs this computer's license:
+the release server lets in only an activated computer.
+Activate it: dockingbird license activate
+Then run: dockingbird ui --install
 ```
 
-Next step: none; it only informs.
+Next step: dockingbird license activate
 
-Exit status: 0 (done).
+Exit status: 1 (a problem Dockingbird printed).
+
+### GUI_LICENSE_REFUSED
+
+When: You ran `dockingbird ui --install` or `dockingbird update` on an install from the release index, and the release server refused your license (HTTP 401 or 403): the license may be expired, revoked, or without access to GUI downloads. Nothing was installed; check your license with `dockingbird license status --refresh`.
+
+```text
+The release server refused dockingbird-gui {version}.
+Your license may be expired, revoked, or without GUI access.
+Check it: dockingbird license status --refresh
+```
+
+Next step: dockingbird license status --refresh
+
+Exit status: 1 (a problem Dockingbird printed).
 
 ### COMPLETION_INSTALLED
 
@@ -28375,13 +28360,6 @@ Renew it, then: dockingbird license status --refresh
 Or:
 
 ```text
-This computer has no license yet; agents start as usual for now.
-License it: dockingbird license activate
-```
-
-Or:
-
-```text
 This computer has no license.
 Activate it: dockingbird license activate
 ```
@@ -28563,7 +28541,7 @@ Exit status: 0 (done).
 
 ### LICENSE_NOTE
 
-When: You started an agent, and the license has something to say: its term ends soon, the license server hasn't answered lately, it ended and its grace time runs, or it can't be used while licensing isn't enforced. The agent starts; `dockingbird license status` says more.
+When: You started an agent, and the license has something to say: its term ends soon, the license server hasn't answered lately, or it ended and its grace time runs. The agent starts; `dockingbird license status` says more.
 
 ```text
 Your Dockingbird license ends {until}; renew it to keep starting new agents.
@@ -28579,12 +28557,6 @@ Or:
 
 ```text
 The license ended; starts stop after a grace time: dockingbird license status
-```
-
-Or:
-
-```text
-The license can't be used, and isn't enforced yet: dockingbird license status
 ```
 
 Next step, as the message gives it:
@@ -28703,7 +28675,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### LICENSE_CLIENT_PATH_INVALID
 
-When: The variable that names a license program of your own is set in your shell, and it isn't the full path of an existing program. That variable is for development and tests: fix it, or unset it to use the program Dockingbird downloads.
+When: A custom license program path override is set in your shell, and it isn't the full path of an existing program. Unset the override to use the pinned program Dockingbird downloads.
 
 ```text
 The configured license client path is invalid.

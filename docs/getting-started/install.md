@@ -90,11 +90,16 @@ Open a new terminal.
 A second run prints "Tab completion for {shell} was installed already; its script is current:" and the same two paths.
 `dockingbird clean --all` removes the script but not the two lines. Delete them yourself if you like.
 
+## Next: activate and optionally install the GUI
+
+Next, run `dockingbird license activate` on the [activate](activate.md) page to link this computer to your seat.
+Once activated, you can also run `dockingbird ui --install` to download the pinned `dockingbird-gui` (`0.1.26`) and its five legal/checksum files (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `dockingbird-gui-licences.json`, `SHA256SUMS`) over HTTPS from `https://license.zeus.fyi/gui/<version>/` (authenticated with your activation's download token, SHA-256 verified, installed to `~/.local/share/dockingbird/bin/dockingbird-gui` and `~/.local/bin/dockingbird-gui`). On macOS, `dockingbird update` keeps the GUI updated automatically. See [the GUI](../guides/gui.md).
+
 ## A bare install is wrong
 
 Never run `uv tool install dockingbird` without `--index`.
-That name on PyPI is not this product, so a bare install puts a different program on your computer.
-If you ran it, run `uv tool uninstall dockingbird`, then the install line for your platform.
+`dockingbird` on public PyPI is only a placeholder stub — real releases come exclusively from `https://license.zeus.fyi/simple/` with your license key.
+If you installed the stub, run `uv tool uninstall dockingbird`, then run the install line for your platform.
 
 ## A failed install
 

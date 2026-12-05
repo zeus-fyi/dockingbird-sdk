@@ -37,8 +37,8 @@ Start each with `dockingbird claude` or `dockingbird codex` in its own terminal,
 See [the sync model](concepts/sync-model.md).
 
 ## Can my colleague use my key?
-No. A seat is one person, who may link up to three computers, so a colleague needs a seat of their own.
-A fourth computer on a one-seat license stops at activation with `LICENSE_SEATS_FULL`, and the key is never shown or printed.
+No. A seat is one person, who may link up to three computers simultaneously, so a colleague needs a seat of their own.
+A fourth computer on a one-seat license is refused at activation (`LICENSE_SEATS_FULL` / `SEATS_FULL`) naming the 3 linked computers so you can release one with `dockingbird license activations --release ID` or from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi), and the key is never shown or printed.
 See [what a seat is](guides/licensing.md#what-a-seat-is).
 
 ## Why is the first start slow, and how much disk does it take?
@@ -73,10 +73,10 @@ See [start a trial](guides/licensing.md#start-a-trial).
 
 ## What happens when the computer is offline or the term ends?
 `dockingbird license status` reads a file on the computer and needs no network, and without a check-in the license keeps working for its lease.
-After a term ends the installed version keeps working, and new releases need a renewed license.
+Licensing is enforced (`zeusfyi-license 0.1.6`): a revoked, suspended, or expired (past grace) license refuses new agent starts (`LICENSE_REFUSED`) and cannot download updates or the GUI, while `sync`, `stop`, `clean`, `status`, `results`, `read`, `inbox`, `serve`, `update`, `login`, `ui`, and running agents are never gated so you always keep access to your work.
 See [offline behavior](guides/licensing.md#offline-behavior-and-day-counts).
 
 ## Is there a GUI?
-Yes. `dockingbird ui --install` installs it, and `dockingbird ui` opens one window with a tab for each agent and your inbox beside them.
-It runs on Apple silicon Macs and arm64 Linux.
+Yes. After `dockingbird license activate`, run `dockingbird ui --install` to download the pinned `dockingbird-gui` (`0.1.26`) and its legal/checksum files over HTTPS from `https://license.zeus.fyi/gui/<version>/` (SHA-256 verified), then `dockingbird ui` opens one window with a tab for each agent and your inbox beside them.
+It runs on Apple silicon Macs and arm64 Linux, and `dockingbird update` keeps it current automatically on macOS.
 See [the GUI](guides/gui.md).

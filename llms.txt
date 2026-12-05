@@ -28,7 +28,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Fleet and hosts](docs/concepts/fleet-and-hosts.md): How the hosts file differs from the scheduler's pool, why a host keeps one name, how placement orders hosts, and what a worker and an admitter do.
 - [The fleet scheduler](docs/concepts/fleet-scheduler.md): The fleet scheduler is a pool of hosts on your organisation's PostgreSQL store that queues swarms and check runs and admits each where it fits.
 - [The control plane](docs/concepts/control-plane.md): The control plane is a home of its own that other computers join, so an agent on one computer can message an agent on another.
-- [Licensing model](docs/concepts/licensing-model.md): What a seat and a computer are, what a check-in does, how a license behaves offline and at the end of its term, and that this release does not enforce it.
+- [Licensing model](docs/concepts/licensing-model.md): What a seat and a computer are, how active license enforcement and check-ins work, how a license behaves offline and at the end of its term, and which commands are never gated.
 - [Hosting paradigms](docs/concepts/hosting-paradigms.md): The three ways to arrange the organisation's store and the hosts, who runs each part in each, and which one a customer can use today.
 - [Security model](docs/concepts/security-model.md): What an agent can reach, what it cannot, where secrets live and how a connection brokers them, how the four egress modes limit its network, and what clean --all removes.
 - [Observability](docs/concepts/observability.md): Dockingbird gives numbers from three sources, each agent, each host and the fleet scheduler's admitter, and never any message text or repository content.
@@ -118,7 +118,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Troubleshooting index: benchmark jobs](docs/troubleshooting/benchmarks.md): The 51 message ids about Harbor benchmark jobs, each with when it appears.
 - [Troubleshooting index: sign-ins and the org store](docs/troubleshooting/sign-ins.md): The 91 message ids about signing in, API keys, signing out and the org login, each with when it appears.
 - [Troubleshooting index: updates](docs/troubleshooting/updates.md): The 57 message ids about checking for and installing updates, pins and the switch to a new version, each with when it appears.
-- [Troubleshooting index: the GUI, the MCP server and shell completion](docs/troubleshooting/gui-and-mcp.md): The 28 message ids about the GUI, the MCP server and shell completion, each with when it appears.
+- [Troubleshooting index: the GUI, the MCP server and shell completion](docs/troubleshooting/gui-and-mcp.md): The 29 message ids about the GUI, the MCP server and shell completion, each with when it appears.
 - [Troubleshooting](docs/troubleshooting.md): Every message Dockingbird prints, by id: when it appears, its text, the next step it gives and its exit status.
 
 ## Reference

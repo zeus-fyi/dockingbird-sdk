@@ -87,7 +87,7 @@ This page lists each port and route Dockingbird opens or expects, the interface 
 
 | Host | For |
 |---|---|
-| `license.zeus.fyi` over HTTPS | installing and updating Dockingbird from the release index |
+| `license.zeus.fyi` over HTTPS | installing and updating Dockingbird from the release index (`/simple/`), downloading the pinned `dockingbird-gui` and its legal/checksum files (`/gui/<version>/`) using your activation's download token, downloading `zeusfyi-license`, and license activations and daily check-ins |
 | the pinned public base images' registries | the first build of Dockingbird's image, pulled without your login; Dockingbird pushes nothing |
 
 ## When it fails
