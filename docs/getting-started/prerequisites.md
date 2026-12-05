@@ -18,8 +18,8 @@ When all four checks pass, go on to [install](install.md).
 
 ## Before you start
 
-You need a terminal on the computer that will run Dockingbird, and a license key or a decision to use a trial.
-The key arrives in your purchase email. [Activate](activate.md) covers the trial.
+You need a terminal on the computer that will run Dockingbird, and a license key.
+Sign up with your email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) (or open your [account portal](https://dockingbird.zeus.fyi/account/)) to get your key — Dockingbird is free for non-commercial personal usage, with commercial and team seats available through Zeusfyi.
 
 ## Supported computers
 

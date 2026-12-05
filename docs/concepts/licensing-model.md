@@ -7,7 +7,7 @@ commands: []
 
 > Part of the Dockingbird customer docs. The index for agents is [llms.txt](../../llms.txt).
 
-You buy seats, one for each person. Each seat links up to three of that person's computers simultaneously, for example a laptop, a desktop and a cloud VM. The sections below cover how computers are counted, how active license enforcement (`zeusfyi-license 0.1.6`, `LICENSE_GATE_ENFORCED = 1`), check-ins and offline days work, and why you always keep access to your work.
+Dockingbird is free for personal, non-commercial use after signing up with email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi), and commercial or team seats are licensed one per person. Each seat links up to three of that person's computers simultaneously, for example a laptop, a desktop and a cloud VM. The sections below cover how computers are counted, how active license enforcement (`zeusfyi-license 0.1.6`, `LICENSE_GATE_ENFORCED = 1`), check-ins and offline days work, and why you always keep access to your work.
 
 ## Seats and computers
 
@@ -15,7 +15,7 @@ A seat is one person. A laptop, a desktop and a cloud VM can all belong to that 
 
 `dockingbird license activate` links the computer you run it on. It asks for your key with the typing hidden, or reads it from standard input, and it refuses a key given as a word on the command line with exit 2. A computer is known by an identifier kept in its license file. A re-imaged VM, a cloud instance recreated on every deploy, and a container or CI runner without a machine id each get a new identifier, so each counts as a new computer every time.
 
-When all the computers a license admits are linked (for example, attempting to link a 4th computer on a 1-seat license), activation is refused (`LICENSE_SEATS_FULL` / `SEATS_FULL`) with exit 1, naming the linked computers. Free one with `dockingbird license activations --release ID` or from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi). Better, run `dockingbird license deactivate` or `dockingbird clean --all` before you destroy a computer. A link nobody released stops counting by itself after 90 days. `dockingbird license trial` starts a trial on a computer with no key, once per computer.
+When all the computers a license admits are linked (for example, attempting to link a 4th computer on a 1-seat license), activation is refused (`LICENSE_SEATS_FULL` / `SEATS_FULL`) with exit 1, naming the linked computers. Free one with `dockingbird license activations --release ID` or from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi). Better, run `dockingbird license deactivate` or `dockingbird clean --all` before you destroy a computer. A link nobody released stops counting by itself after 90 days.
 
 ## Check-ins, enforcement, and offline use
 

@@ -266,6 +266,17 @@ and a start on its folder copies the branch again.
 
 The release drops the registration and nothing else. A repository an agent still works in is refused, and so is one Dockingbird does not list. A second release of the same repository says it is not found. `--json` prints the reply as JSON.
 
+## Search the docs or ask a question
+
+Look up any flag, message id, or workflow offline without leaving your terminal:
+
+```bash
+dockingbird docs "sync asks to merge"
+dockingbird ask "how do I wait for an agent to finish without waking on progress updates"
+```
+
+`dockingbird docs` searches the bundled documentation offline with no network or Docker calls. `dockingbird ask` retrieves the top matching sections and synthesizes a concise, cited answer (or pass `--offline` for instant retrieved sections). See [search the docs](../search.md) for all flags and `bus_docs` inside containers.
+
 ## When it fails
 
 Nineteen messages can show up in a normal day. Most only inform, and each one names its own next command.

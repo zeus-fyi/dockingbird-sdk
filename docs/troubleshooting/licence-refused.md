@@ -6,7 +6,6 @@ commands:
   - license activate
   - license activations --release
   - license status --refresh
-  - license trial
   - update
 ---
 
@@ -14,12 +13,12 @@ commands:
 
 # License refused
 
-This page tells each license failure as a story. The stories are a key that is not taken, seats that are full, a computer that was freed, a trial already used, a term that ended or a revoked/suspended license, and an unreachable license server. Each part gives the message id, what the screen shows and the fix. The commands behind it are on the [licensing guide](../guides/licensing.md). Licensing is enforced (`zeusfyi-license 0.1.6`, `LICENSE_GATE_ENFORCED = 1`): new agent starts without a valid license are refused with [`LICENSE_REFUSED`](../troubleshooting.md#license_refused), while running agents and non-gated commands (`sync`, `stop`, `clean`, `status`, `results`, `read`, `inbox`, `serve`, `update`, `login`, `ui`) keep working.
+This page tells each license failure as a story. The stories are a key that is not taken, seats that are full, a computer that was freed, updating without an activation, a term that ended or a revoked/suspended license, and an unreachable license server. Each part gives the message id, what the screen shows and the fix. The commands behind it are on the [licensing guide](../guides/licensing.md). Licensing is enforced (`zeusfyi-license 0.1.6`, `LICENSE_GATE_ENFORCED = 1`): new agent starts without a valid license are refused with [`LICENSE_REFUSED`](../troubleshooting.md#license_refused), while running agents and non-gated commands (`sync`, `stop`, `clean`, `status`, `results`, `read`, `inbox`, `serve`, `update`, `login`, `ui`) keep working.
 
 ## Before you start
 
 - Dockingbird is installed. Check with `dockingbird --version`.
-- You know which license key this computer should use. It is in the purchase email.
+- You know which license key this computer should use. It is in your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/) (free for non-commercial personal usage).
 - `dockingbird license status` runs. It reads the license file on this computer and works offline.
 
 ## 1. The key is not taken
@@ -35,7 +34,7 @@ You run `dockingbird license activate` and paste the key. Two messages stop it b
 Check it, then: dockingbird license activate
 ```
 
-Copy the key again from the purchase email and run the command again.
+Copy the key again from your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/) and run the command again.
 
 ## 2. Seats are full
 
@@ -73,22 +72,17 @@ Run `dockingbird license activate` on that laptop only if you want it back on th
 
 Two other status lines have the same fix. `The license file here is another computer's.` appears when the file came from a different computer, and its next step is `Activate this one: dockingbird license activate`. `The license file here can't be read.` appears when the file is damaged, and its next step is `Activate it again: dockingbird license activate`.
 
-## 4. A trial already used
+## 4. Updating without an activation
 
-A trial starts with `dockingbird license trial`. It is allowed once per computer.
-
-```text
-This computer has had its trial already.
-Activate it with a key: dockingbird license activate
-```
-
-That is [LICENSE_TRIAL_USED](../troubleshooting.md#license_trial_used), exit 1. Activate with a key. A trial cannot install from the release index and cannot update. An index install on a trial computer meets [LICENSE_UPDATE_NEEDS_LICENSE](../troubleshooting.md#license_update_needs_license) at `dockingbird update`. It exits 1 and changes nothing.
+On a package-index install, `dockingbird update` uses this computer's activation download token to read the release index. Running `dockingbird update` before activating (or after deactivating) stops with [LICENSE_UPDATE_NEEDS_LICENSE](../troubleshooting.md#license_update_needs_license), exit 1, and changes nothing.
 
 ```text
 Updating Dockingbird needs this computer's license: its release index
 lets in only an activated computer. Nothing changed.
 Activate it: dockingbird license activate
 ```
+
+Run `dockingbird license activate` with your license key, then run `dockingbird update` again.
 
 ## 5. The term is over, or the license is revoked or suspended
 
@@ -139,7 +133,6 @@ The license program (`zeusfyi-license 0.1.6`) is a small file Dockingbird downlo
 | [LICENSE_SEATS_FULL](../troubleshooting.md#license_seats_full) | Free a computer with `--release ID` or from `dockingbird.zeus.fyi`. |
 | [LICENSE_ACTIVATION_RELEASED](../troubleshooting.md#license_activation_released) | Informs only, exit 0. |
 | [LICENSE_SHOWN](../troubleshooting.md#license_shown) | The state of the license, exit 0. |
-| [LICENSE_TRIAL_USED](../troubleshooting.md#license_trial_used) | Activate with a key. |
 | [LICENSE_UPDATE_NEEDS_LICENSE](../troubleshooting.md#license_update_needs_license) | Activate, then update. |
 | [LICENSE_NOTE](../troubleshooting.md#license_note) | The agent starts with a warning; read `dockingbird license status`. |
 | [LICENSE_AUTHORITY_UNAVAILABLE](../troubleshooting.md#license_authority_unavailable) | Get online. |

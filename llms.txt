@@ -10,11 +10,11 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Quickstart](docs/quickstart.md): The one-page path from a fresh computer to a first agent, a daily loop and a clean uninstall.
 - [Prerequisites](docs/getting-started/prerequisites.md): What a computer needs before Dockingbird installs, with one check for each item.
 - [Install](docs/getting-started/install.md): Install the dockingbird command from Zeusfyi's release index with a license key, and check that it runs.
-- [Activate](docs/getting-started/activate.md): Give this computer its seat with a license key, or start a trial, and read the result.
+- [Activate](docs/getting-started/activate.md): Give this computer its seat with a license key and read the result.
 - [First run](docs/getting-started/first-run.md): Make a repository ready with init, start the first agent, sign it in, and learn what the product prints at each point.
 - [Choose a topology](docs/getting-started/choose-a-topology.md): Pick one computer, two computers over ssh, a cloud VM or a team pool, and see which pages and examples each needs.
 - [Agent set-up prompt](docs/agent-setup-prompt.md): A block of plain text to paste into Claude Code or Codex so that it sets up Dockingbird on this computer with you.
-- [Frequently asked questions](docs/faq.md): Fourteen first-week questions, each answered in three lines with one link to the page that holds the detail.
+- [Frequently asked questions](docs/faq.md): Fifteen first-week questions, each answered in three lines with one link to the page that holds the detail.
 
 ## Concepts
 
@@ -48,7 +48,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Sign-in and API keys](docs/guides/sign-in-and-api-keys.md): Reuse the Claude, Codex and Antigravity logins already on your computer, sign in again or as someone else, use an API key or Google Cloud ADC, and sign out.
 - [Egress and what agents can reach](docs/guides/egress-and-network.md): Choose how far an agent reaches on the network, with four egress modes, an allowlist, and what a blocked host sees.
 - [Hosts](docs/guides/hosts.md): Add a second computer or a cloud VM as a host, read every agent on every host, attach to one, and read one Mac's load.
-- [Licensing](docs/guides/licensing.md): Activate a computer, read its status, list and free seats, move a seat to a new laptop, give a seat back, start a trial, and read each license message.
+- [Licensing](docs/guides/licensing.md): Activate a computer, read its status, list and free seats, move a seat to a new laptop, give a seat back, and read each license message.
 - [Updates](docs/guides/updates.md): Check for a new release, update with or without agents running, know which changes cannot be undone, pin a tool version, read homes on other versions, and move a fleet to a release.
 - [Start agents from your own Claude Code, Codex or Antigravity](docs/guides/mcp-server.md): Install dockingbird mcp into your own harness so it starts agents, messages them, reads their replies and saves their results through eleven tools.
 - [Clean and uninstall](docs/guides/clean-and-uninstall.md): Free disk, delete stopped agents, remove everything Dockingbird made, give the seat back and uninstall the tool.
@@ -109,7 +109,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Install fails](docs/troubleshooting/install-fails.md): Each way the install can stop, in the order you meet it, with what the screen shows and the fix.
 - [License refused](docs/troubleshooting/licence-refused.md): Each way a license command or a license check can stop you, in the order you meet it, with what the screen shows and the fix.
 - [First start stops](docs/troubleshooting/first-start-stops.md): Each place the first dockingbird claude can stop, in the order you meet it, with what the screen shows and the fix.
-- [Troubleshooting index: install, Docker, licensing and the command line](docs/troubleshooting/install.md): The 72 message ids about installing, Docker, the license and typing a command, each with when it appears.
+- [Troubleshooting index: install, Docker, licensing and the command line](docs/troubleshooting/install.md): The 74 message ids about installing, Docker, the license and typing a command, each with when it appears.
 - [Troubleshooting index: homes, checkouts and toolchains](docs/troubleshooting/homes.md): The 120 message ids about Dockingbird homes, your checkout and its branches, init, toolchains, project rules and trust, each with when it appears.
 - [Troubleshooting index: agents, status, sync and clean](docs/troubleshooting/agents.md): The 342 message ids about starting agents, their status, sync, stop and clean, each with when it appears.
 - [Troubleshooting index: the bus](docs/troubleshooting/bus.md): The 80 message ids about tasks on the bus: send, wait, the inbox, read, questions and results, each with when it appears.
@@ -149,8 +149,10 @@ These are the customer docs, one line per page in reading order. Search them fro
 
 - [Operator guide](docs/operator-guide.md): The long form of the Dockingbird docs, one section per topic, from install and sync to the fleet, configs, files and egress.
 - [Stable releases](docs/stable-notes/README.md): What a stable Dockingbird release is and where each promoted version's notes live.
+- [Stable release v0.15.71](docs/stable-notes/v0.15.71.md): Customer release notes for Dockingbird stable version v0.15.71.
 - [Stable release v0.15.60](docs/stable-notes/v0.15.60.md): Customer release notes for Dockingbird stable version v0.15.60.
 - [Next release, draft](docs/release-notes/next.md): The draft notes of the next Dockingbird release, written as its changes land.
+- [Dockingbird changes from v0.15.65 to v0.15.71](docs/release-notes/changes-v0.15.65-to-v0.15.71.md): One page of the customer-facing changes in each release from v0.15.65 to v0.15.71, newest first, covering dockingbird agy, structured waits, dockingbird docs and ask, Claude model-fallback suppression, bus_request job summaries, authenticated HTTPS GUI downloads, zeusfyi-license 0.1.6, and active license enforcement.
 - [Dockingbird changes from v0.15.29 to v0.15.64](docs/release-notes/changes-v0.15.29-to-v0.15.64.md): One page of the customer-facing changes in each release from v0.15.29 to v0.15.64, newest first, with the upgrade step of each release that needs one.
 - [Dockingbird changes from v0.7.0 to v0.15.28](docs/release-notes/changes-v0.7.0-to-v0.15.28.md): One page of the changes a customer sees in each release from v0.7.0 to v0.15.28, newest first, with the upgrade step of each release that needs one.
 - [Dockingbird v0.6.5](docs/release-notes/v0.6.5.md): The notes of release v0.6.5, which adds fleet hosts set, rename and forget and places a swarm in the pool's host order.

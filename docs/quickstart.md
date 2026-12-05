@@ -23,6 +23,8 @@ commands:
   - dockingbird inbox
   - dockingbird read
   - dockingbird search
+  - dockingbird docs
+  - dockingbird ask
   - dockingbird send
   - dockingbird results
   - dockingbird clean --all
@@ -46,11 +48,11 @@ You need all five of these. [Prerequisites](getting-started/prerequisites.md) gi
 - Docker Desktop, which includes the buildx plugin. Docker Engine on Linux needs the `docker-buildx-plugin` package.
 - [uv](https://docs.astral.sh/uv/). On a Mac, `brew install uv` installs it.
 - git at `/usr/bin/git`.
-- A license key from your purchase email, or no key and a trial.
+- A license key after you sign up with email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) (free for non-commercial personal usage).
 
 ## 1. Install
 
-Copy the key from your purchase email, then run this line on a Mac.
+Copy the key from your sign-up email (or your [account portal](https://dockingbird.zeus.fyi/account/)), then run this line on a Mac.
 It hands the key to uv as the index's password, so the key never reaches your shell history or a command line.
 
 ```bash
@@ -76,10 +78,10 @@ dockingbird license activate
 
 Dockingbird asks for the key and does not show it. `pbpaste | dockingbird license activate` also works.
 A key typed on the command line is refused with exit 2.
-No key? `dockingbird license trial` starts this computer's trial, but a trial cannot install from the index or update.
+Need a key? Sign up with your email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) — Dockingbird is free for non-commercial personal usage.
 
 One seat is one person, who may link up to three computers.
-[Activate](getting-started/activate.md) explains seats, the trial and the refusals.
+[Activate](getting-started/activate.md) explains seats and the refusals.
 
 Done when Dockingbird prints these two lines.
 
@@ -154,6 +156,7 @@ dockingbird stop
 - To undo an agent's commit, make a commit of your own with `git revert COMMIT`, then run `dockingbird sync`.
 - A one-shot works too: `dockingbird claude -p "Summarize the open TODOs"` prints only the answer.
 - `dockingbird login claude` signs in again, `dockingbird update` gets the latest versions, and `dockingbird clean` frees disk space.
+- `dockingbird docs "query"` searches Dockingbird's bundled docs offline, and `dockingbird ask "how do I ..."` answers natural-language questions grounded in those docs (citing paths and anchors). See [search the docs](search.md).
 - A second computer joins with `dockingbird fleet hosts set NAME --ssh DEST`, or with `--gcloud VM --zone ZONE --project PROJECT`. [Choose a topology](getting-started/choose-a-topology.md) compares the options.
 - `dockingbird ui --install` downloads the pinned `dockingbird-gui` (`0.1.26`) and its five legal/checksum files (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `dockingbird-gui-licences.json`, `SHA256SUMS`) over HTTPS from `https://license.zeus.fyi/gui/<version>/` using your activation's download token, SHA-256 verified, into `~/.local/share/dockingbird/bin/dockingbird-gui` and `~/.local/bin/dockingbird-gui` (`dockingbird update` keeps it current on macOS). `dockingbird ui` opens every agent in one window with your inbox beside it. See [the GUI](guides/gui.md).
 
@@ -204,7 +207,7 @@ To remove the command too: uv tool uninstall dockingbird
 - [`HOME_NOT_EMPTY`](troubleshooting.md#home_not_empty) appears when the folder Dockingbird would use holds files it did not make. Unset `DOCKINGBIRD_HOME` or point it at an empty folder.
 - [`COMPLETION_ALREADY`](troubleshooting.md#completion_already) appears when you install completion a second time. Nothing is wrong.
 - [`LICENSE_KEY_IN_ARGV`](troubleshooting.md#license_key_in_argv) appears when you type the key on the command line. Nothing ran, so run `dockingbird license activate` and paste the key.
-- [`LICENSE_TRIAL_USED`](troubleshooting.md#license_trial_used) appears when this computer already had its trial. Activate it with a key.
+- [`LICENSE_REFUSED`](troubleshooting.md#license_refused) appears when starting a new agent without an active license. Follow the printed next step (`activate`, `status --refresh`, or `update`).
 - [`INIT_NOT_A_CHECKOUT`](troubleshooting.md#init_not_a_checkout) appears when `init` runs outside a git repo. Run it in your repo.
 - [`INIT_INSIDE_HOME`](troubleshooting.md#init_inside_home) appears when `init` runs inside the Dockingbird home. Run it in your repo.
 - [`SIGNIN_NEEDED`](troubleshooting.md#signin_needed) appears when the tool has no sign-in. Run `dockingbird claude` again, or use an API key.

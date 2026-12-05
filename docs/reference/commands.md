@@ -137,7 +137,6 @@ Each `swarm` action changes this home's record only: no agent starts, stops or i
 | Command | Arguments | What it does | Exit | Guide |
 |---|---|---|---|---|
 | `license activate` | `[--label TEXT] [--accept-terms VERSION]` | takes one seat for this computer; the key is asked for without echo or piped in, never an argument | 0, 1, 2 | [licensing.md](../guides/licensing.md) |
-| `license trial` | `[--label TEXT] [--accept-terms VERSION]` | starts this computer's trial, one per computer | 0, 1, 2 | [licensing.md](../guides/licensing.md) |
 | `license status` | `[--refresh]` | shows the plan, the seats and the day the term ends; `--refresh` asks the license server first | 0, 1, 2 | [licensing.md](../guides/licensing.md) |
 | `license activations` | `[--release ID]` | lists the computers that hold a seat; `--release ID` frees one | 0, 1, 2 | [licensing.md](../guides/licensing.md) |
 | `license deactivate` | none | gives this computer's seat back | 0, 1, 2 | [licensing.md](../guides/licensing.md) |

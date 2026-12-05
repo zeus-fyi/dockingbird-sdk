@@ -1,6 +1,6 @@
 ---
 title: Frequently asked questions
-summary: Fourteen first-week questions, each answered in three lines with one link to the page that holds the detail.
+summary: Fifteen first-week questions, each answered in three lines with one link to the page that holds the detail.
 audience: first-day
 commands: []
 ---
@@ -9,7 +9,7 @@ commands: []
 
 # Frequently asked questions
 
-Fourteen questions, three lines each. The questions cover the prerequisites and the key, what the agent sees, sync, two agents on one branch, a shared key, the slow first start, a closed lid, Claude Code against Codex, support, a new laptop, a trial, offline use and the GUI. The last line of each answer is a link.
+Fifteen questions, three lines each. The questions cover the prerequisites and the key, what the agent sees, sync, two agents on one branch, a shared key, the slow first start, a closed lid, Claude Code against Codex and Antigravity, support, a new laptop, personal non-commercial use and sign-up, offline use, the GUI, and searching or asking the docs from the CLI. The last line of each answer is a link.
 
 ## What do I need: Mac or Linux, Docker, uv, git, disk?
 You need an Apple silicon Mac or arm64 Linux, Docker Desktop (Docker Engine with buildx on Linux), uv, and git at `/usr/bin/git`.
@@ -66,10 +66,10 @@ Free the old computer's seat with `dockingbird license deactivate`, or with `doc
 Then install Dockingbird on the new laptop and run `dockingbird license activate`.
 See [move your seat](../examples/move-your-seat/README.md).
 
-## Can I try it without a key?
-Yes. `dockingbird license trial` starts a trial on this computer with no key, once per computer.
-A trial cannot install from the release index and cannot update, so an install needs a key.
-See [start a trial](guides/licensing.md#start-a-trial).
+## Is Dockingbird free for personal use, and how do I get a key?
+Yes. Dockingbird is free for personal, non-commercial use — there is no time-limited trial needed.
+Sign up with your email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) (and manage your key at [dockingbird.zeus.fyi/account/](https://dockingbird.zeus.fyi/account/)) to get your license key, then install and run `dockingbird license activate`.
+See [install](getting-started/install.md).
 
 ## What happens when the computer is offline or the term ends?
 `dockingbird license status` reads a file on the computer and needs no network, and without a check-in the license keeps working for its lease.
@@ -80,3 +80,8 @@ See [offline behavior](guides/licensing.md#offline-behavior-and-day-counts).
 Yes. After `dockingbird license activate`, run `dockingbird ui --install` to download the pinned `dockingbird-gui` (`0.1.26`) and its legal/checksum files over HTTPS from `https://license.zeus.fyi/gui/<version>/` (SHA-256 verified), then `dockingbird ui` opens one window with a tab for each agent and your inbox beside them.
 It runs on Apple silicon Macs and arm64 Linux, and `dockingbird update` keeps it current automatically on macOS.
 See [the GUI](guides/gui.md).
+
+## How do I search the docs or ask a question from the CLI?
+Run `dockingbird docs "query"` to search Dockingbird's bundled documentation offline, or `dockingbird ask "how do I ..."` to synthesize a concise answer grounded in the bundled docs with path and anchor citations (`--offline` skips synthesis and prints the retrieved sections directly).
+Container agents on the bus get the same bundled index through the `bus_docs` MCP tool.
+See [search the docs](search.md).

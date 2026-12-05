@@ -30,7 +30,8 @@ The first words of each row name the question. Open the first page, then the oth
 
 | Question | Open first | Then |
 |---|---|---|
-| Install and licensing: the key, a seat, a trial | [install](docs/getting-started/install.md) | [activate](docs/getting-started/activate.md), [licensing](docs/guides/licensing.md), [install fails](docs/troubleshooting/install-fails.md) |
+| Install and licensing: sign up, the key, a seat | [install](docs/getting-started/install.md) | [activate](docs/getting-started/activate.md), [licensing](docs/guides/licensing.md), [install fails](docs/troubleshooting/install-fails.md) |
+| Search the docs and ask questions: `dockingbird docs`, `dockingbird ask`, `bus_docs` | [search the docs](docs/search.md) | [commands](docs/reference/commands.md), [agent tools](docs/reference/agent-tools.md) |
 | First run and the daily loop: init, the first start, status, sync, stop | [first run](docs/getting-started/first-run.md) | [daily loop](docs/guides/daily-loop.md), [sync model](docs/concepts/sync-model.md) |
 | Delegating a task: start, wait, inbox, read, send, results | [delegating tasks](docs/guides/delegating-tasks.md) | [delegate_and_wait.py](examples/tasks/delegate_and_wait.py) |
 | Connections: a GitHub repo, a folder, a database, an MCP server, a program, a browser | [connections](docs/guides/connections.md) | [databases](docs/guides/databases.md), [GitHub](docs/guides/github.md) |

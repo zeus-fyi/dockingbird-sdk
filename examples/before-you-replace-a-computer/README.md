@@ -20,7 +20,7 @@ This cookbook saves what you want from a computer you are about to replace, give
 
 - The old computer still runs Dockingbird. `dockingbird --version` prints a version.
 - You have a folder outside the Dockingbird home to save into. This cookbook uses `../save`. `dockingbird results --to` refuses a folder inside the home.
-- The new computer has Docker Desktop, uv and git, and you have the license key from your purchase email. See [install](../../docs/getting-started/install.md).
+- The new computer has Docker Desktop, uv and git, and you have your license key from your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/). See [install](../../docs/getting-started/install.md).
 
 ## 1. Take the agents' work and stop them
 

@@ -18,11 +18,16 @@ When Dockingbird is installed, run `dockingbird docs` or `dockingbird ask` from 
 ```bash
 dockingbird docs "trust"
 dockingbird ask "how do I mark a checkout untrusted?"
+dockingbird ask --offline how do I pass files to an agent
+dockingbird ask --provider claude "how does bus_wait filter messages"
 ```
 
-- **`dockingbird docs`** prints the full top matching section plus related matches (`--list` prints ranked summaries instead; global `dockingbird --json docs ...` prints structured JSON). `--top N` takes `1` to `20` (default `5`), `--audience` boosts sections for one reader, and `--section PATH#ANCHOR` prints one section directly. Pass `--` before a flag query (for example, `dockingbird docs -- --json`) so Dockingbird does not parse it as a CLI flag.
-- **`dockingbird ask`** retrieves matching sections from the bundled index (`--top N` takes `1` to `12`, default `6`) and synthesizes a grounded answer citing `path#anchor`. `--provider` accepts `auto` (default), `anthropic`, `openai`, `gemini`, `claude`, `codex`, or `agy`; `--offline` skips synthesis and prints the retrieved sections directly. Under `--provider auto`, missing or unavailable providers fall back to the offline documentation output cleanly; explicit `--provider <name>` fails cleanly with exit 1 instead of silently switching providers.
-- Container agents on the bus get the same bundled index through the `bus_docs` MCP tool (`query` or `section`, `audience`, `top`).
+- **`dockingbird docs`** prints the full top matching section plus related matches (`--list` prints ranked summaries instead; `--json` or global `dockingbird --json docs ...` prints structured JSON). `--top N` takes `1` to `20` (default `5`), `--audience NAME` boosts sections for one reader (`first-day`, `daily`, `integrator`, `team-admin`), and `--section PATH#ANCHOR` prints one section directly. Pass `--` before a flag query (for example, `dockingbird docs -- --json`) so Dockingbird does not parse it as a CLI flag.
+- **`dockingbird ask`** retrieves the top matching sections from the bundled documentation index (`--top N` takes `1` to `12`, default `6`) and synthesizes a concise answer citing `path#anchor`.
+  - **Provider selection (`--provider NAME`):** defaults to `auto`, which checks configured API key + model environment variables (`ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` + `ANTHROPIC_MODEL`, `OPENAI_API_KEY` + `OPENAI_MODEL`, or `GEMINI_API_KEY` / `GOOGLE_API_KEY` + `GEMINI_MODEL`, honoring `*_BASE_URL` and Claude settings), then falls back to a logged-in local CLI (`claude`, `codex`, or `agy` run in an isolated temp directory), and finally falls back cleanly to printing the grounded offline sections when no provider succeeds.
+  - **Explicit providers & overrides:** `--provider` accepts `auto`, `anthropic`, `openai`, `gemini`, `claude`, `codex`, or `agy`. Explicit `--provider <name>` fails cleanly with exit 1 instead of silently switching providers. `--model NAME` overrides the model and `--base-url URL` targets an HTTPS or loopback gateway URL (both require `--provider NAME`).
+  - **Offline & JSON modes:** `--offline` skips synthesis and prints the grounded sections directly with zero network calls; `--json` outputs structured JSON for scripts and agents.
+- **Container agents (`bus_docs`):** Container agents on the bus get the same bundled index through the read-only `bus_docs` MCP tool (`query` or `section`, `audience`, `top`, `include_text`), bounded to MCP response limits.
 
 ## Before you start (search/search.py from a clone)
 

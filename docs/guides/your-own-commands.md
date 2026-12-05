@@ -60,7 +60,7 @@ or add one: dockingbird config add PATH
    dockingbird config list
    ```
 
-   The step is done when a row names review with the source "this repo". Below the rows, the list names each config, key or command that cannot run, with its file and key and never a value. The top help screen lists the command after the everyday ones, with its summary and file.
+   The step is done when a row names review with the source "this repo". Below the rows, the list names each config, key or command that cannot run, with its file and key and never a value. On `dockingbird -h`, this repo's `.dockingbird/` commands appear in full in their own block with each command's summary and file, while globally added configs appear as one compact summary row (`N added commands (dockingbird config list)`). `dockingbird config list` always shows every repo and added command with its notices.
 
 3. Run the command. It takes every option of `start` except `--command`, among them `--terminal`, `--harness`, `--as`, `--new`, `--file` and `--task -`.
 

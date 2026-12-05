@@ -16,7 +16,7 @@ This cookbook gets a computer from a failed install to a working `dockingbird` w
 
 ## Before you start
 
-- Your license key is in the purchase email. The clipboard holds it on a Mac. Check with `pbpaste | wc -c`, which prints a number above zero.
+- Your license key from your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/) (free for non-commercial personal usage). The clipboard holds it on a Mac. Check with `pbpaste | wc -c`, which prints a number above zero.
 - uv is installed. Check with `uv --version`. On a Mac, `brew install uv` adds it.
 - git exists at `/usr/bin/git`. Check with `/usr/bin/git --version`.
 - Docker Desktop, or Docker Engine with buildx on Linux, is installed. Check with `docker buildx version`.
@@ -64,7 +64,7 @@ UV_INDEX_ZEUSFYI_USERNAME=license UV_INDEX_ZEUSFYI_PASSWORD="$UV_INDEX_ZEUSFYI_P
 unset UV_INDEX_ZEUSFYI_PASSWORD
 ```
 
-The step is done when uv exits 0. A wrong, truncated or revoked key makes the index answer with an HTTP 401, and uv installs nothing. Dockingbird is not on the computer yet, so uv prints that failure and no message id exists for it. Copy the key from the email again and repeat the step. A trial cannot install from the index.
+The step is done when uv exits 0. A wrong, truncated or revoked key makes the index answer with an HTTP 401, and uv installs nothing. Dockingbird is not on the computer yet, so uv prints that failure and no message id exists for it. Copy the key from your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/) again and repeat the step. The release index serves active license keys only.
 
 ## 4. Check the version
 
