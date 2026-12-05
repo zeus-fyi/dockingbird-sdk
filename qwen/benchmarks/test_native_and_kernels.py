@@ -21,6 +21,7 @@ import copy
 import gc
 import os
 import sys
+import tempfile
 import weakref
 from pathlib import Path
 
@@ -29,18 +30,21 @@ sys.path.insert(0, str(ROOT))
 
 import numpy as np  # noqa: E402
 import mlx.core as mx  # noqa: E402
-from mlx_lm.models.cache import CacheList, KVCache  # noqa: E402
+import mlx.nn as nn  # noqa: E402
+from mlx_lm.models.cache import ArraysCache, CacheList, KVCache, load_prompt_cache, save_prompt_cache  # noqa: E402
 
 from qwen4_mlx import _qwen4_native as nat  # noqa: E402
 from qwen4_mlx import fastqwen4 as F  # noqa: E402
-from qwen4_mlx import pcore_opt, speculative  # noqa: E402
+from qwen4_mlx import pcore_opt, prompt_checkpoints, speculative  # noqa: E402
 from qwen4_mlx.kernels import attn_kernel as AK  # noqa: E402
 from qwen4_mlx.kernels import detect_gpu_cores  # noqa: E402
+from qwen4_mlx.kernels import hcmix_kernel as HK  # noqa: E402
+from qwen4_mlx.kernels import moe_kernel as MK  # noqa: E402
 from qwen4_mlx.kernels import sample_kernel as SK  # noqa: E402
 
 
 def test_native_core() -> None:
-    print("[1/5] Native C++20 extension, P-core QoS, FastPromptLookup, and misuse guards...")
+    print("[1/7] Native C++20 extension, P-core QoS, FastPromptLookup (+draft_after_5), and misuse guards...")
     assert pcore_opt._NATIVE is nat, "_qwen4_native failed to load"
     assert pcore_opt.pin_pcores() == 0, "QOS_CLASS_USER_INTERACTIVE pinning failed"
 
@@ -50,6 +54,7 @@ def test_native_core() -> None:
     pl_nat = pcore_opt.FastPromptLookup(base_toks)
     pl_py = speculative.PromptLookup(base_toks)
     for t in rng.integers(0, 500, size=500, dtype=np.int32).tolist():
+        assert pl_nat.draft_after_5(t, 31) == pl_py.draft_after_5(t, 31), "draft_after_5 mismatch"
         pl_nat.append(t)
         pl_py.append(t)
         assert pl_nat.draft(15) == pl_py.draft(15), "FastPromptLookup draft mismatch"
@@ -125,7 +130,7 @@ def test_native_core() -> None:
 
 
 def test_kvtail_gc_and_deepcopy() -> None:
-    print("[2/5] Cycle-free native KVTail immediate refcount free (gc disabled!) & deepcopy...")
+    print("[2/7] Cycle-free native KVTail immediate refcount free (gc disabled!) & deepcopy...")
     assert gc.is_tracked(nat.KVTail(0, 0, None, None, None, None, None, None))
     gc.collect()
     mx.clear_cache()
@@ -163,7 +168,7 @@ def test_kvtail_gc_and_deepcopy() -> None:
 
 
 def test_neon_accept() -> None:
-    print("[3/5] Zero-copy PEP 3118 NEON+GCD neon_accept (confident P4, partial H3, seed M3, M4)...")
+    print("[3/7] Zero-copy PEP 3118 NEON+GCD neon_accept (confident P4, partial H3, seed M3, M4)...")
     V = 248320
     params_srv = dict(temp=1.0, top_p=0.95, min_p=0.0, min_tokens_to_keep=1, top_k=20)
 
@@ -200,7 +205,7 @@ def test_neon_accept() -> None:
 
 
 def test_sample_kernel() -> None:
-    print("[4/5] Pure-GPU 76-core sample_kernel (32-bit Exp(1) Gumbel-Max + atomic_outputs)...")
+    print("[4/7] Pure-GPU 76-core sample_kernel (32-bit Exp(1) Gumbel-Max + atomic_outputs)...")
     V = 248320
     onehot = np.full(V, -60.0, np.float16)
     onehot[4242] = 0.0
@@ -227,7 +232,7 @@ def test_sample_kernel() -> None:
 
 
 def test_attn_kernels() -> None:
-    print("[5/5] Capless deterministic qsa_topk + unaligned packed_half4 qsa_prefill_topk...")
+    print("[5/7] Capless deterministic qsa_topk + unaligned packed_half4 qsa_prefill_topk (stride 4 & 1)...")
     rng = np.random.default_rng(7)
 
     # Fast path determinism & ascending order (8,192 blocks)
@@ -280,6 +285,220 @@ def test_attn_kernels() -> None:
     assert np.array_equal(np.asarray(i_tie)[0], np.broadcast_to(expected_tie, (16, 512))), (
         "qsa_prefill_topk did not break ties deterministically by lowest block index"
     )
+
+    # v8 stride=1 (CompactIdxCache) exact equivalence against stride=4 (legacy KVCache)
+    iv_c = iv_rand[:, :, 3::4, :]
+    top_s4 = AK.qsa_topk(q_rand, iv_rand, 8192, 512, 4, idx_stride=4)
+    top_s1 = AK.qsa_topk(q_rand, iv_c, 8192, 512, 4, idx_stride=1)
+    q16 = mx.array(rng.normal(0, 0.2, (1, 4, 32, 128)).astype(np.float16))
+    nc16 = mx.full((1, 32), 8192, mx.int32)
+    _, p_s4 = AK.qsa_prefill_topk(q16, iv_rand, 8192, nc16, 512, 4, idx_stride=4)
+    _, p_s1 = AK.qsa_prefill_topk(q16, iv_c, 8192, nc16, 512, 4, idx_stride=1)
+    mx.eval(top_s4, top_s1, p_s4, p_s1)
+    assert np.array_equal(np.asarray(top_s4), np.asarray(top_s1)), "stride=1 qsa_topk mismatch"
+    assert np.array_equal(np.asarray(p_s4), np.asarray(p_s1)), "stride=1 qsa_prefill_topk mismatch"
+    print("  PASS")
+
+
+def test_v8_batched_kernels() -> None:
+    print("[6/7] v8 batched MoE (moe_batch_q6) & folded HCMIX (hc_mix_batch) parity across S=2,7,16,32...")
+    mx.random.seed(17)
+    E, H, D, k = 32, 512, 2048, 8
+
+    # Synthetic 6-bit routed + 8-bit shared MoE block
+    class _QWrap:
+        def __init__(self, w_f, bits, gs=64):
+            self.weight, self.scales, self.biases = mx.quantize(w_f, group_size=gs, bits=bits)
+            self.bits, self.group_size = bits, gs
+            self._deq = mx.dequantize(self.weight, self.scales, self.biases, group_size=gs, bits=bits).astype(mx.float16)
+
+    gu_f = mx.random.normal((E, 2 * H, D)).astype(mx.float16) * 0.04
+    dn_f = mx.random.normal((E, D, H)).astype(mx.float16) * 0.04
+    sgu_f = mx.random.normal((2 * H, D)).astype(mx.float16) * 0.04
+    sdn_f = mx.random.normal((D, H)).astype(mx.float16) * 0.04
+    rw_f = mx.random.normal((E + 1, D)).astype(mx.float16) * 0.1
+
+    class _FakeSW:
+        pass
+    class _FakeSE:
+        pass
+    class _FakeRouter:
+        pass
+    class _FakeMoE:
+        pass
+
+    sw, se, rtr, moe = _FakeSW(), _FakeSE(), _FakeRouter(), _FakeMoE()
+    sw.gate_proj, sw.down_proj, sw._hidden = _QWrap(gu_f, 6), _QWrap(dn_f, 6), H
+    se.gate_up_proj, se.down_proj = _QWrap(sgu_f, 8), _QWrap(sdn_f, 8)
+    rtr.weight = rw_f
+    moe.switch_mlp, moe.shared_expert, moe.router_fused, moe.top_k = sw, se, rtr, k
+    mx.eval(sw.gate_proj.weight, sw.down_proj.weight, se.gate_up_proj.weight, se.down_proj.weight, rw_f)
+
+    def ref_moe(x):
+        S = x.shape[1]
+        x2 = x.reshape(S, D)
+        lg_all = x2.astype(mx.float32) @ rw_f.astype(mx.float32).T
+        lg, sg = lg_all[:, :-1], lg_all[:, -1:]
+        idx = mx.argpartition(-lg, k - 1, axis=-1)[:, :k]
+        wt = mx.softmax(mx.take_along_axis(lg, idx, axis=-1), axis=-1)
+        outs = []
+        for t in range(S):
+            xt = x2[t : t + 1]
+            acc = mx.zeros((1, D), mx.float32)
+            for s in range(k):
+                e = int(idx[t, s].item())
+                gu = xt @ sw.gate_proj._deq[e].T
+                a = nn.silu(gu[:, :H]) * gu[:, H:]
+                acc = acc + (a @ sw.down_proj._deq[e].T).astype(mx.float32) * wt[t, s]
+            sgu = xt @ se.gate_up_proj._deq.T
+            sa = nn.silu(sgu[:, :H]) * sgu[:, H:]
+            sd = (sa @ se.down_proj._deq.T).astype(mx.float32) * mx.sigmoid(sg[t, 0])
+            outs.append((acc + sd).astype(mx.float16))
+        return mx.concatenate(outs, axis=0)[None]
+
+    for S in (2, 7, 16, 32):
+        assert MK.supported_batch_q6(moe, S)
+        x = mx.random.normal((1, S, D)).astype(mx.float16) * 0.5
+        out_k = MK.moe_batch_q6(moe, x)
+        out_r = ref_moe(x)
+        mx.eval(out_k, out_r)
+        err = float(mx.abs(out_k - out_r).max().item())
+        assert err < 0.01, f"moe_batch_q6 S={S} max_abs={err}"
+
+    # Synthetic GatedResidual (hc=4, d=2048, lowrank=256, 8-bit) + hc_mix_batch parity
+    from mlx_lm.models.qwen4_exp import layers as QL
+
+    class _FakeArgs:
+        hc_count = 4
+        hidden_size = 2048
+        hc_lowrank = 256
+        rms_norm_eps = 1e-6
+
+    gr = QL.GatedResidual(_FakeArgs(), use_combine=True)
+    # Quantize down & up to 8-bit fp16 and convert norms to fp16
+    gr.input_mix_weight_down = nn.QuantizedLinear.from_linear(gr.input_mix_weight_down, group_size=64, bits=8)
+    gr.input_mix_weight_up = nn.QuantizedLinear.from_linear(gr.input_mix_weight_up, group_size=64, bits=8)
+    for qm in (gr.input_mix_weight_down, gr.input_mix_weight_up):
+        qm.scales = qm.scales.astype(mx.float16)
+        qm.biases = qm.biases.astype(mx.float16)
+    gr.hc_norm.weight = mx.ones((4 * 2048,), mx.float16)
+    mx.eval(gr.parameters())
+
+    def ref_gr(h_in, xi=None, ij=None):
+        h0 = F._fused_inject(h_in, xi, ij) if xi is not None else h_in
+        normed = gr.hc_norm(h0)
+        dn = gr.input_mix_weight_down(normed)
+        inv = mx.array(0.25, mx.float16)
+        w = nn.silu(dn[..., :256] * inv)
+        inj_o = 2.0 * mx.sigmoid(dn[..., 256:] * inv)
+        up = gr.input_mix_weight_up(w)
+        n4 = normed.reshape(1, -1, 4, 2048)
+        u4 = up.reshape(1, -1, 4, 2048)
+        mix = (mx.sigmoid(u4) * n4).mean(axis=-2)
+        return (mix, inj_o, h0) if xi is not None else (mix, inj_o)
+
+    h_test = mx.random.normal((1, 16, 4 * 2048)).astype(mx.float16) * 0.5
+    xi_test = mx.random.normal((1, 16, 2048)).astype(mx.float16) * 0.3
+    ij_test = mx.random.uniform(0.0, 2.0, (1, 16, 4)).astype(mx.float16)
+    rm0, ri0 = ref_gr(h_test)
+    rm1, ri1, rh1 = ref_gr(h_test, xi_test, ij_test)
+    mx.eval(rm0, ri0, rm1, ri1, rh1)
+
+    assert HK.reorder_up_weights(gr) and HK.supported_batch(gr)
+    mx.eval(gr.parameters())
+    km0, ki0 = HK.hc_mix_batch(gr, h_test)
+    km1, ki1, kh1 = HK.hc_mix_batch(gr, h_test, xi_test, ij_test)
+    mx.eval(km0, ki0, km1, ki1, kh1)
+    assert float(mx.abs(km0 - rm0).max().item()) < 0.005
+    assert float(mx.abs(ki0 - ri0).max().item()) < 0.005
+    assert float(mx.abs(km1 - rm1).max().item()) < 0.005
+    assert float(mx.abs(ki1 - ri1).max().item()) < 0.005
+    assert float(mx.abs(kh1 - rh1).max().item()) < 0.002  # single-rounding fp16 FMA vs mul+add
+    print("  PASS")
+
+
+def test_compact_idx_and_smart_lru() -> None:
+    print("[7/7] CompactIdxCache (save/load/deepcopy/trim/8x RAM/KVTail) & Smart Hybrid LRUPromptCache...")
+    import mlx_lm.server as srv
+
+    class _MockIndexer:
+        def __init__(self):
+            self.k_layernorm = nn.RMSNorm(128, eps=1e-6)
+            self.k_layernorm.weight = mx.ones((128,), mx.float16)
+            self.rope = nn.RoPE(64, base=10000000.0)
+            self.block_rope = nn.RoPE(64, base=10000000.0, scale=4)
+
+    idxr = _MockIndexer()
+    mx.random.seed(99)
+    raw_all = mx.random.normal((1, 4120, 128)).astype(mx.float16)
+
+    # Incremental non-block-aligned prefills (2047 + 2052 + 21 = 4120) vs single shot
+    c1 = F.CompactIdxCache(4)
+    c2 = F.CompactIdxCache(4)
+    c1.update_from_prefill(raw_all[:, :2047], idxr)
+    c1.update_from_prefill(raw_all[:, 2047:4099], idxr)
+    c1.update_from_prefill(raw_all[:, 4099:4120], idxr)
+    c2.update_from_prefill(raw_all, idxr)
+    mx.eval(c1.values, c2.values)
+    nb = 4120 // 4
+    assert c1.offset == 4120 and c2.offset == 4120
+    assert float(mx.abs(c1.values[..., :nb, :] - c2.values[..., :nb, :]).max().item()) == 0.0
+
+    # Verify save_prompt_cache / load_prompt_cache + deepcopy + trim(7) + error on invalid deep unaligned trim
+    cl = CacheList(KVCache(), c1)
+    with tempfile.TemporaryDirectory() as td:
+        sf = os.path.join(td, "compact_idx.safetensors")
+        save_prompt_cache(sf, [cl])
+        loaded = load_prompt_cache(sf)
+        assert isinstance(loaded[0][1], F.CompactIdxCache)
+        assert loaded[0][1].offset == 4120
+        assert float(mx.abs(loaded[0][1].values[..., :nb, :] - c2.values[..., :nb, :]).max().item()) == 0.0
+        loaded[0][1].trim(7)
+        assert loaded[0][1].offset == 4113
+        try:
+            loaded[0][1].trim(100)  # unaligned trim beyond retained raw window must raise ValueError
+            raise AssertionError("unaligned deep trim did not raise ValueError")
+        except ValueError:
+            pass
+
+    # Verify 8x memory reduction at 256K blocks (65,536 blocks)
+    c256 = F.CompactIdxCache(4)
+    c256.keys = mx.zeros((1, 1, 128, 128), mx.float16)
+    c256.values = mx.zeros((1, 1, 65536, 128), mx.float16)
+    c256.offset = 262144
+    leg_bytes = 2 * 262144 * 128 * 2
+    assert leg_bytes / c256.nbytes > 7.9, f"Expected ~8x smaller, got {leg_bytes / c256.nbytes:.2f}x"
+
+    # Verify Smart Hybrid LRUPromptCache compaction & superseded-prefix eviction
+    lru = srv.LRUPromptCache(max_size=10)
+    def mk_cache(tok_len, pad=4096):
+        kv = KVCache()
+        kv.keys = mx.zeros((1, 2, tok_len + pad, 256), mx.float16)
+        kv.values = mx.zeros((1, 2, tok_len + pad, 256), mx.float16)
+        kv.offset = tok_len
+        ix = F.CompactIdxCache(4)
+        ix.keys = mx.zeros((1, 1, 128, 128), mx.float16)
+        ix._raw_len = 64
+        ix.values = mx.zeros((1, 1, tok_len // 4 + pad // 4, 128), mx.float16)
+        ix.offset = tok_len
+        ac = ArraysCache(2)
+        ac[0] = mx.zeros((1, 3, 64), mx.float16)
+        ac[1] = mx.zeros((1, 32, 128, 128), mx.float32)
+        return [CacheList(kv, ix), ac]
+
+    sys_t = list(range(1, 513))
+    c_sys = prompt_checkpoints.compact_cache(mk_cache(512), copy_cache=False)
+    assert c_sys[0][0].keys.shape[2] == 512 and c_sys[0][1].values.shape[2] == 128
+    lru.insert_cache("m", sys_t, c_sys, cache_type="system")
+    u1 = sys_t + list(range(1000, 1200))
+    lru.insert_cache("m", u1, prompt_checkpoints.compact_cache(mk_cache(len(u1)), copy_cache=False), cache_type="user")
+    a1 = u1 + [99999, 99998]
+    lru.insert_cache("m", a1, prompt_checkpoints.compact_cache(mk_cache(len(a1)), copy_cache=False), cache_type="assistant")
+    u2 = u1 + list(range(2000, 2200))
+    freed = prompt_checkpoints._evict_superseded_hybrid_prefixes(lru, "m", u2)
+    lru.insert_cache("m", u2, prompt_checkpoints.compact_cache(mk_cache(len(u2)), copy_cache=False), cache_type="user")
+    st = lru.stats_by_type()
+    assert freed > 0 and st["system"]["n_sequences"] == 1 and st["user"]["n_sequences"] == 1 and st["assistant"]["n_sequences"] == 0
     print("  PASS")
 
 
@@ -290,7 +509,9 @@ def main() -> None:
     test_neon_accept()
     test_sample_kernel()
     test_attn_kernels()
-    print("ALL STANDALONE APPLE SILICON MLX + C++20 TESTS PASSED!")
+    test_v8_batched_kernels()
+    test_compact_idx_and_smart_lru()
+    print("ALL 7 STANDALONE APPLE SILICON MLX + C++20 TESTS PASSED!")
 
 
 if __name__ == "__main__":

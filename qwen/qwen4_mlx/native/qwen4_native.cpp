@@ -60,10 +60,16 @@ struct Interns {
     PyObject* s_update_and_fetch = nullptr;
     PyObject* s_kw_idx_vals_tail = nullptr;
     PyObject* s_kw_base_blocks = nullptr;
+    PyObject* s_kw_idx_stride = nullptr;
     PyObject* s_kw_keys_tail = nullptr;
     PyObject* s_kw_values_tail = nullptr;
     PyObject* s_kw_base_len = nullptr;
+    PyObject* s_compact_idx = nullptr;
+    PyObject* s_step_s1 = nullptr;
+    PyObject* py_one = nullptr;
     PyObject* kwnames_qsa = nullptr;
+    PyObject* kwnames_qsa_s = nullptr;
+    PyObject* kwnames_qsa_tail_s = nullptr;
     PyObject* kwnames_flash = nullptr;
     PyObject* slice_1[256] = {};
     PyObject* slice_4[256] = {};
@@ -82,10 +88,16 @@ struct Interns {
         if (!(s_update_and_fetch = mk("update_and_fetch"))) return false;
         if (!(s_kw_idx_vals_tail = mk("idx_vals_tail"))) return false;
         if (!(s_kw_base_blocks = mk("base_blocks"))) return false;
+        if (!(s_kw_idx_stride = mk("idx_stride"))) return false;
         if (!(s_kw_keys_tail = mk("keys_tail"))) return false;
         if (!(s_kw_values_tail = mk("values_tail"))) return false;
         if (!(s_kw_base_len = mk("base_len"))) return false;
+        if (!(s_compact_idx = mk("_is_compact_idx"))) return false;
+        if (!(s_step_s1 = mk("step_s1"))) return false;
+        if (!(py_one = PyLong_FromLong(1))) return false;
         if (!(kwnames_qsa = PyTuple_Pack(2, s_kw_idx_vals_tail, s_kw_base_blocks))) return false;
+        if (!(kwnames_qsa_s = PyTuple_Pack(1, s_kw_idx_stride))) return false;
+        if (!(kwnames_qsa_tail_s = PyTuple_Pack(3, s_kw_idx_vals_tail, s_kw_base_blocks, s_kw_idx_stride))) return false;
         if (!(kwnames_flash = PyTuple_Pack(3, s_kw_keys_tail, s_kw_values_tail, s_kw_base_len))) return false;
 
         PyRef slice_all(PySlice_New(Py_None, Py_None, Py_None));
@@ -186,7 +198,7 @@ static int seeded_rng_init(SeededRngObj* self, PyObject* args, PyObject* /*kwds*
 
 static PyTypeObject SeededRngType = {
     PyVarObject_HEAD_INIT(nullptr, 0)
-    .tp_name = "qwen4_mlx._qwen4_native.SeededRng",
+    .tp_name = "_qwen4_native.SeededRng",
     .tp_basicsize = sizeof(SeededRngObj),
     .tp_flags = Py_TPFLAGS_DEFAULT,
     .tp_doc = "Lightweight native xoroshiro128+ PRNG seeded from mx.random for reproducible verify.",
@@ -450,15 +462,57 @@ static PyObject* pl_draft(FastPromptLookupObj* self, PyObject* const* args, Py_s
     return out;
 }
 
+static PyObject* pl_draft_after_5(FastPromptLookupObj* self, PyObject* const* args, Py_ssize_t nargs) {
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "draft_after_5() takes exactly 2 arguments (tok, k)");
+        return nullptr;
+    }
+    long tok = PyLong_AsLong(args[0]);
+    if (tok == -1 && PyErr_Occurred()) return nullptr;
+    long k = PyLong_AsLong(args[1]);
+    if (k == -1 && PyErr_Occurred()) return nullptr;
+    const int32_t n = self->n;
+    if (n < 4 || k <= 0) return PyList_New(0);
+
+    const int32_t* h = self->h;
+    int32_t a = h[n - 4], b = h[n - 3], cc = h[n - 2], d = h[n - 1], e = static_cast<int32_t>(tok);
+    uint64_t hv = hash5(a, b, cc, d, e);
+    uint32_t tag = static_cast<uint32_t>(hv >> 32) | 1u;
+    uint32_t s = static_cast<uint32_t>(hv) & HT_MASK;
+    int32_t c = -1;
+    while (self->vals5[s] >= 0) {
+        if (self->tags5[s] == tag) {
+            int32_t p = self->vals5[s];
+            if (h[p - 5] == a && h[p - 4] == b && h[p - 3] == cc && h[p - 2] == d && h[p - 1] == e) {
+                c = p;
+                break;
+            }
+        }
+        s = (s + 1u) & HT_MASK;
+    }
+    if (c < 0 || c >= n) return PyList_New(0);
+    int32_t end = (c + k < n) ? static_cast<int32_t>(c + k) : n;
+    int32_t len = end - c;
+    PyObject* out = PyList_New(len);
+    if (!out) return nullptr;
+    for (int32_t i = 0; i < len; ++i) {
+        PyObject* num = PyLong_FromLong(h[c + i]);
+        if (!num) { Py_DECREF(out); return nullptr; }
+        PyList_SET_ITEM(out, i, num);
+    }
+    return out;
+}
+
 static PyMethodDef pl_methods[] = {
     {"append", as_pycfunc(pl_append), METH_FASTCALL, "Append token to L2 n-gram table."},
     {"draft", as_pycfunc(pl_draft), METH_FASTCALL, "Draft up to k continuation tokens."},
+    {"draft_after_5", as_pycfunc(pl_draft_after_5), METH_FASTCALL, "Draft up to k tokens following 5-gram (h[-4:], tok) without mutating history."},
     {nullptr, nullptr, 0, nullptr},
 };
 
 static PyTypeObject FastPromptLookupType = {
     PyVarObject_HEAD_INIT(nullptr, 0)
-    .tp_name = "qwen4_mlx._qwen4_native.FastPromptLookup",
+    .tp_name = "_qwen4_native.FastPromptLookup",
     .tp_basicsize = sizeof(FastPromptLookupObj),
     .tp_dealloc = reinterpret_cast<destructor>(pl_dealloc),
     .tp_flags = Py_TPFLAGS_DEFAULT,
@@ -949,6 +1003,7 @@ struct KVTailObj {
     PyObject_HEAD
     Py_ssize_t base_len;
     Py_ssize_t length;
+    int compact_idx;
     PyObject* kv_k;
     PyObject* kv_v;
     PyObject* idx_k;
@@ -986,9 +1041,11 @@ static void kvtail_dealloc(KVTailObj* self) {
 static int kvtail_init(KVTailObj* self, PyObject* args, PyObject* /*kwds*/) {
     Py_ssize_t bl, len;
     PyObject *kk, *kv, *ik, *iv, *kc, *ic;
-    if (!PyArg_ParseTuple(args, "nnOOOOOO", &bl, &len, &kk, &kv, &ik, &iv, &kc, &ic)) return -1;
+    int compact_idx = 0;
+    if (!PyArg_ParseTuple(args, "nnOOOOOO|i", &bl, &len, &kk, &kv, &ik, &iv, &kc, &ic, &compact_idx)) return -1;
     self->base_len = bl;
     self->length = len;
+    self->compact_idx = compact_idx ? 1 : 0;
     Py_XSETREF(self->kv_k, Py_XNewRef(kk));
     Py_XSETREF(self->kv_v, Py_XNewRef(kv));
     Py_XSETREF(self->idx_k, Py_XNewRef(ik));
@@ -1001,6 +1058,7 @@ static int kvtail_init(KVTailObj* self, PyObject* args, PyObject* /*kwds*/) {
 static PyMemberDef kvtail_members[] = {
     {"base_len", T_PYSSIZET, offsetof(KVTailObj, base_len), 0, nullptr},
     {"length", T_PYSSIZET, offsetof(KVTailObj, length), 0, nullptr},
+    {"compact_idx", T_INT, offsetof(KVTailObj, compact_idx), 0, nullptr},
     {"kv_k", T_OBJECT_EX, offsetof(KVTailObj, kv_k), 0, nullptr},
     {"kv_v", T_OBJECT_EX, offsetof(KVTailObj, kv_v), 0, nullptr},
     {"idx_k", T_OBJECT_EX, offsetof(KVTailObj, idx_k), 0, nullptr},
@@ -1012,11 +1070,11 @@ static PyMemberDef kvtail_members[] = {
 
 static PyObject* kvtail_reduce(KVTailObj* self, PyObject* /*args*/) {
     return Py_BuildValue(
-        "(O(nnOOOOOO))",
+        "(O(nnOOOOOOi))",
         reinterpret_cast<PyObject*>(Py_TYPE(self)),
         self->base_len, self->length,
         self->kv_k, self->kv_v, self->idx_k, self->idx_v,
-        self->kv_cache, self->idx_cache
+        self->kv_cache, self->idx_cache, self->compact_idx
     );
 }
 
@@ -1027,7 +1085,7 @@ static PyMethodDef kvtail_methods[] = {
 
 static PyTypeObject KVTailType = {
     PyVarObject_HEAD_INIT(nullptr, 0)
-    .tp_name = "qwen4_mlx._qwen4_native.KVTail",
+    .tp_name = "_qwen4_native.KVTail",
     .tp_basicsize = sizeof(KVTailObj),
     .tp_dealloc = reinterpret_cast<destructor>(kvtail_dealloc),
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
@@ -1576,7 +1634,8 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
                     PyObject* pb_args[2] = {w4.p, off_blk.p};
                     PyRef pb(PyObject_Vectorcall(sl.pool_block, pb_args, 2, nullptr));
                     if (!pb) return nullptr;
-                    if (PyObject_SetItem(tail->idx_v, sl1, pb.p) < 0) return nullptr;
+                    PyObject* iv_sl = tail->compact_idx ? G.slice_1[pos / sl.R] : sl1;
+                    if (PyObject_SetItem(tail->idx_v, iv_sl, pb.p) < 0) return nullptr;
                 }
 
                 PyRef idx_vals(PyObject_GetAttr(idx_cache, G.s_values));
@@ -1586,9 +1645,10 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
 
                 PyRef nb_py(PyLong_FromSsize_t(kv_len / sl.R));
                 PyRef bb_py(PyLong_FromSsize_t(tail->base_len / sl.R));
-                PyObject* top_args[7] = {iq, idx_vals.p, nb_py.p, sl.py_block_topk, sl.py_R,
-                                         tail->idx_v, bb_py.p};
-                PyRef top(PyObject_Vectorcall(self->qsa_topk, top_args, 5, G.kwnames_qsa));
+                PyObject* stride_py = tail->compact_idx ? G.py_one : sl.py_R;
+                PyObject* top_args[8] = {iq, idx_vals.p, nb_py.p, sl.py_block_topk, sl.py_R,
+                                         tail->idx_v, bb_py.p, stride_py};
+                PyRef top(PyObject_Vectorcall(self->qsa_topk, top_args, 5, G.kwnames_qsa_tail_s));
                 if (!top) return nullptr;
 
                 PyRef bl_py(PyLong_FromSsize_t(tail->base_len));
@@ -1599,14 +1659,25 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
             } else {
                 // Short-context path (kv_len < 4096)
                 PyRef kv_uf(PyObject_GetAttr(kv_cache, G.s_update_and_fetch));
-                PyRef ix_uf(PyObject_GetAttr(idx_cache, G.s_update_and_fetch));
-                if (!kv_uf || !ix_uf) return nullptr;
+                if (!kv_uf) return nullptr;
                 PyObject* kv_a[2] = {k, v};
                 PyRef r1(PyObject_Vectorcall(kv_uf.p, kv_a, 2, nullptr));
                 if (!r1) return nullptr;
-                PyObject* ix_a[2] = {raw_k, raw_k};
-                PyRef r2(PyObject_Vectorcall(ix_uf.p, ix_a, 2, nullptr));
-                if (!r2) return nullptr;
+
+                bool is_compact = has_any_attr(idx_cache, G.s_compact_idx);
+                if (is_compact) {
+                    PyRef step_fn(PyObject_GetAttr(idx_cache, G.s_step_s1));
+                    if (!step_fn) return nullptr;
+                    PyObject* st_a[3] = {raw_k, sl.pool_block, need_blk ? off_blk.p : Py_None};
+                    PyRef r2(PyObject_Vectorcall(step_fn.p, st_a, 3, nullptr));
+                    if (!r2) return nullptr;
+                } else {
+                    PyRef ix_uf(PyObject_GetAttr(idx_cache, G.s_update_and_fetch));
+                    if (!ix_uf) return nullptr;
+                    PyObject* ix_a[2] = {raw_k, raw_k};
+                    PyRef r2(PyObject_Vectorcall(ix_uf.p, ix_a, 2, nullptr));
+                    if (!r2) return nullptr;
+                }
 
                 PyRef idx_keys(PyObject_GetAttr(idx_cache, G.s_keys));
                 PyRef idx_vals(PyObject_GetAttr(idx_cache, G.s_values));
@@ -1614,7 +1685,7 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
                 PyRef kv_vals(PyObject_GetAttr(kv_cache, G.s_values));
                 if (!idx_keys || !idx_vals || !kv_keys || !kv_vals) return nullptr;
 
-                if (need_blk) {
+                if (!is_compact && need_blk) {
                     PyRef a4(PyLong_FromSsize_t(n_new - 4));
                     PyRef b4(PyLong_FromSsize_t(n_new));
                     PyRef a1(PyLong_FromSsize_t(n_new - 1));
@@ -1635,14 +1706,17 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
                 PyRef kv_len_py(PyLong_FromSsize_t(kv_len));
                 if (kv_len > sl.token_budget && sl.sparse_attention) {
                     PyRef nb_py(PyLong_FromSsize_t(kv_len / sl.R));
-                    PyObject* top_args[5] = {iq, idx_vals.p, nb_py.p, sl.py_block_topk, sl.py_R};
-                    PyRef top(PyObject_Vectorcall(self->qsa_topk, top_args, 5, nullptr));
+                    PyObject* stride_py = is_compact ? G.py_one : sl.py_R;
+                    PyObject* top_args[6] = {iq, idx_vals.p, nb_py.p, sl.py_block_topk, sl.py_R, stride_py};
+                    PyRef top(PyObject_Vectorcall(self->qsa_topk, top_args, 5, G.kwnames_qsa_s));
                     if (!top) return nullptr;
                     PyObject* fl_args[7] = {q, kv_keys.p, kv_vals.p, gate, top.p, kv_len_py.p, sl.py_R};
                     gated.reset(PyObject_Vectorcall(self->indexed_flash_decode, fl_args, 7, nullptr));
                     if (!gated) return nullptr;
                 } else {
-                    PyRef deps(PyTuple_Pack(2, idx_keys.p, idx_vals.p));
+                    PyRef deps(idx_vals.p != Py_None
+                               ? PyTuple_Pack(2, idx_keys.p, idx_vals.p)
+                               : PyTuple_Pack(1, idx_keys.p));
                     PyObject* dep_args[2] = {kv_keys.p, deps.p};
                     kv_keys.reset(PyObject_Vectorcall(self->mx_depends, dep_args, 2, nullptr));
                     if (!kv_keys) return nullptr;
@@ -1674,7 +1748,7 @@ static PyMethodDef runner_methods[] = {
 
 static PyTypeObject DecodeRunnerType = {
     PyVarObject_HEAD_INIT(nullptr, 0)
-    .tp_name = "qwen4_mlx._qwen4_native.DecodeRunner",
+    .tp_name = "_qwen4_native.DecodeRunner",
     .tp_basicsize = sizeof(DecodeRunnerObj),
     .tp_dealloc = reinterpret_cast<destructor>(runner_dealloc),
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,

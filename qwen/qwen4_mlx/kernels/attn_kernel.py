@@ -39,10 +39,11 @@ _SRC_SCORE = r"""
     int n_blocks = meta[0];
     int base_blocks = meta[1];
     if (b >= n_blocks) return;
-    // Block b lives at row (b * R + R - 1) of idx_vals [cap, 128] or idx_vals_tail [tcap, 128]
+    // Block b lives at row (b * STRIDE + STRIDE - 1) of idx_vals [cap, 128] or idx_vals_tail [tcap, 128]
+    // (STRIDE=1 for CompactIdxCache contiguous blocks; STRIDE=R for legacy KVCache).
     const device half4* kb4 = (b < base_blocks)
-        ? (const device half4*)(idx_vals + (size_t)(b * R + (R - 1)) * 128)
-        : (const device half4*)(idx_vals_tail + (size_t)((b - base_blocks) * R + (R - 1)) * 128);
+        ? (const device half4*)(idx_vals + (size_t)(b * STRIDE + (STRIDE - 1)) * 128)
+        : (const device half4*)(idx_vals_tail + (size_t)((b - base_blocks) * STRIDE + (STRIDE - 1)) * 128);
     float4 k0 = float4(kb4[hl * 2 + 0]);
     float4 k1 = float4(kb4[hl * 2 + 1]);
     int off = hl * 8;
@@ -288,8 +289,8 @@ _SRC_RK1 = r"""
     int hsg = (int)(sg * 2 + half_id);
     for (int b = b0 + hsg; b < b1; b += 16) {
         const device half4* kb4 = (b < base_blocks)
-            ? (const device half4*)(idx_vals + (size_t)(b * R + (R - 1)) * 128)
-            : (const device half4*)(idx_vals_tail + (size_t)((b - base_blocks) * R + (R - 1)) * 128);
+            ? (const device half4*)(idx_vals + (size_t)(b * STRIDE + (STRIDE - 1)) * 128)
+            : (const device half4*)(idx_vals_tail + (size_t)((b - base_blocks) * STRIDE + (STRIDE - 1)) * 128);
         float4 k0 = float4(kb4[hl * 2 + 0]);
         float4 k1 = float4(kb4[hl * 2 + 1]);
         int off = hl * 8;
@@ -510,20 +511,24 @@ _k_rk4 = mx.fast.metal_kernel(name="qsa_rk4", input_names=["top512_in", "tie_sc"
                               output_names=["top512"], source=_SRC_RK4, header="#include <metal_atomic>\nusing namespace metal;\n")
 
 def qsa_topk(iq: mx.array, idx_vals: mx.array, n_blocks: int, k: int = 512, compress_ratio: int = 4,
-             *, idx_vals_tail: mx.array | None = None, base_blocks: int | None = None) -> mx.array:
-    """Return the exact top-k block indices [k] int32 for QSA decode."""
+             *, idx_vals_tail: mx.array | None = None, base_blocks: int | None = None,
+             idx_stride: int | None = None) -> mx.array:
+    """Return the exact top-k block indices [k] int32 for QSA decode.
+    `idx_stride=1` for CompactIdxCache (contiguous block keys); defaults to `compress_ratio`."""
+    stride = compress_ratio if idx_stride is None else int(idx_stride)
     bb = n_blocks if (idx_vals_tail is None or base_blocks is None) else base_blocks
     iv_f = idx_vals.reshape(-1)
     vt = iv_f if idx_vals_tail is None else idx_vals_tail.reshape(-1)
     if n_blocks < 4096 or k != 512:
-        scores = qsa_score(iq, idx_vals, n_blocks, compress_ratio, idx_vals_tail=idx_vals_tail, base_blocks=bb)
+        scores = qsa_score(iq, idx_vals, n_blocks, compress_ratio,
+                           idx_vals_tail=idx_vals_tail, base_blocks=bb, idx_stride=stride)
         return mx.argpartition(-scores, k - 1)[:k]
     ntg = _DEFAULT_NTG  # Default 76 = 1 TG per M2 Ultra GPU core (2x on 38-core Max, 4x on 19-core Pro)
     chunk = (((n_blocks + ntg - 1) // ntg) + 15) & ~15
     meta = mx.array([n_blocks, chunk, bb], mx.int32)
     scores, tg_hist = _k_rk1(
         inputs=[iq.reshape(-1), iv_f, vt, meta],
-        template=[("R", compress_ratio)],
+        template=[("STRIDE", stride)],
         grid=(ntg * 256, 1, 1), threadgroup=(256, 1, 1),
         output_shapes=[(n_blocks,), (ntg * 1024,)], output_dtypes=[mx.float32, mx.uint32])
     info, pgt, peq = _k_rk2(
@@ -542,8 +547,10 @@ def qsa_topk(iq: mx.array, idx_vals: mx.array, n_blocks: int, k: int = 512, comp
 
 
 def qsa_score(iq: mx.array, idx_vals: mx.array, n_blocks: int, compress_ratio: int = 4,
-              *, idx_vals_tail: mx.array | None = None, base_blocks: int | None = None) -> mx.array:
+              *, idx_vals_tail: mx.array | None = None, base_blocks: int | None = None,
+              idx_stride: int | None = None) -> mx.array:
     """iq: [1, 4, 1, 128] fp32; idx_vals: [1, 1, cap, 128] fp16. Returns scores [n_blocks] fp32."""
+    stride = compress_ratio if idx_stride is None else int(idx_stride)
     n_tg = (n_blocks + 15) // 16
     bb = n_blocks if (idx_vals_tail is None or base_blocks is None) else base_blocks
     iv_f = idx_vals.reshape(-1)
@@ -551,7 +558,7 @@ def qsa_score(iq: mx.array, idx_vals: mx.array, n_blocks: int, compress_ratio: i
     meta = mx.array([n_blocks, bb], mx.int32)
     (scores,) = _k_score(
         inputs=[iq.reshape(-1), iv_f, vt, meta],
-        template=[("R", compress_ratio)],
+        template=[("STRIDE", stride)],
         grid=(n_tg * 256, 1, 1), threadgroup=(256, 1, 1),
         output_shapes=[(n_blocks,)], output_dtypes=[mx.float32],
     )
@@ -653,7 +660,7 @@ _SRC_QSA_SMM64 = r"""
                 ((threadgroup half4*)Qs)[i] = (qr < S)
                     ? ((const device half4*)(qh + (size_t)qr * 128 + k0))[c4] : half4(0.0h);
                 ((threadgroup half4*)Ks)[i] = (bc < N)
-                    ? ((const device half4*)(idx_vals + (size_t)(bc * R + (R - 1)) * 128 + k0))[c4] : half4(0.0h);
+                    ? ((const device half4*)(idx_vals + (size_t)(bc * STRIDE + (STRIDE - 1)) * 128 + k0))[c4] : half4(0.0h);
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
 
@@ -972,15 +979,18 @@ def _relu_sum_h16(s):
 
 
 def qsa_prefill_topk(q_fp16: mx.array, idx_vals: mx.array, n_blocks: int,
-                     n_complete: mx.array, k: int = 512, compress_ratio: int = 4) -> tuple[mx.array, mx.array]:
+                     n_complete: mx.array, k: int = 512, compress_ratio: int = 4,
+                     *, idx_stride: int | None = None) -> tuple[mx.array, mx.array]:
     """Fast long-context QSA top-k for B=1, S>=2 (prefill & speculative verify).
     q_fp16: [1, 4, S, 128] fp16; idx_vals: [1, 1, cap, 128] fp16; n_complete: [1, S] int32.
     Returns (best [1, S, k] fp16, ids [1, S, k] int32)."""
+    stride = compress_ratio if idx_stride is None else int(idx_stride)
     S = q_fp16.shape[2]
     nc1 = n_complete.reshape(-1).astype(mx.int32)
     meta_r = mx.array([n_blocks], mx.int32)
-    if S <= 16:
-        kb = idx_vals[:, 0, compress_ratio - 1 : n_blocks * compress_ratio : compress_ratio]
+    if S <= 32:
+        kb = (idx_vals[:, 0, :n_blocks] if stride == 1
+              else idx_vals[:, 0, stride - 1 : n_blocks * stride : stride])
         sc = _relu_sum_h16(q_fp16 @ kb[:, None].swapaxes(-1, -2)).squeeze(0)  # [S, n_blocks] fp16
         t_idx, t_sc = _k_radix_rows(
             inputs=[sc, nc1, meta_r], template=[("TOPK", k)],
@@ -997,7 +1007,7 @@ def qsa_prefill_topk(q_fp16: mx.array, idx_vals: mx.array, n_blocks: int,
         qf = mx.contiguous(q0_all).reshape(-1)
         meta_s = mx.array([S, n_blocks], mx.int32)
         (sc,) = _k_qsa_smm64(
-            inputs=[qf, iv_f, nc1, meta_s], template=[("R", compress_ratio)],
+            inputs=[qf, iv_f, nc1, meta_s], template=[("STRIDE", stride)],
             grid=(((n_blocks + 63) // 64) * 128, (S + 63) // 64, 1), threadgroup=(128, 1, 1),
             output_shapes=[(S, n_blocks)], output_dtypes=[mx.float16],
         )
@@ -1017,7 +1027,7 @@ def qsa_prefill_topk(q_fp16: mx.array, idx_vals: mx.array, n_blocks: int,
             qf = mx.depends(qf, idx_parts[-1])
         meta_s = mx.array([sl, n_blocks], mx.int32)
         (sc,) = _k_qsa_smm64(
-            inputs=[qf, iv_f, ncs, meta_s], template=[("R", compress_ratio)],
+            inputs=[qf, iv_f, ncs, meta_s], template=[("STRIDE", stride)],
             grid=(((n_blocks + 63) // 64) * 128, (sl + 63) // 64, 1), threadgroup=(128, 1, 1),
             output_shapes=[(sl, n_blocks)], output_dtypes=[mx.float16],
         )

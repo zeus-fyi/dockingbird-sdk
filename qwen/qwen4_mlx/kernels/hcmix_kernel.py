@@ -16,6 +16,7 @@ qmv -> fp16, ...) so the result matches the stock path to fp16 rounding.
 
 from __future__ import annotations
 
+from functools import partial
 import mlx.core as mx
 
 _HEADER = """
@@ -452,3 +453,116 @@ def _hc_mix_split(gr, hyper, x_inj=None, inj=None):
     if use_inj:
         return mixed, injo, h.reshape(1, 1, hc * D)
     return mixed, injo
+
+
+# ---------------- v8 Parallel Folded-Inject Batched HCMIX (B=1, S >= 2, fp16) ----------------
+# Folds residual _inject + grouped RMSNorm across all S tokens in parallel, uses MLX hardware
+# simdgroup_matrix quantized matmuls for W_down & W_up, and fuses sigmoid * normed mean into
+# one Metal dispatch — eliminating 80x separate _inject + transpose/swapaxes/sigmoid intermediates.
+
+_SRC_INJ_NORM_BATCH = r"""
+    uint s = threadgroup_position_in_grid.x;
+    uint tok = threadgroup_position_in_grid.y;
+    uint tid = thread_position_in_threadgroup.x;
+    uint lane = thread_index_in_simdgroup;
+    uint sg = simdgroup_index_in_threadgroup;
+    size_t toff = (size_t)tok * (HC * D) + (size_t)s * D;
+    const device half4* hp4 = (const device half4*)(hp + toff);
+    const device half4* xi4 = (const device half4*)(xin + (size_t)tok * D);
+    const device half4* nw4 = (const device half4*)(nw + s * D);
+    device half4* ho4 = (device half4*)(hout + toff);
+    device half4* no4 = (device half4*)(normed + toff);
+    half inj_s = INJ ? inj[(size_t)tok * HC + s] : half(0.0h);
+    half4 h0 = INJ ? (hp4[tid * 2 + 0] + xi4[tid * 2 + 0] * inj_s) : hp4[tid * 2 + 0];
+    half4 h1 = INJ ? (hp4[tid * 2 + 1] + xi4[tid * 2 + 1] * inj_s) : hp4[tid * 2 + 1];
+    if (INJ) { ho4[tid * 2 + 0] = h0; ho4[tid * 2 + 1] = h1; }
+    float4 f0 = float4(h0), f1 = float4(h1);
+    float acc = simd_sum(dot(f0, f0) + dot(f1, f1));
+    threadgroup float sgs[8];
+    if (lane == 0) sgs[sg] = acc;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float tot = sgs[0] + sgs[1] + sgs[2] + sgs[3] + sgs[4] + sgs[5] + sgs[6] + sgs[7];
+    float inv = metal::precise::rsqrt(tot / float(D) + eps[0]);
+    no4[tid * 2 + 0] = half4(f0 * inv) * nw4[tid * 2 + 0];
+    no4[tid * 2 + 1] = half4(f1 * inv) * nw4[tid * 2 + 1];
+"""
+
+_SRC_MIX_OUT_BATCH = r"""
+    uint d = thread_position_in_grid.x;
+    uint tok = thread_position_in_grid.y;
+    if (d >= (uint)D) return;
+    const device half* up_p = up + ((size_t)tok * D + d) * HC;
+    const device half* no_p = normed + (size_t)tok * (HC * D) + d;
+    float acc = 0.0f;
+    for (int s = 0; s < HC; ++s) {
+        float u = float(up_p[s]);
+        half sgv = half(1.0f / (1.0f + metal::fast::exp2(metal::clamp(-u * 1.4426950408889634f, -43.0f, 43.0f))));
+        acc += float(sgv * no_p[(size_t)s * D]);
+    }
+    mixed[(size_t)tok * D + d] = half(acc / float(HC));
+"""
+
+_kInjNormBatch = mx.fast.metal_kernel(
+    name="hc_inj_norm_batch_v8",
+    input_names=["hp", "xin", "inj", "nw", "eps"],
+    output_names=["hout", "normed"],
+    source=_SRC_INJ_NORM_BATCH,
+)
+_kMixOutBatch = mx.fast.metal_kernel(
+    name="hc_mix_out_batch_v8",
+    input_names=["up", "normed"],
+    output_names=["mixed"],
+    source=_SRC_MIX_OUT_BATCH,
+)
+
+
+@partial(mx.compile, shapeless=True)
+def _hc_post_down_batch(d_main, d_tail):
+    inv = mx.array(0.25, dtype=d_main.dtype)
+    a = (d_main * inv).astype(mx.float32)
+    b = (d_tail * inv).astype(mx.float32)
+    return (a / (1.0 + mx.exp(-a))).astype(d_main.dtype), (2.0 * mx.sigmoid(b)).astype(d_tail.dtype)
+
+
+def supported_batch(gr) -> bool:
+    dn, up = gr.input_mix_weight_down, gr.input_mix_weight_up
+    return (getattr(gr, "_up_reordered", False)
+            and gr.use_combine and gr.hc == 4 and gr.d == 2048 and gr.lowrank == 256
+            and getattr(dn, "scales", None) is not None and dn.scales.dtype == mx.float16
+            and getattr(up, "scales", None) is not None and up.scales.dtype == mx.float16)
+
+
+def hc_mix_batch(gr, hyper: mx.array, x_inj: mx.array | None = None, inj: mx.array | None = None):
+    """v8 parallel batched GatedResidual (B = 1, 2 <= S <= 65535, fp16, _up_reordered=True).
+    With x_inj/inj given, folds h = hyper + x_inj * inj and returns (mixed, inject, h)."""
+    S = hyper.shape[1]
+    hc, D, R = gr.hc, gr.d, gr.lowrank
+    use_inj = x_inj is not None
+    if use_inj:
+        xi, ij = x_inj.reshape(-1), inj.reshape(-1)
+    else:
+        key = (D, hc)
+        if key not in _ZERO_CACHE:
+            _ZERO_CACHE[key] = (mx.zeros((D,), mx.float16), mx.zeros((hc,), mx.float16))
+        xi, ij = _ZERO_CACHE[key]
+    eps = _eps_arr(gr.hc_norm.eps)
+    hout, normed = _kInjNormBatch(
+        inputs=[hyper.reshape(-1), xi, ij, gr.hc_norm.weight, eps],
+        template=[("HC", hc), ("D", D), ("INJ", int(use_inj))],
+        grid=(hc * 256, S, 1), threadgroup=(256, 1, 1),
+        output_shapes=[(1, S, hc * D) if use_inj else (1,), (1, S, hc * D)],
+        output_dtypes=[mx.float16, mx.float16],
+    )
+    down = gr.input_mix_weight_down(normed)
+    w, inject = _hc_post_down_batch(down[..., :R], down[..., R:])
+    up = gr.input_mix_weight_up(w)
+    (mixed,) = _kMixOutBatch(
+        inputs=[up.reshape(-1), normed.reshape(-1)],
+        template=[("HC", hc), ("D", D)],
+        grid=(D, S, 1), threadgroup=(256, 1, 1),
+        output_shapes=[(1, S, D)],
+        output_dtypes=[mx.float16],
+    )
+    if use_inj:
+        return mixed, inject, hout
+    return mixed, inject

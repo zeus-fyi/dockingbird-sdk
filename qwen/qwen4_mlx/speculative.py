@@ -38,12 +38,14 @@ try:
     from .kernels import sample_kernel
 except Exception:
     sample_kernel = None
-from mlx_lm.layers.recurrent import compute_g
+from mlx_lm.layers.recurrent import compute_g, gated_delta_update
 from mlx_lm.models.qwen4_exp import layers as L
 
 NGRAM = 3
 NGRAM_HI = 5
-MAX_DRAFT = 15       # S = 1 + 15 = 16 hits MLX's M=16 qmm tile cleanly
+MAX_DRAFT = 15       # S = 1 + 15 = 16 hits v8 batched MoE + MLX M=16 tile cleanly
+MAX_DRAFT_STREAK = 31  # Adaptive S=32 during 100%-accepted verbatim copy streaks
+STREAK_MIN_ACCEPT = 8
 MIN_DRAFT = 2
 MAX_INDEX_TOKENS = 65536
 _CTX_TLS = __import__("threading").local()
@@ -170,7 +172,18 @@ def rollback(model, cache, cap, S: int, keep: int):
             rec = cap[id(c)]
             K1 = rec["K"] - 1
             c[0] = mx.contiguous(rec["conv_full"][:, keep:keep + K1])
-            c[1] = rec["states"][keep - 1][None]
+            if "states" in rec:
+                c[1] = rec["states"][keep - 1][None] if keep > 0 else rec.get("state_in")
+            elif keep == 0:
+                c[1] = rec["state_in"]
+            else:
+                _, new_state = gated_delta_update(
+                    rec["q"][:, :keep], rec["k"][:, :keep], rec["v"][:, :keep],
+                    a=rec["a"][:, :keep], b=rec["b"][:, :keep],
+                    A_log=rec["A_log"], dt_bias=rec["dt_bias"],
+                    state=rec["state_in"], mask=None, use_kernel=True,
+                )
+                c[1] = new_state
             if layer.ple is not None:
                 full, n = cap[("ple_conv", id(c))]
                 c[2] = mx.contiguous(full[:, keep:keep + n])
@@ -212,6 +225,16 @@ class PromptLookup:
             c = self.idx5.get((h[-5], h[-4], h[-3], h[-2], h[-1]))
         if c is None and n >= NGRAM:
             c = self.idx3.get((h[-3], h[-2], h[-1]))
+        if c is None or c >= n:
+            return []
+        return h[c:c + k]
+
+    def draft_after_5(self, tok: int, k: int):
+        h = self.h
+        n = len(h)
+        if n < NGRAM_HI - 1 or k <= 0:
+            return []
+        c = self.idx5.get((h[-4], h[-3], h[-2], h[-1], tok))
         if c is None or c >= n:
             return []
         return h[c:c + k]
@@ -372,6 +395,7 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
         limit = max_tokens if max_tokens >= 0 else float("inf")
         spec_rng = pcore_opt.make_rng() if (pcore_opt is not None and params is not None) else None
         n = 0
+        last_clear = 0
         backoff = 0
         while n < limit:
             nxt, nlp = step(y)
@@ -382,7 +406,8 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
             yield tok, lp
             n += 1
             look.append(tok)
-            if n % 256 == 0:
+            if n // 256 > last_clear:
+                last_clear = n // 256
                 mx.clear_cache()
             if n >= limit:
                 break
@@ -399,56 +424,74 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
             # in one forward that also processes u. Tokens are yielded only after the cache
             # contains them (as mlx_lm's generate_step does).
             drafts = draft[1:] if limit == float("inf") else draft[1:][: int(limit) - n - 1]
-            S = 1 + len(drafts)
-            fastqwen4.CAPTURE = cap = {}
-            try:
-                logits_raw = model(mx.array([u] + drafts)[None], cache=cache)[0]
-            finally:
-                fastqwen4.CAPTURE = None
-            res = (pcore_opt.neon_accept(logits_raw, drafts, params, rng=spec_rng)
-                   if (pcore_opt is not None and pcore_opt.available()) else None)
-            m0 = 0
-            if res is not None and res[1] is None:
-                # Rows 0..m0-1 were already accepted exactly on CPU; preserve them so GPU
-                # never re-tests an accepted prefix with fresh uniforms (zero pd^2 bias!).
-                m0, res = res[0], None
-            if res is not None:
-                m, final, lses = res
-                # Lazy exact logprobs (zero GPU work unless caller evaluates response.logprobs)
-                if lses is not None:
-                    rows = logits_raw[:m + 1].astype(mx.float32) - mx.array(lses, dtype=mx.float32)[:, None]
+            cur_u, cur_nlp = u, nlp
+            while True:
+                S = 1 + len(drafts)
+                fastqwen4.CAPTURE = cap = {}
+                try:
+                    logits_raw = model(mx.array([cur_u] + drafts)[None], cache=cache)[0]
+                finally:
+                    fastqwen4.CAPTURE = None
+                res = (pcore_opt.neon_accept(logits_raw, drafts, params, rng=spec_rng)
+                       if (pcore_opt is not None and pcore_opt.available()) else None)
+                m0 = 0
+                if res is not None and res[1] is None:
+                    # Rows 0..m0-1 were already accepted exactly on CPU; preserve them so GPU
+                    # never re-tests an accepted prefix with fresh uniforms (zero pd^2 bias!).
+                    m0, res = res[0], None
+                if res is not None:
+                    m, final, lses = res
+                    # Lazy exact logprobs (zero GPU work unless caller evaluates response.logprobs)
+                    if lses is not None:
+                        rows = logits_raw[:m + 1].astype(mx.float32) - mx.array(lses, dtype=mx.float32)[:, None]
+                    else:
+                        f_sub = logits_raw[:m + 1].astype(mx.float32)
+                        rows = f_sub - mx.logsumexp(f_sub, axis=-1, keepdims=True)
                 else:
-                    f_sub = logits_raw[:m + 1].astype(mx.float32)
-                    rows = f_sub - mx.logsumexp(f_sub, axis=-1, keepdims=True)
-            else:
-                logits = logits_raw.astype(mx.float32)
-                rows = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
-                m, final = _accept(rows[m0:], drafts[m0:], params)
-                m += m0
-            rollback(model, cache, cap, S, 1 + m)
-            STATS["verify"] += 1
-            STATS["drafted"] += len(drafts)
-            STATS["accepted"] += m
-            if m == 0:
-                backoff = 4
-            out = [(u, nlp)] + [(drafts[j], rows[j]) for j in range(m)]
-            emitted = 0
-            try:
-                for t_, l_ in out:
-                    yield t_, l_
-                    emitted += 1
-                    n += 1
-                    look.append(t_)
-            except GeneratorExit:
-                # The consumer received out[emitted] and stopped (EOS): keep exactly the
-                # tokens it saw so the server's prompt-cache key matches the cache.
-                rollback(model, cache, cap, 1 + m, min(1 + m, emitted + 1))
-                raise
-            if n >= limit:
+                    logits = logits_raw.astype(mx.float32)
+                    rows = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
+                    m, final = _accept(rows[m0:], drafts[m0:], params)
+                    m += m0
+                rollback(model, cache, cap, S, 1 + m)
+                STATS["verify"] += 1
+                STATS["drafted"] += len(drafts)
+                STATS["accepted"] += m
+                if m == 0:
+                    backoff = 4
+                out = [(cur_u, cur_nlp)] + [(drafts[j], rows[j]) for j in range(m)]
+                emitted = 0
+                try:
+                    for t_, l_ in out:
+                        yield t_, l_
+                        emitted += 1
+                        n += 1
+                        look.append(t_)
+                except GeneratorExit:
+                    # The consumer received out[emitted] and stopped (EOS): keep exactly the
+                    # tokens it saw so the server's prompt-cache key matches the cache.
+                    rollback(model, cache, cap, 1 + m, min(1 + m, emitted + 1))
+                    raise
+                if n // 256 > last_clear:
+                    last_clear = n // 256
+                    mx.clear_cache()
+                del cap
+                if n >= limit:
+                    break
+                final_lp = rows[m]
+                # P3 Streak Mode + P8 Adaptive S=16 -> S=32: on high acceptance, if the exact
+                # 5-gram ending in `final` continues in the history, skip the S=1 confirmation
+                # step and verify [final] + next_drafts immediately (up to S=32 on 100% streaks).
+                if m >= STREAK_MIN_ACCEPT and n + 1 < limit:
+                    next_k = MAX_DRAFT_STREAK if m == len(drafts) else MAX_DRAFT
+                    sdrafts = look.draft_after_5(final, next_k)
+                    if limit != float("inf"):
+                        sdrafts = sdrafts[: int(limit) - n - 1]
+                    if len(sdrafts) >= MIN_DRAFT:
+                        cur_u, cur_nlp, drafts = final, final_lp, sdrafts
+                        continue
+                y = mx.array([final])
+                lp = final_lp
                 break
-            y = mx.array([final])
-            lp = rows[m]
-            del cap
 
 
 def install():

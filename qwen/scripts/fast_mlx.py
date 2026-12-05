@@ -72,10 +72,12 @@ def _fast_load(*args, **kwargs):
             kernels_v4=True,
         )
         print(
-            "[fast_mlx] fastqwen4 optimizations applied (v7: C++20/NEON/GCD _qwen4_native + "
-            "DecodeRunner, native 6-bit dual-stream MoE, split uchar4 HCMIX, 4-dispatch DeltaNet, "
-            "overlapped PLE, Zero-CoW KVTail + reserve_kv, deterministic capless radix + 64x64 SMM QSA, "
-            "exact radix Metal sampler)",
+            "[fast_mlx] fastqwen4 optimizations applied (v8: C++20/NEON/GCD _qwen4_native + "
+            "DecodeRunner, native 6-bit dual-stream S=1 + work-chunked expert-major batched MoE, "
+            "split + folded-inject batched HCMIX, 4-dispatch DeltaNet, overlapped PLE, "
+            "CompactIdxCache 8x stride-1 QSA + Zero-CoW KVTail + reserve_kv, "
+            "Zero-All-States P5 + 5-gram adaptive S=16->32 streak spec, "
+            "smart hybrid LRU compaction/eviction, exact radix Metal sampler)",
             file=sys.stderr,
         )
         ref = ROOT / "qwen4_reference_tokenizer"
