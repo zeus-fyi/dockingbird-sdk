@@ -1,13 +1,13 @@
 ---
 title: Licensing model
-summary: What a seat and a computer are, what a check-in does, how a license behaves offline and at the end of its term, and that this release does not enforce it.
+summary: What a seat and a computer are, how active license enforcement and check-ins work, how a license behaves offline and at the end of its term, and which commands are never gated.
 audience: first-day
 commands: []
 ---
 
 > Part of the Dockingbird customer docs. The index for agents is [llms.txt](../../llms.txt).
 
-You buy seats, one for each person. Each seat links up to three of that person's computers, for example a laptop, a desktop and a cloud VM. The sections below cover how a computer is counted, how check-ins and offline days work, and why this release never blocks your work.
+You buy seats, one for each person. Each seat links up to three of that person's computers simultaneously, for example a laptop, a desktop and a cloud VM. The sections below cover how computers are counted, how active license enforcement (`zeusfyi-license 0.1.6`, `LICENSE_GATE_ENFORCED = 1`), check-ins and offline days work, and why you always keep access to your work.
 
 ## Seats and computers
 
@@ -15,27 +15,25 @@ A seat is one person. A laptop, a desktop and a cloud VM can all belong to that 
 
 `dockingbird license activate` links the computer you run it on. It asks for your key with the typing hidden, or reads it from standard input, and it refuses a key given as a word on the command line with exit 2. A computer is known by an identifier kept in its license file. A re-imaged VM, a cloud instance recreated on every deploy, and a container or CI runner without a machine id each get a new identifier, so each counts as a new computer every time.
 
-When all the computers a license admits are linked, activation refuses with exit 1. Free one with `dockingbird license activations --release ID`. Better, run `dockingbird license deactivate` or `dockingbird clean --all` before you destroy a computer. A link nobody released stops counting by itself after 90 days. `dockingbird license trial` starts a trial on a computer with no key, once per computer.
+When all the computers a license admits are linked (for example, attempting to link a 4th computer on a 1-seat license), activation is refused (`LICENSE_SEATS_FULL` / `SEATS_FULL`) with exit 1, naming the linked computers. Free one with `dockingbird license activations --release ID` or from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi). Better, run `dockingbird license deactivate` or `dockingbird clean --all` before you destroy a computer. A link nobody released stops counting by itself after 90 days. `dockingbird license trial` starts a trial on a computer with no key, once per computer.
 
-## Check-ins and offline use
+## Check-ins, enforcement, and offline use
 
-This release does not enforce licensing. A start reaches no network and downloads nothing. It runs the license client only when one is already on the computer, prints one line for any state but a valid license or none, such as `agents start because licensing isn't enforced yet`, and then the agent starts.
+Licensing is enforced (`zeusfyi-license 0.1.6`, `LICENSE_GATE_ENFORCED = 1`). New agent starts require an active license (`dockingbird license activate`). A start whose last check-in is older than a day checks in with the publisher first. A failed check-in never stops the start while the local lease holds. Without a check-in, the license keeps working for its lease, so a computer that is offline, or an outage at the publisher, interrupts nothing.
 
-Once licensing is enforced, a start whose last check-in is older than a day checks in with the publisher first. A failed check-in never stops the start. Without a check-in, the license keeps working for its lease, so a computer that is offline, or an outage at the publisher, interrupts nothing.
+When the term nears its end, when a computer has been offline a while, or when the term has ended and its grace period runs, a start prints one warning line (`LICENSE_NOTE`) and the agent starts. Past the grace period, or when a license is revoked, suspended, or missing, a new agent start is refused (`LICENSE_REFUSED` — e.g., `EXPIRED`, `REVOKED`, or `NO_LICENSE`) before anything runs, with exit 1, the reason, and the next step. The step is `dockingbird license activate`, `dockingbird license status --refresh` or `dockingbird update`. `dockingbird license status` shows when the lease ends.
 
-When the term nears its end, when a computer has been offline a while, or when the term has ended and its grace period runs, a start prints one line and the agent starts. Past the grace period, a start is refused before anything runs, with exit 1, the reason, and the next step. The step is `dockingbird license activate`, `dockingbird license status --refresh` or `dockingbird update`. `dockingbird license status` shows when the lease ends.
+## Revocation, suspension, and end of term
 
-## The end of a term
-
-`dockingbird license status` shows the state, the plan, the seats and the end of the term from the license file, with no network. `--refresh` checks in first. After a term ends, the installed version keeps working. New releases need the license renewed, because the release index serves current licenses only.
+`dockingbird license status` shows the state, the plan, the seats and the end of the term from the license file, with no network. `--refresh` checks in first. When a license is revoked, suspended, or expired past its grace period, new agent starts are refused (`REVOKED` / `EXPIRED`) and the release server stops serving Dockingbird updates and GUI downloads until the license is renewed or replaced. Running agents continue undisturbed, and all non-gated commands keep working so you never lose access to your work.
 
 ## Three ways to run it
 
 Today you run the organisation's store and your hosts yourself. Two other arrangements are planned, one where the publisher runs the store and one that mixes the two, and neither is available yet. [Hosting paradigms](hosting-paradigms.md) sets the three side by side.
 
-## What it never does
+## What it never gates
 
-Ten commands ignore licensing: `sync`, `stop`, `clean`, `status`, `results`, `read`, `inbox`, `serve`, `update` and `login`. You always get your work back. A running agent keeps running, and reconnecting to it is not a new start. Nothing from a repo or an agent goes to the publisher. A key never travels on the command line, so it stays out of your shell history and out of `ps`.
+Eleven commands are never gated by licensing: `sync`, `stop`, `clean`, `status`, `results`, `read`, `inbox`, `serve`, `update`, `login`, and `ui`. You always keep access to your work. A running agent keeps running, and reconnecting to it is not a new start. Nothing from a repo or an agent goes to the publisher. A key never travels on the command line, so it stays out of your shell history and out of `ps`.
 
 ## The picture
 

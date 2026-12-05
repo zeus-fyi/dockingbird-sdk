@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting index: the GUI, the MCP server and shell completion"
-summary: "The 28 message ids about the GUI, the MCP server and shell completion, each with when it appears."
+summary: "The 29 message ids about the GUI, the MCP server and shell completion, each with when it appears."
 audience: integrator
 commands: []
 ---
@@ -9,7 +9,7 @@ commands: []
 
 # Troubleshooting index: the GUI, the MCP server and shell completion
 
-Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 28 ids about the GUI, the MCP server and shell completion.
+Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 29 ids about the GUI, the MCP server and shell completion.
 
 Install the Dockingbird GUI with `dockingbird ui --install`; [the GUI guide](../guides/gui.md) has the steps.
 
@@ -38,7 +38,8 @@ Install the Dockingbird GUI with `dockingbird ui --install`; [the GUI guide](../
 | [`GUI_CHECKSUM_MISMATCH`](../troubleshooting.md#gui_checksum_mismatch) | The dockingbird-gui file Dockingbird got doesn't have the SHA-256 checksum this Dockingbird expects for that version: the release was replaced by another build, or the file is damaged. |
 | [`GUI_PLATFORM_UNSUPPORTED`](../troubleshooting.md#gui_platform_unsupported) | You ran `dockingbird ui --install` on a computer dockingbird-gui has no build for: it is built for Macs with Apple silicon and for Linux on arm64. |
 | [`GUI_FETCH_FAILED`](../troubleshooting.md#gui_fetch_failed) | Getting dockingbird-gui failed, so nothing was installed and the one you had stays. |
-| [`GUI_INDEX_UNAVAILABLE`](../troubleshooting.md#gui_index_unavailable) | You ran `dockingbird ui --install` or `dockingbird update` on an install from the Dockingbird package index, which does not distribute the desktop GUI yet. |
+| [`GUI_NEEDS_LICENSE`](../troubleshooting.md#gui_needs_license) | You ran `dockingbird ui --install` or `dockingbird update` on an install from the release index, and this computer has no active license yet: the release server downloads dockingbird-gui only with an activated computer's download token. |
+| [`GUI_LICENSE_REFUSED`](../troubleshooting.md#gui_license_refused) | You ran `dockingbird ui --install` or `dockingbird update` on an install from the release index, and the release server refused your license (HTTP 401 or 403): the license may be expired, revoked, or without access to GUI downloads. |
 | [`COMPLETION_INSTALLED`](../troubleshooting.md#completion_installed) | You ran `dockingbird completion --install`: Dockingbird wrote the completion script for your shell into its own folder and added the line that loads it to your shell's startup file (`~/.zshrc`, `~/.bashrc`, or fish's `~/.config/fish/conf.d/dockingbird.fish`). |
 | [`COMPLETION_ALREADY`](../troubleshooting.md#completion_already) | You ran `dockingbird completion --install` again: your startup file already loads the script, so nothing was added to it, and the script was written again for this version. |
 | [`COMPLETION_SHELL_UNKNOWN`](../troubleshooting.md#completion_shell_unknown) | You ran `dockingbird completion --install` without naming a shell, and the `SHELL` variable names a shell Dockingbird has no completion for, or isn't set. |

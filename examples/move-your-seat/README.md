@@ -74,7 +74,7 @@ The command asks for the key and prints one line for each linked computer.
 {label}: activated {activated}, last seen {seen}, id {id}
 ```
 
-Pick the old laptop by its label and the day it was last seen. Then free its seat.
+Pick the old laptop by its label and the day it was last seen. Then free its seat (you can also release a linked computer from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi)).
 
 ```bash
 dockingbird license activations --release ID

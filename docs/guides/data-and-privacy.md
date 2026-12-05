@@ -25,17 +25,18 @@ This page lists what leaves your computer when you use Dockingbird, where each k
 | The agent's own tool, Claude Code, Codex or Antigravity, sending its requests | Anthropic, OpenAI or Google (Gemini / Vertex AI), or the gateway you set with `--base-url` (Claude and Codex) | Whenever an agent works, under your sign-in, API key or Google Cloud ADC |
 | The tool's sign-in | The tool's own sign-in hosts | When you sign in |
 | Downloads of Claude Code, Codex and Antigravity | Their vendors | The first start of each tool, and `dockingbird update` |
-| Dockingbird's own releases | Zeusfyi's release index, with this computer's activation as the password | `dockingbird update` and `update --check` |
-| License actions | Zeusfyi's license server | `license activate`, `license trial`, `license status --refresh`, `license activations`, `license deactivate`, and `clean --all`, which gives the seat back first |
-| The license client download | Zeusfyi, checked against a SHA-256 Dockingbird pins | The first `license` command |
+| Dockingbird's own releases | Zeusfyi's release index (`https://license.zeus.fyi/simple/`), with this computer's activation download token as the password | `dockingbird update` and `update --check` |
+| The Dockingbird GUI (`dockingbird-gui`) and its pinned legal files | Zeusfyi's release server (`https://license.zeus.fyi/gui/<version>/`), authenticated with this computer's activation download token and SHA-256 verified | `dockingbird ui --install` and, on macOS, `dockingbird update` |
+| License actions and daily check-ins | Zeusfyi's license server (`https://license.zeus.fyi`) | `license activate`, `license trial`, `license status --refresh`, `license activations`, `license deactivate`, `clean --all` (which gives the seat back first), and a new agent start once more than a day has passed since the last check-in |
+| The license client download (`zeusfyi-license`) | Zeusfyi, checked against a SHA-256 Dockingbird pins | The first `license` command or enforced agent start when the client is not yet installed |
 | The image build | Pinned public base images and Ubuntu packages, pulled without your login | The first start and a rebuild after an update |
 | A fetch or a push of a connection's branch | The hosts of the connections you registered | Only when an agent asks for it and a config names that connection |
 
-Dockingbird pushes no image to a registry, and its own pulls need no login. Licensing sends nothing from a repo or an agent to Zeusfyi, and Zeusfyi's privacy note lists what it does send. The note is not yet published in this repository.
+Dockingbird pushes no image to a registry, and its own pulls need no login. Licensing sends nothing from a repo or an agent to Zeusfyi. The privacy notice is published at [zeus.fyi/legal/privacy](https://zeus.fyi/legal/privacy), and the end-user license agreement is published at [zeus.fyi/legal/dockingbird-eula](https://zeus.fyi/legal/dockingbird-eula).
 
 ### Licensing in this release
 
-This release does not enforce licensing. A start reaches no network for licensing and downloads no license client. It runs the license client only when one is already on the computer. The daily check-in that an enforced start would make, and the refusals that follow it, are not yet available. Until then the only license traffic is what you start yourself with a `license` command.
+Licensing is enforced (`zeusfyi-license 0.1.6`, `LICENSE_GATE_ENFORCED = 1`). When you start a new agent and more than a day has passed since the last check-in, Dockingbird runs a brief check-in with `https://license.zeus.fyi` (a failed check-in never stops a start while the local lease holds). If the license client is not yet present on the computer, an enforced start downloads the pinned `zeusfyi-license` binary and its notices over HTTPS and verifies their SHA-256 checksums. Only new agent starts check the license; `sync`, `stop`, `clean`, `status`, `results`, `read`, `inbox`, `serve`, `update`, `login`, and `ui` are never gated.
 
 ### What an agent can send
 

@@ -40,7 +40,7 @@ That is [LICENSE_PLATFORM_UNSUPPORTED](../../docs/troubleshooting.md#license_pla
 
 ## 2. Remove a bare install
 
-A command without the index, `uv tool install dockingbird`, installs a package of that name that is not Dockingbird. Remove it.
+A command without `--index`, `uv tool install dockingbird`, installs only a placeholder stub from public PyPI — real releases come exclusively from `https://license.zeus.fyi/simple/` with your license key. Remove the stub.
 
 ```bash
 uv tool uninstall dockingbird

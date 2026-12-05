@@ -33,9 +33,9 @@ dockingbird --version
 
 ## Step 1. A bare install
 
-The command `uv tool install dockingbird` with no index installs a package of that name from the public index. That package is not Dockingbird. Nothing from Dockingbird prints, because the installed program is not ours.
+The command `uv tool install dockingbird` with no `--index` installs only a placeholder stub from public PyPI — real Dockingbird releases come exclusively from `https://license.zeus.fyi/simple/` with your license key.
 
-Remove it, then run the full command from step 2.
+Remove the stub, then run the full install command from step 2.
 
 ```bash
 uv tool uninstall dockingbird

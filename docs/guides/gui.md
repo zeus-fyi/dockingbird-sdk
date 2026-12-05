@@ -22,34 +22,34 @@ Every action prints the `dockingbird` command it runs, in a popup or in the agen
 
 ## Before you start
 
-- Dockingbird is set up. `dockingbird --version` prints a version, and the first run is done.
+- Dockingbird is installed from `https://license.zeus.fyi/simple/` (`dockingbird --version` prints a version) and this computer is activated (`dockingbird license activate`). The release server authenticates GUI downloads with your activation's download token; without an active license, `dockingbird ui --install` stops with [`GUI_NEEDS_LICENSE`](../troubleshooting.md#gui_needs_license).
 - This computer is an Apple silicon Mac or arm64 Linux. The GUI has no build for another system, and the install says so with [`GUI_PLATFORM_UNSUPPORTED`](../troubleshooting.md#gui_platform_unsupported).
-- A terminal window is open. `dockingbird ui` draws on the terminal and reads its keys and mouse, so it refuses a pipe or a script.
+- A terminal window is open when you run `dockingbird ui`. It draws on the terminal and reads its keys and mouse, so it refuses a pipe or a script (`dockingbird ui --install` and `dockingbird ui stop` need no terminal).
 
 ## 1. Install the GUI
+
+After installing Dockingbird with `uv tool install dockingbird --index zeusfyi=https://license.zeus.fyi/simple/` and activating your seat with `dockingbird license activate`, install the GUI:
 
 ```bash
 dockingbird ui --install
 ```
 
 ```text
-Getting dockingbird-gui 0.1.26 from GUI_REPO ...
+Getting dockingbird-gui 0.1.26 from the release server ...
 Installed dockingbird-gui 0.1.26:
   ~/.local/share/dockingbird/bin/dockingbird-gui
   On your PATH: ~/.local/bin/dockingbird-gui
-  Licences: ~/.local/share/dockingbird/bin/dockingbird-gui.legal
+  Its licences and notices: ~/.local/share/dockingbird/bin/dockingbird-gui.legal
 Open it: dockingbird ui
 ```
 
-The first line is `GUI_INSTALLING`, with the repository's name in place of `GUI_REPO`. The lines after it are `GUI_INSTALLED` (including the `Licences:` line when the release pins licence texts). The install needs no terminal, so it runs in a script too.
+The first line is `GUI_INSTALLING` and the lines after it are `GUI_INSTALLED`. The install needs no terminal, so it runs in a script too.
 
-> **Package-index installs:** The desktop GUI is not yet distributed through the package index. On an index install, `dockingbird ui --install` and `dockingbird update` skip the GUI step without failing; every command-line command works without it.
+Dockingbird downloads the pinned `dockingbird-gui` (`0.1.26`) and its five legal and checksum files (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `dockingbird-gui-licences.json`, and `SHA256SUMS`) over HTTPS from `https://license.zeus.fyi/gui/<version>/`, authenticated with your activation's download token. Before writing anything, Dockingbird verifies the SHA-256 checksum of `SHA256SUMS`, the binary, and every legal file against the checksums pinned in this release. A mismatched checksum installs nothing ([`GUI_CHECKSUM_MISMATCH`](../troubleshooting.md#gui_checksum_mismatch)), and a build with no pinned checksum is not installed at all.
 
-Dockingbird compares the file's SHA-256 with the checksum it pins for that version before it writes anything, and writes the GUI's five pinned legal files (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `dockingbird-gui-licences.json` and `SHA256SUMS`, each verified against its pinned checksum) into `bin/dockingbird-gui.legal/` beside the binary. A different checksum installs nothing ([`GUI_CHECKSUM_MISMATCH`](../troubleshooting.md#gui_checksum_mismatch)), and a build with no pinned checksum is not installed at all.
+The binary lands at `~/.local/share/dockingbird/bin/dockingbird-gui` (or `$DOCKINGBIRD_HOME/bin/dockingbird-gui`) and its five legal/checksum files land beside it in `~/.local/share/dockingbird/bin/dockingbird-gui.legal/`. Dockingbird also links `~/.local/bin/dockingbird-gui` beside `dockingbird` on your `PATH`, so `dockingbird-gui` works as a command too. Run bare, that command opens herdr's default session, not Dockingbird's: use `dockingbird ui`. A file of your own where the link would go is left as it is ([`GUI_LINK_IN_THE_WAY`](../troubleshooting.md#gui_link_in_the_way)), and a folder that refuses the link is named ([`GUI_LINK_REFUSED`](../troubleshooting.md#gui_link_refused)). The GUI is installed either way, and `dockingbird ui` runs it.
 
-The file lands in `bin/dockingbird-gui` of your Dockingbird folder. A link to it goes beside `dockingbird` on your `PATH`, so `dockingbird-gui` also works as a command. Run bare, that command opens herdr's default session, not Dockingbird's: use `dockingbird ui`. A file of your own where the link would go is left as it is ([`GUI_LINK_IN_THE_WAY`](../troubleshooting.md#gui_link_in_the_way)), and a folder that refuses the link is named ([`GUI_LINK_REFUSED`](../troubleshooting.md#gui_link_refused)). The GUI is installed either way, and `dockingbird ui` runs it.
-
-`dockingbird update` also installs it, on a Mac. See [how it is updated](#how-it-is-updated).
+`dockingbird update` also keeps the GUI installed and updated automatically on macOS. See [how it is updated](#how-it-is-updated).
 
 ## 2. Open and stop the GUI
 
@@ -118,7 +118,7 @@ Dockingbird pins one GUI version. Dockingbird 0.15.64 pins 0.1.26. `dockingbird 
 
 A GUI that is already open keeps its version until its server stops. Run `dockingbird ui stop`, then `dockingbird ui`, to move to the new one.
 
-When the GUI's step fails after Dockingbird itself updated, for example because git cannot read the GUI's repository, `update` prints the GUI's message and exits 1. The update is done. Fix the access and run `dockingbird ui --install`. `update` and `ui --install` leave the `dockingbird-gui` command on your `PATH` with the home that already has a GUI of this release, and replace a link to an older GUI. [Updates](updates.md) covers the rest of `update`.
+When the GUI's step fails after Dockingbird itself updated — for example because this computer is not activated yet ([`GUI_NEEDS_LICENSE`](../troubleshooting.md#gui_needs_license)), your license was refused ([`GUI_LICENSE_REFUSED`](../troubleshooting.md#gui_license_refused)), or the HTTPS download failed ([`GUI_FETCH_FAILED`](../troubleshooting.md#gui_fetch_failed)) — `update` prints the GUI's message and exits 1. Dockingbird itself is already updated. Fix the license or network issue and run `dockingbird ui --install`. `update` and `ui --install` leave the `dockingbird-gui` command on your `PATH` with the home that already has a GUI of this release, and replace a link to an older GUI. [Updates](updates.md) covers the rest of `update`.
 
 ## When it fails
 
@@ -127,15 +127,17 @@ Every message below links to its entry in the [catalogue](../troubleshooting.md)
 | Id | When it appears | Next step |
 |---|---|---|
 | [`GUI_MISSING`](../troubleshooting.md#gui_missing) | `dockingbird ui` finds no `dockingbird-gui` in Dockingbird's `bin` folder or on your `PATH`. Its other form says `DOCKINGBIRD_GUI` names a path with no file. Exit 1. | `dockingbird ui --install`, or `unset DOCKINGBIRD_GUI` |
+| [`GUI_NEEDS_LICENSE`](../troubleshooting.md#gui_needs_license) | This computer has no active license yet, so it has no download token for `https://license.zeus.fyi/gui/<version>/`. Nothing changed. Exit 1. | `dockingbird license activate`, then `dockingbird ui --install` |
+| [`GUI_LICENSE_REFUSED`](../troubleshooting.md#gui_license_refused) | The release server refused your license (HTTP 401 or 403): the license may be expired, revoked, or without GUI access. Nothing was installed. Exit 1. | `dockingbird license status --refresh` |
 | [`GUI_WRONG_VERSION`](../troubleshooting.md#gui_wrong_version) | The GUI found is another version than the pin, or gave no version. Exit 1. | `dockingbird ui --install` |
 | [`GUI_NOT_EXECUTABLE`](../troubleshooting.md#gui_not_executable) | The file found cannot run, for example a build for another kind of computer. Exit 1. | `dockingbird ui --install` |
 | [`UI_NOT_A_TERMINAL`](../troubleshooting.md#ui_not_a_terminal) | `ui` ran in a pipe, a script or with `--json`. Exit 1. | Run it in Terminal |
 | [`UI_STOP_WITH_INSTALL`](../troubleshooting.md#ui_stop_with_install) | `ui stop` came with `--install`. Exit 2. | Run one at a time |
 | [`GUI_PREVIOUS_OPENED`](../troubleshooting.md#gui_previous_opened) | Two GUIs run, the one from before Dockingbird 0.4.4 and a later one under its own name. It informs, exit 0. | Use the line's last command to end the second |
 | [`GUI_SESSION_EMPTY`](../troubleshooting.md#gui_session_empty) | `DOCKINGBIRD_GUI_SESSION`, a variable for development, is set but empty. Exit 1. | `unset DOCKINGBIRD_GUI_SESSION` |
-| [`GUI_INSTALLING`](../troubleshooting.md#gui_installing) | The install, or `update`, is getting the GUI. It informs, exit 0. | None |
+| [`GUI_INSTALLING`](../troubleshooting.md#gui_installing) | The install, or `update`, is downloading the GUI from the release server. It informs, exit 0. | None |
 | [`GUI_INSTALLED`](../troubleshooting.md#gui_installed) | The GUI is in place, or its link was made again. Exit 0. | `dockingbird ui` |
-| [`GUI_FETCH_FAILED`](../troubleshooting.md#gui_fetch_failed) | the GUI download failed or timed out, or no such version exists. Exit 1. | Run `dockingbird ui --install` again |
+| [`GUI_FETCH_FAILED`](../troubleshooting.md#gui_fetch_failed) | The HTTPS download from the release server failed or timed out. Run with `--verbose` to see why. Exit 1. | Check the network and `dockingbird license status`, then run `dockingbird ui --install` again |
 | [`GUI_CHECKSUM_MISMATCH`](../troubleshooting.md#gui_checksum_mismatch) | The download is not the build this Dockingbird pins. Nothing was installed. Exit 1. | None |
 | [`GUI_PLATFORM_UNSUPPORTED`](../troubleshooting.md#gui_platform_unsupported) | No build for this system, or no checksum yet for its build. Exit 1. | None |
 | [`GUI_LINK_IN_THE_WAY`](../troubleshooting.md#gui_link_in_the_way) | A file of your own sits where the `PATH` link goes. It informs, exit 0. | Remove the file and install again |

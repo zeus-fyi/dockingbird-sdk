@@ -98,7 +98,7 @@ unset UV_INDEX_ZEUSFYI_PASSWORD
 ```
 
 Check the install with `dockingbird --version`, then run `dockingbird license activate` to give this computer its seat.
-Never run a bare `uv tool install dockingbird`. That name on PyPI is not this product.
+Never run a bare `uv tool install dockingbird`: `dockingbird` on public PyPI is only a placeholder stub — real releases come exclusively from `https://license.zeus.fyi/simple/` with your license key.
 The index serves an active license only, so a trial cannot install from it.
 [Install](docs/getting-started/install.md) has the details and the failures.
 
@@ -200,7 +200,7 @@ A connection lets agents use a resource while the secret stays with Dockingbird.
 
 | Command | What it does | Guide |
 |---|---|---|
-| `dockingbird ui --install` | Gets the GUI this Dockingbird pins and installs it; needs no terminal | [The GUI](docs/guides/gui.md) |
+| `dockingbird ui --install` | Downloads the pinned `dockingbird-gui` (`0.1.26`) and its five legal/checksum files over HTTPS from `https://license.zeus.fyi/gui/<version>/` (authenticated with your activation's download token, SHA-256 verified) into `~/.local/share/dockingbird/bin/dockingbird-gui` and `~/.local/bin/dockingbird-gui`; needs no terminal | [The GUI](docs/guides/gui.md) |
 | `dockingbird ui` | Opens the GUI over your inbox and every agent, one tab for each terminal agent | [The GUI](docs/guides/gui.md) |
 | `dockingbird ui stop` | Stops the GUI's server; needs no terminal | [The GUI](docs/guides/gui.md) |
 

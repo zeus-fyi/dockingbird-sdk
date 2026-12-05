@@ -13,13 +13,12 @@ Two places take questions and problem reports.
 
 | What you have | Where it goes |
 |---|---|
-| A question the docs do not answer | an issue on this repository, once it is public; until then, a reply to the email that carried your license key |
-| A problem on screen | the same place, with the three items below attached |
+| A question the docs do not answer | [GitHub Issues](https://github.com/zeus-fyi/dockingbird-sdk/issues) on `zeus-fyi/dockingbird-sdk` |
+| A problem on screen | [GitHub Issues](https://github.com/zeus-fyi/dockingbird-sdk/issues), with the three items below attached |
+| A billing, account or license key question | Your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) or a reply to your purchase email (never paste a license key in a public issue) |
 
 Attach these three things to a problem report. They hold numbers and names only, never your repository's content.
 
 1. The version line: the output of `dockingbird --version`.
 2. The message id: run the failing command again with `--verbose`, and copy the id shown with the message. Its entry in the [troubleshooting catalogue](docs/troubleshooting.md) says when it happens and the next step.
 3. The status: the output of `dockingbird status --json`.
-
-The channel named here is provisional until the repository goes public.
