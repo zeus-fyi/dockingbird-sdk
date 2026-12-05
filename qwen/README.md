@@ -180,3 +180,10 @@ Qwen4-35B-A3B streams ~3.27 GB of active weights per decoded token (`~5.64 ms` D
 | [`speculative.py`](speculative.py), [`prompt_checkpoints.py`](prompt_checkpoints.py), [`qwen4_chat.py`](qwen4_chat.py) | Lossless prompt-lookup speculation, server prompt checkpoints, optional reference chat encoder |
 | [`benchmarks/`](benchmarks/) | Standalone unit tests, short/long-context benchmarks, HTTP server test, and M2 Ultra `results_m2_ultra.jsonl` |
 | [`OPTIMIZATION_REPORT.md`](OPTIMIZATION_REPORT.md) | Complete experiments, mathematical proofs, rejected prototypes, and adversarial audit report |
+| [`LICENSE`](LICENSE) | Apache License 2.0 (scoped solely to this `qwen/` directory) |
+
+---
+
+## License
+
+The code, kernels, native C++20 extension, scripts, and documentation in this `qwen/` directory are licensed under the **Apache License, Version 2.0** — see [`LICENSE`](LICENSE). This license applies **solely** to the `qwen/` directory and its subdirectories and does not apply to or modify the licensing of Dockingbird or any other part of this repository. Model weights and tokenizers downloaded from Hugging Face remain subject to their respective upstream licenses.
