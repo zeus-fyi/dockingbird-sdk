@@ -320,11 +320,16 @@ A connection lets agents use a resource while the secret stays with Dockingbird.
 | `dockingbird disconnect NAME` | Removes a connection and the key copy Dockingbird kept | [Connections](docs/guides/connections.md) |
 | `dockingbird serve NAME` | Runs a service, browser or vault connection here, as you | [Connections](docs/guides/connections.md) |
 
-### The agent's browser
+### The agent's browser and standalone host browser
 
 | Command | What it does | Guide |
 |---|---|---|
-| `dockingbird watch claude-1` | Shows the agent's browser, when its config asks for one, and lets you take over its screen | [An agent's own browser](docs/guides/agent-browser.md) |
+| `dockingbird watch claude-1` | Shows the agent's browser (or a standalone browser), and lets you take over its screen | [An agent's own browser](docs/guides/agent-browser.md) |
+| `dockingbird browser start --as research` | Starts a persistent standalone containerized Chrome sidecar for external host agents or operators | [Standalone host browser](docs/guides/standalone-browser.md) |
+| `dockingbird browser mcp` | Stdio MCP server exposing the 11 Chrome `browser_*` tools directly to any external host agent on macOS or Linux without an agent container (ephemeral by default, or attach to `--as NAME`) | [Standalone host browser](docs/guides/standalone-browser.md) |
+| `dockingbird browser list` | Lists standalone browsers with state, lifecycle and egress mode | [Standalone host browser](docs/guides/standalone-browser.md) |
+| `dockingbird browser watch research` | Opens the VNC viewer to watch or take over a standalone browser | [Standalone host browser](docs/guides/standalone-browser.md) |
+| `dockingbird browser stop research` | Stops and removes a standalone browser (or `--all` for all of them) | [Standalone host browser](docs/guides/standalone-browser.md) |
 
 ### The GUI
 
@@ -445,7 +450,7 @@ Exit codes are 0 for done, 1 for a problem with its next step printed, and 2 for
 - [Commands](docs/reference/commands.md) lists every command with its arguments, exit statuses and guide.
 - [The daily loop](docs/guides/daily-loop.md), [delegate tasks](docs/guides/delegating-tasks.md) and [reliable messages](docs/guides/reliable-messages.md) cover working with agents day to day.
 - [The GUI](docs/guides/gui.md) installs with `dockingbird ui --install` and shows every agent in one window, with your inbox beside it.
-- [An agent's own browser](docs/guides/agent-browser.md), [connections](docs/guides/connections.md) and [the password vault](docs/guides/secrets-vault.md) give agents a browser and logins without showing them a secret.
+- [An agent's own browser](docs/guides/agent-browser.md), [standalone host browser (`dockingbird browser mcp`)](docs/guides/standalone-browser.md), [connections](docs/guides/connections.md) and [the password vault](docs/guides/secrets-vault.md) give container or external host agents a hardened browser and logins without showing them a secret.
 - [Swarms](docs/guides/swarms.md), [swarm parameters](docs/guides/swarm-parameters.md) and [host load protection](docs/guides/host-load-protection.md) cover groups of agents and the host they run on.
 - [Run your own control plane](docs/guides/control-plane-setup.md) and [install a team fleet](docs/guides/team-fleet.md) cover a team's shared hosts.
 - [Message persistence](docs/concepts/message-persistence.md) and [agent tools](docs/reference/agent-tools.md) explain where messages live and what tools an agent gets.

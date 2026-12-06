@@ -101,7 +101,7 @@ PAGE_GROUPS = (
      "container-vs-host.md debugging-agents.md your-own-commands.md skills.md toolchains.md trust-and-repo-settings.md "
      "sign-in-and-api-keys.md egress-and-network.md "
      "hosts.md licensing.md updates.md mcp-server.md clean-and-uninstall.md backup-and-restore.md "
-     "data-and-privacy.md networking.md tailscale.md other-networks.md cloud-vms.md github.md mcp-and-services.md agent-browser.md "
+     "data-and-privacy.md networking.md tailscale.md other-networks.md cloud-vms.md github.md mcp-and-services.md agent-browser.md standalone-browser.md "
      "databases.md secrets-vault.md swarms.md work-queue.md team-fleet.md control-plane-setup.md fleet-scheduler.md host-load-protection.md metrics.md "
      "prometheus.md grafana.md harbor.md gui.md swarm-parameters.md")),
     ("Cookbooks and examples", ("examples/",), paths("examples/", (
@@ -138,7 +138,7 @@ TOOL = re.compile(r"(?<![A-Za-z0-9_])(?:agent|fleet|bus|browser)_[a-z0-9_]*[a-z0
 # Common English words that are also subcommand names: index their full "dockingbird <cmd>" gram at 5x,
 # not the bare word alone, so prose questions like "how does bus_ack work" or "without a git repo" are not hijacked.
 GENERIC_SUBCOMMANDS = frozenset({
-    "ask", "docs", "repo", "run", "work",
+    "ask", "browser", "docs", "repo", "run", "work",
 })
 COMMAND_WORD = re.compile(r"[a-z][a-z-]*[a-z]")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")

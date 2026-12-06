@@ -5,6 +5,7 @@ audience: integrator
 commands:
   - dockingbird mcp
   - dockingbird mcp install
+  - dockingbird browser mcp
 ---
 
 > Part of the Dockingbird customer docs. The index for agents is [llms.txt](../../../llms.txt).
@@ -49,3 +50,13 @@ The Required column lists the arguments a call must carry; the Optional column l
 | `agent_wait` | `dockingbird wait` | a delivery one of them has shown, the other does not show again as new |
 
 The tools, their names and their arguments are covered by [the compatibility promise](compatibility.md).
+
+## Standalone browser MCP server (`dockingbird browser mcp`)
+
+To give an external host agent (Claude Code, Codex, Antigravity, OpenCode, or any MCP client on your Mac or Linux computer) direct access to Dockingbird's containerized Chrome sidecar **without** starting a Dockingbird agent container, point the client at:
+
+```json
+{"command": "dockingbird", "args": ["browser", "mcp"]}
+```
+
+`dockingbird browser mcp` serves the 11 Chrome `browser_*` tools (`browser_open`, `browser_read`, `browser_click`, `browser_type`, `browser_press`, `browser_hover`, `browser_scroll`, `browser_drag`, `browser_screenshot`, `browser_cdp`, `browser_release`) over stdio with real X11 XTEST input (`input: "system"`), zero published ports, optional `--egress allowlist --allow HOST` / `--egress none` isolation, and a hybrid lifecycle: pass `--as NAME` to attach to a persistent `dockingbird browser start --as NAME` container (which stays running on release/EOF), or omit it for an ephemeral browser that lazily starts on `browser_open` and tears down automatically on `browser_release` or stdio EOF. See [Use the containerized browser from an external host agent](../../guides/standalone-browser.md).

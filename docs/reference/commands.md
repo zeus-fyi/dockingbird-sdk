@@ -51,6 +51,7 @@ commands:
   - dockingbird disconnect
   - dockingbird serve
   - dockingbird watch
+  - dockingbird browser
   - dockingbird config
   - dockingbird mcp
   - dockingbird ui
@@ -240,7 +241,12 @@ Every `work` action takes `--json`, which prints one JSON line for each line it 
 | `revoke` | `NAME --to AGENT` | takes a connection from one agent | 0, 1, 2 | [connections.md](../guides/connections.md) |
 | `disconnect` | `NAME` | disables a connection and removes Dockingbird's copy of its key | 0, 1, 2 | [connections.md](../guides/connections.md) |
 | `serve` | `NAME [--once]`, `--all [--once]`, `--unit` | runs a service, browser or vault connection here as you; `--unit` prints the launchd or systemd unit that runs `serve --all` at login | 0, 1, 2 | [connections.md](../guides/connections.md) |
-| `watch` | `NAME [--no-open]` | shows an agent's browser in your VNC viewer and lets you take over its screen | 0, 1, 2 | [connections.md](../guides/connections.md) |
+| `watch` | `NAME [--no-open]` | shows an agent's or standalone browser in your VNC viewer and lets you take over its screen | 0, 1, 2 | [agent-browser.md](../guides/agent-browser.md), [standalone-browser.md](../guides/standalone-browser.md) |
+| `browser start` | `[--as NAME] [--egress MODE] [--allow ENTRY]...` | starts a persistent standalone containerized Chrome sidecar for external host agents or operators | 0, 1, 2 | [standalone-browser.md](../guides/standalone-browser.md) |
+| `browser stop` | `[NAME ...] [--all]` | stops and removes one or more standalone browsers along with their volumes, proxies, screenshots and records | 0, 1, 2 | [standalone-browser.md](../guides/standalone-browser.md) |
+| `browser list` | none | lists standalone browsers with running state, lifecycle (`persistent` or `ephemeral`), egress mode and creation time | 0, 1, 2 | [standalone-browser.md](../guides/standalone-browser.md) |
+| `browser watch` | `NAME [--no-open]` | opens the live VNC viewer to watch or take over a standalone browser's screen | 0, 1, 2 | [standalone-browser.md](../guides/standalone-browser.md) |
+| `browser mcp` | `[--as NAME] [--egress MODE] [--allow ENTRY]...` | runs a stdio MCP server exposing the 11 Chrome `browser_*` tools directly to an external host agent without an agent container (attaches to a running persistent `--as NAME`, or lazily starts an ephemeral sidecar and tears it down on `browser_release` or stdio EOF) | 0, 1, 2 | [standalone-browser.md](../guides/standalone-browser.md) |
 | `config add` | `PATH [--name NAME]` | copies a config into Dockingbird so its commands work in every repo | 0, 1, 2 | [your-own-commands.md](../guides/your-own-commands.md) |
 | `config list` | none | lists each config, this repo's first, and each one that cannot run | 0, 1, 2 | [your-own-commands.md](../guides/your-own-commands.md) |
 | `config remove` | `NAME` | removes an added config's copy | 0, 1, 2 | [your-own-commands.md](../guides/your-own-commands.md) |

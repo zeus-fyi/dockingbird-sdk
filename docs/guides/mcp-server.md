@@ -15,6 +15,8 @@ commands:
 
 `dockingbird mcp` is an MCP server, over stdio, for the Claude Code, Codex or Antigravity (`agy`) you work in on this computer. Through eleven tools your harness starts agents in Dockingbird, sends them messages, reads what they send back, saves their results and stops them. Your harness starts the server. You never run it yourself. The tool table and arguments are also on [the integration reference](../reference/integration/mcp.md).
 
+If you want your host harness to drive Dockingbird's containerized Chrome browser directly **without** launching an agent container, use `dockingbird browser mcp` instead; see [Use the containerized browser from an external host agent](standalone-browser.md).
+
 ## Before you start
 
 - Dockingbird is set up. `dockingbird status` must not print "Dockingbird isn't set up yet."
