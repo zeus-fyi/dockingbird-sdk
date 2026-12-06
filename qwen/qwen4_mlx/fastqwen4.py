@@ -281,7 +281,7 @@ def _attn_call(self, x, mask=None, cache=None):
                 kv_cache.step = max(int(kv_cache.step), 131072)
             else:
                 kv_cache.step = min(65536, max(int(kv_cache.step), max(2048, (kv_cache.offset // 2) & ~255)))
-        if isinstance(kv_cache, Q8KVCache) and not is_live_paged:
+        if isinstance(kv_cache, (Q8KVCache, BatchQ8KVCache)) and not is_live_paged:
             kv_cache.update_q8(k, v)
             k = v = None
         else:
@@ -346,8 +346,13 @@ def _attn_call(self, x, mask=None, cache=None):
         # Fallback path when LivePagedCacheList misses fast sparse kernels (e.g., S==1 with
         # FASTQWEN4_DISABLE_FAST_DECODE=1, non-fp16, or sparse_attention=False): assemble full
         # [base_pages, tail] K/V + block keys so attention NEVER attends over tail-only!
-        k_parts = [cache.arena.arena_k[s : s + 1] for s in cache.page_ids]
-        v_parts = [cache.arena.arena_v[s : s + 1] for s in cache.page_ids]
+        if cache.arena.arena_k.dtype == mx.int8:
+            from .kernels import attn_kernel as _AK_FB
+            k_parts = [_AK_FB.kv_dequant_q8(cache.arena.arena_k[s : s + 1]) for s in cache.page_ids]
+            v_parts = [_AK_FB.kv_dequant_q8(cache.arena.arena_v[s : s + 1]) for s in cache.page_ids]
+        else:
+            k_parts = [cache.arena.arena_k[s : s + 1] for s in cache.page_ids]
+            v_parts = [cache.arena.arena_v[s : s + 1] for s in cache.page_ids]
         k_parts.append(k)
         v_parts.append(v)
         k_full = mx.concatenate(k_parts, axis=2) if len(k_parts) > 1 else k_parts[0]
@@ -412,12 +417,13 @@ def _attn_call(self, x, mask=None, cache=None):
     self.indexer._pre.value = iqk
     selection = self.indexer(x, idx_cache)
     if k is None and kv_cache is not None:
-        k, v = kv_cache.dequant_slice(0, kv_cache.offset)
+        end_pos = kv_cache._idx if isinstance(kv_cache, BatchQ8KVCache) else kv_cache.offset
+        k, v = kv_cache.dequant_slice(0, end_pos)
     kv_len = k.shape[2]
     sparse = (selection is not None and self.sparse_attention and not self.training
               and (S == 1 or (B == 1 and kv_len >= self._min_context(q, k, v))))
     if sparse:
-        if isinstance(kv_cache, Q8KVCache):
+        if isinstance(kv_cache, (Q8KVCache, BatchQ8KVCache)):
             keys, values = k, v
         else:
             keys, values = (kv_cache.keys, kv_cache.values) if kv_cache is not None else (k, v)
@@ -1316,21 +1322,106 @@ class Q8KVCache(_mlx_cache.KVCache):
 
     @classmethod
     def merge(cls, caches):
-        fp16_caches = []
-        for c in caches:
-            kc = _mlx_cache.KVCache()
-            if c.keys is not None and c.offset > 0:
-                dk, dv = c.dequant_slice(0, c.offset)
-                kc.keys, kc.values = dk, dv
-                kc.offset = c.offset
-            fp16_caches.append(kc)
-        return _mlx_cache.BatchKVCache.merge(fp16_caches)
+        return BatchQ8KVCache.merge(caches)
+
+
+class BatchQ8KVCache(_mlx_cache.BatchKVCache):
+    """Opt-in inline-scale per-head symmetric Int8 batched KV cache for B=2..16 continuous batching.
+
+    Stores `[B, 2, cap, 260]` int8 per tensor (256 int8 + 2B fp16 scale + 2B pad), halving
+    multi-agent KV RAM (1.97x smaller -> 2x longer contexts per GB) with ZERO fp16 dequant on
+    merge/extract/flush and native Metal FlashDecode via `indexed_flash_decode_mb_q8_v13`.
+    """
+
+    _is_q8_kv = True
+    step = 256
+    _Q8_ROW_BYTES = 260
+
+    def update_q8(self, keys: mx.array, values: mx.array) -> None:
+        from .kernels import attn_kernel as AK
+        qk, qv = AK.kv_quant_q8_pair(keys, values)
+        prev = self._idx
+        S = int(qk.shape[2])
+        if self.keys is None or (prev + S) > int(self.keys.shape[2]):
+            B, n_kv_heads, _, row_b = qk.shape
+            n_steps = (self.step + S - 1) // self.step
+            add_shape = (B, n_kv_heads, n_steps * self.step, row_b)
+            new_k = mx.zeros(add_shape, mx.int8)
+            new_v = mx.zeros(add_shape, mx.int8)
+            if self.keys is not None:
+                if int(self.keys.shape[2]) != prev:
+                    self.keys = self.keys[..., :prev, :]
+                    self.values = self.values[..., :prev, :]
+                self.keys = mx.concatenate([self.keys, new_k], axis=2)
+                self.values = mx.concatenate([self.values, new_v], axis=2)
+            else:
+                self.keys, self.values = new_k, new_v
+        self.offset = self.offset + S
+        self._idx += S
+        self.keys[..., prev : self._idx, :] = qk
+        self.values[..., prev : self._idx, :] = qv
+
+    def dequant_slice(self, start: int = 0, end: int | None = None) -> tuple[mx.array, mx.array]:
+        from .kernels import attn_kernel as AK
+        e = self._idx if end is None else int(end)
+        return (
+            AK.kv_dequant_q8(self.keys[..., start:e, :]),
+            AK.kv_dequant_q8(self.values[..., start:e, :]),
+        )
+
+    def keys_and_values(self) -> tuple[mx.array, mx.array]:
+        return self.dequant_slice(0, self._idx)
+
+    def update_and_fetch(self, keys: mx.array, values: mx.array) -> tuple[mx.array, mx.array]:
+        self.update_q8(keys, values)
+        return self.dequant_slice(0, self._idx)
+
+    def extract(self, idx: int) -> Q8KVCache:
+        cache = Q8KVCache()
+        mx.eval(self.left_padding)
+        padding = int(self.left_padding.tolist()[idx])
+        if self.keys is not None and self._idx > padding:
+            cache.keys = mx.contiguous(self.keys[idx : idx + 1, :, padding : self._idx, :])
+            cache.values = mx.contiguous(self.values[idx : idx + 1, :, padding : self._idx, :])
+            cache.offset = int(cache.keys.shape[2])
+        return cache
+
+    @classmethod
+    def merge(cls, caches):
+        from .kernels import attn_kernel as AK
+        lengths = [int(c.size()) for c in caches]
+        max_length = max(lengths) if lengths else 0
+        if max_length == 0:
+            return cls([0] * len(caches))
+        padding = [max_length - l for l in lengths]
+        B = len(caches)
+        H = max(int(c.keys.shape[1]) for c in caches if c.keys is not None)
+        keys = mx.zeros((B, H, max_length, cls._Q8_ROW_BYTES), dtype=mx.int8)
+        values = mx.zeros((B, H, max_length, cls._Q8_ROW_BYTES), dtype=mx.int8)
+        for i, (p, c) in enumerate(zip(padding, caches)):
+            if c.keys is None or c.offset == 0:
+                continue
+            off = int(c.offset)
+            if c.keys.dtype == mx.int8:
+                keys[i : i + 1, :, p : p + off, :] = c.keys[..., :off, :]
+                values[i : i + 1, :, p : p + off, :] = c.values[..., :off, :]
+            else:
+                qk, qv = AK.kv_quant_q8_pair(c.keys[..., :off, :], c.values[..., :off, :])
+                keys[i : i + 1, :, p : p + off, :] = qk
+                values[i : i + 1, :, p : p + off, :] = qv
+        cache = cls(padding)
+        cache.keys = keys
+        cache.values = values
+        cache.offset = cache.offset + max_length
+        cache._idx = max_length
+        return cache
 
 
 # Register in mlx_lm.models.cache so CacheList.state.setter and load_prompt_cache resolve them.
 _mlx_cache.CompactIdxCache = CompactIdxCache
 _mlx_cache.BatchCompactIdxCache = BatchCompactIdxCache
 _mlx_cache.Q8KVCache = Q8KVCache
+_mlx_cache.BatchQ8KVCache = BatchQ8KVCache
 
 
 # ---------------- Zero-CoW Immutable-Base + 256-Token Tail Buffer ----------------
@@ -1461,7 +1552,10 @@ def _flush_mb_tail(c, *, sync: bool = True) -> list:
     kv.step = max(int(getattr(kv, "step", 256)), min(4096, max(1024, tail.base_idx // 2)))
     kv._idx = tail.base_idx
     kv.offset = mx.array(tail.base_off, mx.int32)
-    kv.update_and_fetch(tail.kv_k[:, :, :n, :], tail.kv_v[:, :, :n, :])
+    if isinstance(kv, BatchQ8KVCache):
+        kv.update_q8(tail.kv_k[:, :, :n, :], tail.kv_v[:, :, :n, :])
+    else:
+        kv.update_and_fetch(tail.kv_k[:, :, :n, :], tail.kv_v[:, :, :n, :])
     out = [kv.keys, kv.values, kv.offset]
     if isinstance(idx, BatchCompactIdxCache):
         max_nb = max(tail.base_nb[b] + tail.tail_nb[b] for b in range(B))
@@ -2253,9 +2347,15 @@ def _make_fast2(layer, HK, MK, DK, AK, *, v4: bool = False):
         pooled = rows4.astype(mx.float32).mean(axis=2).astype(rows4.dtype)  # [1, 1, 128]
         return idxr.rope(idxr.k_layernorm(pooled), offset=off_blk)[:, None]  # [1, 1, 1, 128]
 
-    def post_attn(h, gated, inject):
-        x = attn.o_proj(gated)
-        return tail(h, x, inject)
+    use_o_proj_v13 = v4 and AK.supported_o_proj_q8_v13(attn.o_proj)
+    if use_o_proj_v13:
+        def post_attn(h, gated, inject):
+            x = AK.o_proj_q8_v13(attn.o_proj, gated)
+            return tail(h, x, inject)
+    else:
+        def post_attn(h, gated, inject):
+            x = attn.o_proj(gated)
+            return tail(h, x, inject)
 
     return (mx.compile(pre_attn), mx.compile(pool_block), mx.compile(post_attn), AK)
 

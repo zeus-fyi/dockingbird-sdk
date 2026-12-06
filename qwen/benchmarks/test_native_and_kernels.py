@@ -1206,7 +1206,7 @@ def test_v12_kernels_and_longctx() -> None:
     t_q8 = F._ensure_tail(cl_q8, cl_q8[0], cl_q8[1], 4)
     assert t_q8.kv_k.dtype == mx.float16 and int(t_q8.kv_k.shape[-1]) == 256 and t_q8.length == 3
     bc_q8 = F.Q8KVCache.merge([qc, qc2])
-    assert bc_q8.keys.dtype == mx.float16 and int(bc_q8.keys.shape[0]) == 2
+    assert isinstance(bc_q8, F.BatchQ8KVCache) and bc_q8.keys.dtype == mx.int8 and int(bc_q8.keys.shape[0]) == 2
 
     # 2. BatchCompactIdxCache full BatchGenerator lifecycle
     class _FakeIdxr:
@@ -1313,6 +1313,172 @@ def test_v12_kernels_and_longctx() -> None:
     print("  PASS", flush=True)
 
 
+def test_v13_kernels_q8_paged_and_batch() -> None:
+    print("[11/11] v13 kernels (2-bank 1M radix, o_proj_q8_v13, Q8 SharedPageArena, BatchQ8KVCache, tail step cap)...", flush=True)
+    import gc
+    import tempfile
+    from mlx_lm.models.cache import CacheList
+    from qwen4_mlx import prompt_checkpoints as PC
+
+    mx.random.seed(1313)
+
+    # 1. _k_radix_rows_2b bit-exactness vs _k_radix_rows at 1M (N=262144) with ties & zeros
+    S_r, N_r = 4, 262144
+    sc_r = mx.maximum(mx.random.normal((S_r, N_r)).astype(mx.float16) * mx.array(5.0, mx.float16), mx.array(0.0, mx.float16))
+    sc_r[:, ::5] = mx.array(0.0, mx.float16)
+    sc_r[:, 1000:1060] = mx.array(12.5, mx.float16)
+    nc_r = mx.array([260000 + i * 256 for i in range(S_r)], mx.int32)
+    meta_r = AK._meta_i32(N_r)
+    i1, v1 = AK._k_radix_rows(inputs=[sc_r, nc_r, meta_r], template=[("TOPK", 512)],
+                              grid=(S_r * 256, 1, 1), threadgroup=(256, 1, 1),
+                              output_shapes=[(S_r, 512), (S_r, 512)], output_dtypes=[mx.int32, mx.float16])
+    i2, v2 = AK._k_radix_rows_2b(inputs=[sc_r, nc_r, meta_r], template=[("TOPK", 512)],
+                                 grid=(S_r * 256, 1, 1), threadgroup=(256, 1, 1),
+                                 output_shapes=[(S_r, 512), (S_r, 512)], output_dtypes=[mx.int32, mx.float16])
+    mx.eval(i1, v1, i2, v2)
+    assert mx.array_equal(i1, i2).item() and mx.array_equal(v1, v2).item()
+
+    # 2. o_proj_q8_v13 parity vs MLX 8-bit QuantizedLinear
+    op8 = nn.QuantizedLinear(4096, 2048, bias=False, group_size=64, bits=8)
+    op8.scales = op8.scales.astype(mx.float16)
+    op8.biases = op8.biases.astype(mx.float16)
+    assert AK.supported_o_proj_q8_v13(op8)
+    x_op = (mx.random.normal((1, 1, 4096)) * 0.5).astype(mx.float16)
+    o_ref = op8(x_op)
+    o_v13 = AK.o_proj_q8_v13(op8, x_op)
+    mx.eval(o_ref, o_v13)
+    assert float(mx.max(mx.abs(o_ref.astype(mx.float32) - o_v13.astype(mx.float32))).item()) < 2e-3
+
+    # 3. Paged Q8 FlashDecode + FlashPrefill (mixed arena + tail tiles & tail_n=0..3)
+    base_len, tail_len = 8192, 515
+    kv_len = base_len + tail_len
+    kf = (mx.random.normal((1, 2, kv_len, 256)) * 0.5).astype(mx.float16)
+    vf = (mx.random.normal((1, 2, kv_len, 256)) * 0.5).astype(mx.float16)
+    qk_b, qv_b = AK.kv_quant_q8_pair(kf[:, :, :base_len, :], vf[:, :, :base_len, :])
+    k_ref = mx.concatenate([AK.kv_dequant_q8(qk_b), kf[:, :, base_len:, :]], axis=2)
+    v_ref = mx.concatenate([AK.kv_dequant_q8(qv_b), vf[:, :, base_len:, :]], axis=2)
+    ak = mx.zeros((5, 2, 4096, 260), mx.int8)
+    av = mx.zeros((5, 2, 4096, 260), mx.int8)
+    ak[3] = qk_b[0, :, :4096, :]; ak[1] = qk_b[0, :, 4096:8192, :]
+    av[3] = qv_b[0, :, :4096, :]; av[1] = qv_b[0, :, 4096:8192, :]
+    pt = mx.array([3, 1], mx.int32)
+    kt, vt = mx.contiguous(kf[:, :, base_len:, :]), mx.contiguous(vf[:, :, base_len:, :])
+    nb = kv_len // 4
+    top_ids = sorted(set(list(range(0, 200)) + list(range(1024, 1224)) + list(range(2048, nb))))[:512]
+    while len(top_ids) < 512:
+        top_ids.append(500 + len(top_ids))
+    top_arr = mx.array(sorted(top_ids), mx.int32)
+    q1 = (mx.random.normal((1, 16, 1, 256)) * 0.5).astype(mx.float16)
+    g1 = mx.random.normal((1, 1, 4096)).astype(mx.float16)
+    out_dp = AK.indexed_flash_decode_paged(q1, ak, av, pt, g1, top_arr, kv_len, base_len, kt, vt, 4)
+    out_dr = AK.indexed_flash_decode(q1, k_ref, v_ref, g1, top_arr, kv_len, 4)
+    mx.eval(out_dp, out_dr)
+    assert float(mx.max(mx.abs(out_dp.astype(mx.float32) - out_dr.astype(mx.float32))).item()) < 2e-3
+
+    S_p = 7
+    off_p = kv_len - S_p
+    qp = (mx.random.normal((1, 16, S_p, 256)) * 0.5).astype(mx.float16)
+    gp = mx.random.normal((1, S_p, 4096)).astype(mx.float16)
+    ncp = ((off_p + 1 + mx.arange(S_p, dtype=mx.int32)) // 4)[None]
+    bids_p = mx.broadcast_to(top_arr[None, None, :], (1, S_p, 512))
+    ref_pf = AK.qsa_flash_prefill(qp, k_ref, v_ref, gp, bids_p, ncp, off_p, 4, wn=4)
+    for wn in (2, 4, 8):
+        out_pf = AK.qsa_flash_prefill_paged(qp, ak, av, pt, kt, vt, base_len, gp, bids_p, ncp, off_p, 4, wn=wn)
+        mx.eval(out_pf, ref_pf)
+        assert float(mx.max(mx.abs(out_pf.astype(mx.float32) - ref_pf.astype(mx.float32))).item()) < 3e-3
+
+    # 4. BatchQ8KVCache lifecycle + indexed_flash_decode_mb_q8_v13 mixed sparse/dense parity
+    lens = [512, 3003, 2501]
+    q8s, rk_list, rv_list = [], [], []
+    for li in lens:
+        cq = F.Q8KVCache()
+        cq.update_q8((mx.random.normal((1, 2, li, 256)) * 0.5).astype(mx.float16),
+                     (mx.random.normal((1, 2, li, 256)) * 0.5).astype(mx.float16))
+        dk, dv = cq.dequant_slice(0, li)
+        q8s.append(cq); rk_list.append(dk); rv_list.append(dv)
+    bq8 = F.Q8KVCache.merge(q8s)
+    assert isinstance(bq8, F.BatchQ8KVCache) and bq8.keys.dtype == mx.int8
+    kt_mb = (mx.random.normal((3, 2, 64, 256)) * 0.5).astype(mx.float16)
+    vt_mb = (mx.random.normal((3, 2, 64, 256)) * 0.5).astype(mx.float16)
+    q_mb = (mx.random.normal((3, 16, 1, 256)) * 0.5).astype(mx.float16)
+    g_mb = mx.random.normal((1, 3, 4096)).astype(mx.float16)
+    kv_lens = [l + 9 for l in lens]
+    lp_list = [int(v) for v in bq8.left_padding.tolist()]
+    tb_rows = [
+        sorted(set(list(range(0, 509)) + [l // 4 - 3, l // 4 - 2, l // 4 - 1]))[:512] if l > 2048 else list(range(512))
+        for l in kv_lens
+    ]
+    tb_mb = mx.array(tb_rows, mx.int32)
+    out_mb = AK.indexed_flash_decode_mb_v12(
+        q_mb, bq8.keys, bq8.values, g_mb, tb_mb, kv_lens, lens, lp_list,
+        keys_tail=kt_mb, values_tail=vt_mb, compress_ratio=4, token_budget=2048,
+    )
+    ref_parts = [
+        AK.indexed_flash_decode(
+            q_mb[bi : bi + 1],
+            mx.concatenate([rk_list[bi], kt_mb[bi : bi + 1, :, :9, :]], axis=2),
+            mx.concatenate([rv_list[bi], vt_mb[bi : bi + 1, :, :9, :]], axis=2),
+            g_mb[:, bi : bi + 1, :],
+            tb_mb[bi] if kv_lens[bi] > 2048 else None,
+            kv_lens[bi], 4,
+        )
+        for bi in range(3)
+    ]
+    ref_mb = mx.concatenate(ref_parts, axis=1)
+    mx.eval(out_mb, ref_mb)
+    assert float(mx.max(mx.abs(out_mb.astype(mx.float32) - ref_mb.astype(mx.float32))).item()) < 2e-3
+    ext1 = bq8.extract(1)
+    assert isinstance(ext1, F.Q8KVCache) and ext1.offset == lens[1]
+    bq8.filter(mx.array([0, 2], mx.int32))
+    bq8.extend(F.Q8KVCache.merge([ext1]))
+    assert int(bq8.keys.shape[0]) == 3 and bq8.keys.dtype == mx.int8
+    bq8_rp = F.BatchQ8KVCache([0, 0])
+    bq8_rp.prepare(right_padding=[0, 3])
+    bq8_rp.update_q8(mx.random.normal((2, 2, 8, 256)).astype(mx.float16), mx.random.normal((2, 2, 8, 256)).astype(mx.float16))
+    bq8_rp.finalize()
+    mx.eval(bq8_rp.offset, bq8_rp.left_padding)
+    assert [int(v) for v in bq8_rp.offset.tolist()] == [8, 5] and [int(v) for v in bq8_rp.left_padding.tolist()] == [0, 3]
+    assert isinstance(F.Q8KVCache.merge([F.Q8KVCache(), F.Q8KVCache()]), F.BatchQ8KVCache)
+
+    # 5. Q8 SharedPageArena + tail step cap (kv.step=131072 -> tail.step<=256) + gc.disable leak check
+    pool = PC.SharedArenaPool()
+    c_q8 = F.Q8KVCache(); c_q8.step = 131072
+    ix_c = F.CompactIdxCache(4)
+    n_pg = 4096 * 2 + 512
+    c_q8.update_q8((mx.random.normal((1, 2, n_pg, 256)) * 0.5).astype(mx.float16),
+                   (mx.random.normal((1, 2, n_pg, 256)) * 0.5).astype(mx.float16))
+    ix_c.offset = n_pg
+    ix_c.values = mx.random.normal((1, 1, n_pg // 4, 128)).astype(mx.float16)
+    mx.eval(c_q8.keys, c_q8.values, ix_c.values)
+    paged_l, _ = PC.arena_page_cache([CacheList(c_q8, ix_c)], "m_v13", list(range(10, 10 + n_pg)), pool, copy_cache=True)
+    lp = paged_l[0]
+    assert isinstance(lp, PC.LivePagedCacheList) and lp.arena.kv_dtype == mx.int8
+    assert lp.tail_kv.step <= 256, f"LivePagedCacheList tail step not capped: {lp.tail_kv.step}"
+    assert pool.live_pages == 2
+    lp2 = lp.clone_zero_copy()
+    assert pool.live_pages == 2 and lp2.tail_kv.step <= 256
+    lp2.tail_kv.update_and_fetch(mx.zeros((1, 2, 3584, 256), mx.float16), mx.zeros((1, 2, 3584, 256), mx.float16))
+    lp2.tail_idx.offset += 3584
+    lp2.tail_idx.values = mx.concatenate([lp2.tail_idx.values, mx.zeros((1, 1, 3584 // 4, 128), mx.float16)], axis=2)
+    assert lp2.promote_full_tail_pages() == 1 and lp2.base_len == 12288 and pool.live_pages == 3
+    lp2.trim(12288 - 5120)
+    assert lp2.base_len == 4096 and lp2.tail_kv.offset == 1024 and lp2.tail_kv.keys.dtype == mx.float16
+    mat = lp.materialize()
+    assert isinstance(mat.caches[0], F.Q8KVCache) and mat.caches[0].offset == n_pg
+    with tempfile.TemporaryDirectory() as td:
+        fp_d = os.path.join(td, "v13_q8.q4kv")
+        PC.save_compressed_cache(fp_d, [lp])
+        ld, _ = PC.load_compressed_cache(fp_d)
+        assert isinstance(ld[0].caches[0], F.Q8KVCache) and ld[0].caches[0].offset == n_pg
+    gc.disable()
+    try:
+        del lp, lp2, paged_l, mat
+        assert pool.live_pages == 0
+    finally:
+        gc.enable()
+    print("  PASS", flush=True)
+
+
 def main() -> None:
     mx.set_cache_limit(int(os.environ.get("FASTQWEN4_CACHE_LIMIT_GB", "8")) * 1024**3)
     test_native_core()
@@ -1325,7 +1491,8 @@ def main() -> None:
     test_v11_kernels_and_features()
     test_v11_adversarial_regressions()
     test_v12_kernels_and_longctx()
-    print("ALL 10 STANDALONE APPLE SILICON MLX + C++20 TESTS PASSED!")
+    test_v13_kernels_q8_paged_and_batch()
+    print("ALL 11 STANDALONE APPLE SILICON MLX + C++20 TESTS PASSED!")
 
 
 if __name__ == "__main__":

@@ -210,6 +210,19 @@ inline float q8_dot16_u4_dev(const device uint4* w4, const device half4* x4, thr
          + dot(float4(as_type<uchar4>(w.z)), f2)
          + dot(float4(as_type<uchar4>(w.w)), f3);
 }
+inline void q8_dot16_u4_dev_dual(
+    const device uint4* w0, const device uint4* w1,
+    const device half4* x4, thread float& q0, thread float& q1, thread float& sx_out
+) {
+    uint4 a = *w0, b = *w1;
+    float4 f0 = float4(x4[0]), f1 = float4(x4[1]), f2 = float4(x4[2]), f3 = float4(x4[3]);
+    float4 fs = f0 + f1 + f2 + f3;
+    sx_out = fs.x + fs.y + fs.z + fs.w;
+    q0 = dot(float4(as_type<uchar4>(a.x)), f0) + dot(float4(as_type<uchar4>(a.y)), f1)
+       + dot(float4(as_type<uchar4>(a.z)), f2) + dot(float4(as_type<uchar4>(a.w)), f3);
+    q1 = dot(float4(as_type<uchar4>(b.x)), f0) + dot(float4(as_type<uchar4>(b.y)), f1)
+       + dot(float4(as_type<uchar4>(b.z)), f2) + dot(float4(as_type<uchar4>(b.w)), f3);
+}
 """
 
 _SRC_INJ_NORM_V4 = """
@@ -307,9 +320,53 @@ _SRC_B_V4 = """
 _kInjNorm4 = mx.fast.metal_kernel(name="hc_inj_norm_v4",
     input_names=["hp", "xin", "inj", "nw", "eps"], output_names=["hout", "normed"],
     source=_SRC_INJ_NORM_V4)
+# v13 Dual-row hc_down_v13 (130 TGs reading normed ONCE per 2 output rows; 0.00e+00 bit-identical!)
+_SRC_DOWN_V13 = """
+    constexpr int K = HC * D;
+    uint lane = thread_index_in_simdgroup;
+    uint sg = simdgroup_index_in_threadgroup;
+    int r0 = (int)threadgroup_position_in_grid.x * 2;
+    int r1 = r0 + 1;
+    const device uint4* w0 = (const device uint4*)(w + (size_t)r0 * (K / 4));
+    const device uint4* w1 = (const device uint4*)(w + (size_t)r1 * (K / 4));
+    const device half* s0 = scales + (size_t)r0 * (K / GS);
+    const device half* b0 = biases + (size_t)r0 * (K / GS);
+    const device half* s1 = scales + (size_t)r1 * (K / GS);
+    const device half* b1 = biases + (size_t)r1 * (K / GS);
+    const device half4* n4 = (const device half4*)normed;
+    constexpr int SLICE = K / NSG;
+    int k0 = (int)sg * SLICE;
+    int k1 = k0 + SLICE;
+    float t0 = 0.0f, t1 = 0.0f;
+    for (int base = k0 + (int)lane * 16; base < k1; base += 512) {
+        float q0, q1, sx;
+        q8_dot16_u4_dev_dual(w0 + base / 16, w1 + base / 16, n4 + base / 4, q0, q1, sx);
+        int g = base / GS;
+        t0 += float(s0[g]) * q0 + float(b0[g]) * sx;
+        t1 += float(s1[g]) * q1 + float(b1[g]) * sx;
+    }
+    t0 = simd_sum(t0); t1 = simd_sum(t1);
+    threadgroup float ps0[NSG], ps1[NSG];
+    if (lane == 0) { ps0[sg] = t0; ps1[sg] = t1; }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (sg == 0 && lane < 2u) {
+        int row = r0 + (int)lane;
+        float t = 0.0f;
+        for (int p = 0; p < NSG; ++p) t += (lane == 0u) ? ps0[p] : ps1[p];
+        half a = half(t) / half(HC);
+        float af = float(a);
+        float e = metal::fast::exp2(metal::clamp(-af * 1.4426950408889634f, -43.0f, 43.0f));
+        if (row < R) down_act[row] = half(af / (1.0f + e));
+        else inject_out[row - R] = half(2.0h) * half(1.0f / (1.0f + e));
+    }
+"""
+
 _kDown4 = mx.fast.metal_kernel(name="hc_down_v4",
     input_names=["normed", "w", "scales", "biases"], output_names=["down_act", "inject_out"],
     source=_SRC_DOWN_V4, header=_HEADER_U4)
+_kDown4_13 = mx.fast.metal_kernel(name="hc_down_dual_v13",
+    input_names=["normed", "w", "scales", "biases"], output_names=["down_act", "inject_out"],
+    source=_SRC_DOWN_V13, header=_HEADER_U4)
 _kB4 = mx.fast.metal_kernel(name="hc_up_mix_v4",
     input_names=["normed", "down_act", "w", "scales", "biases"], output_names=["mixed"],
     source=_SRC_B_V4)
@@ -400,12 +457,20 @@ def _hc_mix_v4(gr, hyper, x_inj=None, inj=None):
         output_shapes=[(hc * D if use_inj else 1,), (hc * D,)],
         output_dtypes=[mx.float16, mx.float16],
     )
-    da, injo = _kDown4(
-        inputs=[normed, dn.weight, dn.scales, dn.biases],
-        template=[("HC", hc), ("D", D), ("R", R), ("GS", dn.group_size), ("NSG", 4)],
-        grid=((R + hc) * 128, 1, 1), threadgroup=(128, 1, 1),
-        output_shapes=[(R,), (hc,)], output_dtypes=[mx.float16, mx.float16],
-    )
+    if (R + hc) % 2 == 0:
+        da, injo = _kDown4_13(
+            inputs=[normed, dn.weight, dn.scales, dn.biases],
+            template=[("HC", hc), ("D", D), ("R", R), ("GS", dn.group_size), ("NSG", 4)],
+            grid=(((R + hc) // 2) * 128, 1, 1), threadgroup=(128, 1, 1),
+            output_shapes=[(R,), (hc,)], output_dtypes=[mx.float16, mx.float16],
+        )
+    else:
+        da, injo = _kDown4(
+            inputs=[normed, dn.weight, dn.scales, dn.biases],
+            template=[("HC", hc), ("D", D), ("R", R), ("GS", dn.group_size), ("NSG", 4)],
+            grid=((R + hc) * 128, 1, 1), threadgroup=(128, 1, 1),
+            output_shapes=[(R,), (hc,)], output_dtypes=[mx.float16, mx.float16],
+        )
     (mixed,) = _kB4(
         inputs=[normed, da, up.weight, up.scales, up.biases],
         template=[("HC", hc), ("D", D), ("R", R), ("GS", up.group_size)],
@@ -541,7 +606,7 @@ _SRC_HC_DOWN_SMALL_S = r"""
     constexpr int SLICE = K / NSG;
     int k0 = (int)sg * SLICE;
     int k1 = k0 + SLICE;
-    float tot[8];
+    float tot[16];
     for (int t = 0; t < S; ++t) tot[t] = 0.0f;
     for (int base = k0 + (int)lane * 16; base < k1; base += 512) {
         int g = base / GS;
@@ -551,13 +616,22 @@ _SRC_HC_DOWN_SMALL_S = r"""
         float4 w1 = float4(as_type<uchar4>(wv.y)) * sc + bi;
         float4 w2 = float4(as_type<uchar4>(wv.z)) * sc + bi;
         float4 w3 = float4(as_type<uchar4>(wv.w)) * sc + bi;
-        for (int t = 0; t < S; ++t) {
-            const device half4* n4 = (const device half4*)(normed + (size_t)t * K + base);
-            tot[t] += dot(w0, float4(n4[0])) + dot(w1, float4(n4[1]))
-                    + dot(w2, float4(n4[2])) + dot(w3, float4(n4[3]));
+        int t = 0;
+        for (; t + 1 < S; t += 2) {
+            const device half4* n0 = (const device half4*)(normed + (size_t)t * K + base);
+            const device half4* n1 = (const device half4*)(normed + (size_t)(t + 1) * K + base);
+            tot[t]     += dot(w0, float4(n0[0])) + dot(w1, float4(n0[1]))
+                        + dot(w2, float4(n0[2])) + dot(w3, float4(n0[3]));
+            tot[t + 1] += dot(w0, float4(n1[0])) + dot(w1, float4(n1[1]))
+                        + dot(w2, float4(n1[2])) + dot(w3, float4(n1[3]));
+        }
+        if (t < S) {
+            const device half4* n0 = (const device half4*)(normed + (size_t)t * K + base);
+            tot[t] += dot(w0, float4(n0[0])) + dot(w1, float4(n0[1]))
+                    + dot(w2, float4(n0[2])) + dot(w3, float4(n0[3]));
         }
     }
-    threadgroup float ps[NSG][8];
+    threadgroup float ps[NSG][16];
     for (int t = 0; t < S; ++t) {
         float v = simd_sum(tot[t]);
         if (lane == 0) ps[sg][t] = v;
@@ -597,7 +671,35 @@ _SRC_HC_UP_SMALL_S = r"""
     float4 w5 = float4(as_type<uchar4>(v1.y)) * sc + bi;
     float4 w6 = float4(as_type<uchar4>(v1.z)) * sc + bi;
     float4 w7 = float4(as_type<uchar4>(v1.w)) * sc + bi;
-    for (int tok = 0; tok < S; ++tok) {
+    int tok = 0;
+    for (; tok + 1 < S; tok += 2) {
+        const device half4* da0 = (const device half4*)(down_act + (size_t)tok * R + base);
+        const device half4* da1 = (const device half4*)(down_act + (size_t)(tok + 1) * R + base);
+        float t0 = dot(w0, float4(da0[0])) + dot(w1, float4(da0[1]))
+                 + dot(w2, float4(da0[2])) + dot(w3, float4(da0[3]))
+                 + dot(w4_, float4(da0[4])) + dot(w5, float4(da0[5]))
+                 + dot(w6, float4(da0[6])) + dot(w7, float4(da0[7]));
+        float t1 = dot(w0, float4(da1[0])) + dot(w1, float4(da1[1]))
+                 + dot(w2, float4(da1[2])) + dot(w3, float4(da1[3]))
+                 + dot(w4_, float4(da1[4])) + dot(w5, float4(da1[5]))
+                 + dot(w6, float4(da1[6])) + dot(w7, float4(da1[7]));
+        t0 += simd_shuffle_xor(t0, 1); t0 += simd_shuffle_xor(t0, 2); t0 += simd_shuffle_xor(t0, 4);
+        t1 += simd_shuffle_xor(t1, 1); t1 += simd_shuffle_xor(t1, 2); t1 += simd_shuffle_xor(t1, 4);
+        float c0 = 0.0f, c1 = 0.0f;
+        if (sub == 0) {
+            half sg0 = half(1.0f / (1.0f + metal::fast::exp2(metal::clamp(-float(half(t0)) * 1.4426950408889634f, -43.0f, 43.0f))));
+            half sg1 = half(1.0f / (1.0f + metal::fast::exp2(metal::clamp(-float(half(t1)) * 1.4426950408889634f, -43.0f, 43.0f))));
+            c0 = float(sg0 * normed[(size_t)tok * (HC * D) + (int)s * D + d]);
+            c1 = float(sg1 * normed[(size_t)(tok + 1) * (HC * D) + (int)s * D + d]);
+        }
+        c0 += simd_shuffle_xor(c0, 8); c0 += simd_shuffle_xor(c0, 16);
+        c1 += simd_shuffle_xor(c1, 8); c1 += simd_shuffle_xor(c1, 16);
+        if (lane == 0) {
+            mixed[(size_t)tok * D + d] = half(c0 / float(HC));
+            mixed[(size_t)(tok + 1) * D + d] = half(c1 / float(HC));
+        }
+    }
+    if (tok < S) {
         const device half4* da4 = (const device half4*)(down_act + (size_t)tok * R + base);
         float t = dot(w0, float4(da4[0])) + dot(w1, float4(da4[1]))
                 + dot(w2, float4(da4[2])) + dot(w3, float4(da4[3]))
@@ -662,7 +764,7 @@ def hc_mix_batch(gr, hyper: mx.array, x_inj: mx.array | None = None, inj: mx.arr
         output_dtypes=[mx.float16, mx.float16],
     )
     dn, up = gr.input_mix_weight_down, gr.input_mix_weight_up
-    if S <= 8 and dn.bits == 8 and up.bits == 8 and dn.group_size == 64 and up.group_size == 64:
+    if S <= 16 and dn.bits == 8 and up.bits == 8 and dn.group_size == 64 and up.group_size == 64:
         meta = _hc_meta_s(S)
         down_act, inject = _kDownSmallS(
             inputs=[normed.reshape(-1), dn.weight, dn.scales, dn.biases, meta],

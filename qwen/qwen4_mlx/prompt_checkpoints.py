@@ -351,12 +351,12 @@ class _ArenaPageHandle:
 
 class SharedPageArena:
     """Per-layer dynamic-growth GPU slab arena storing immutable 4K-token pages contiguously:
-      - arena_k:   [cap_pages, 2, 4096, 256] fp16 (4.0 MiB/page)
-      - arena_v:   [cap_pages, 2, 4096, 256] fp16 (4.0 MiB/page)
+      - arena_k:   [cap_pages, 2, 4096, 256] fp16 (4.0 MiB/page) or [cap_pages, 2, 4096, 260] int8 (2.03 MiB/page)
+      - arena_v:   [cap_pages, 2, 4096, 256] fp16 (4.0 MiB/page) or [cap_pages, 2, 4096, 260] int8 (2.03 MiB/page)
       - arena_idx: [cap_pages, 1, 1024, 128] fp16 (0.25 MiB/page)
     All live sessions sharing a prefix share the exact same physical slot IDs in GPU RAM!"""
 
-    def __init__(self, page_toks: int = PAGE_TOKS, compress_ratio: int = 4, grow_step: int = 8) -> None:
+    def __init__(self, page_toks: int = PAGE_TOKS, compress_ratio: int = 4, grow_step: int = 8, kv_dtype=mx.float16) -> None:
         self.page_toks = int(page_toks)
         self.compress_ratio = int(compress_ratio)
         if self.page_toks != 4096 or self.compress_ratio != 4:
@@ -364,6 +364,10 @@ class SharedPageArena:
                 f"SharedPageArena requires page_toks=4096, compress_ratio=4 to match paged Metal kernels "
                 f"(got page_toks={self.page_toks}, compress_ratio={self.compress_ratio})"
             )
+        if kv_dtype not in (mx.float16, mx.int8):
+            raise ValueError(f"SharedPageArena kv_dtype must be float16 or int8 (got {kv_dtype})")
+        self.kv_dtype = kv_dtype
+        self.kv_row_dim = 260 if kv_dtype == mx.int8 else 256
         self.page_blks = self.page_toks // self.compress_ratio
         self.grow_step = int(grow_step)
         self.cap_pages = 0
@@ -375,7 +379,8 @@ class SharedPageArena:
         self._slot_gen: dict[int, int] = {}
         self._next_gen: int = 1
         self._lock = threading.RLock()
-        self._nbytes_per_page = (2 * self.page_toks * 256 * 2) * 2 + (self.page_blks * 128 * 2)
+        kv_elem_b = 1 if kv_dtype == mx.int8 else 2
+        self._nbytes_per_page = (2 * self.page_toks * self.kv_row_dim * kv_elem_b) * 2 + (self.page_blks * 128 * 2)
 
     def _release_slot(self, slot: int, key: tuple | None = None, gen: int = 0) -> None:
         with self._lock:
@@ -388,14 +393,44 @@ class SharedPageArena:
                     self._interned.pop(key, None)
             self.free_slots.append(int(slot))
 
-    def _ensure_slot_locked(self, kv_dtype=mx.float16, idx_dtype=mx.float16) -> int:
-        if kv_dtype != mx.float16 or idx_dtype != mx.float16:
-            raise ValueError(f"SharedPageArena requires float16 pages (got kv={kv_dtype}, idx={idx_dtype})")
+    def reserve_free(self, need_slots: int) -> None:
+        """Pre-allocate exact free capacity in one shot so bulk interning avoids geometric overshoot & copies."""
+        need = int(need_slots)
+        if need <= 0:
+            return
+        with self._lock:
+            short = need - len(self.free_slots)
+            if short <= 0:
+                return
+            old_cap = self.cap_pages
+            add = ((short + self.grow_step - 1) // self.grow_step) * self.grow_step
+            new_k = mx.zeros((add, 2, self.page_toks, self.kv_row_dim), self.kv_dtype)
+            new_v = mx.zeros((add, 2, self.page_toks, self.kv_row_dim), self.kv_dtype)
+            new_i = mx.zeros((add, 1, self.page_blks, 128), mx.float16)
+            if self.arena_k is None:
+                self.arena_k, self.arena_v, self.arena_idx = new_k, new_v, new_i
+            else:
+                self.arena_k = mx.concatenate([self.arena_k, new_k], axis=0)
+                self.arena_v = mx.concatenate([self.arena_v, new_v], axis=0)
+                self.arena_idx = mx.concatenate([self.arena_idx, new_i], axis=0)
+            mx.eval(self.arena_k, self.arena_v, self.arena_idx)
+            self.cap_pages = old_cap + add
+            for s in range(self.cap_pages - 1, old_cap - 1, -1):
+                self.free_slots.append(s)
+
+    def _ensure_slot_locked(self, kv_dtype=None, idx_dtype=mx.float16) -> int:
+        if kv_dtype is None:
+            kv_dtype = self.kv_dtype
+        if kv_dtype != self.kv_dtype or idx_dtype != mx.float16:
+            raise ValueError(
+                f"SharedPageArena dtype mismatch (expected kv={self.kv_dtype}, idx=float16; "
+                f"got kv={kv_dtype}, idx={idx_dtype})"
+            )
         if not self.free_slots:
             old_cap = self.cap_pages
             add = max(self.grow_step, old_cap // 2) if old_cap > 0 else self.grow_step
-            new_k = mx.zeros((add, 2, self.page_toks, 256), kv_dtype)
-            new_v = mx.zeros((add, 2, self.page_toks, 256), kv_dtype)
+            new_k = mx.zeros((add, 2, self.page_toks, self.kv_row_dim), self.kv_dtype)
+            new_v = mx.zeros((add, 2, self.page_toks, self.kv_row_dim), self.kv_dtype)
             new_i = mx.zeros((add, 1, self.page_blks, 128), idx_dtype)
             if self.arena_k is None:
                 self.arena_k, self.arena_v, self.arena_idx = new_k, new_v, new_i
@@ -520,14 +555,19 @@ class LivePagedCacheList:
         rem = new_off - keep_pages * pt
         rem_b = rem // r
         new_kv = KVCache()
-        new_kv.step = self.tail_kv.step
+        new_kv.step = min(int(self.tail_kv.step), 256)
         new_kv.offset = rem
         new_ix = fastqwen4.CompactIdxCache(r)
         new_ix.offset = rem
         if rem > 0:
             b_slot = self.page_ids[keep_pages]
-            new_kv.keys = mx.contiguous(self.arena.arena_k[b_slot : b_slot + 1, :, :rem, :])
-            new_kv.values = mx.contiguous(self.arena.arena_v[b_slot : b_slot + 1, :, :rem, :])
+            if self.arena.kv_dtype == mx.int8:
+                from .kernels import attn_kernel as AK
+                new_kv.keys = AK.kv_dequant_q8(self.arena.arena_k[b_slot : b_slot + 1, :, :rem, :])
+                new_kv.values = AK.kv_dequant_q8(self.arena.arena_v[b_slot : b_slot + 1, :, :rem, :])
+            else:
+                new_kv.keys = mx.contiguous(self.arena.arena_k[b_slot : b_slot + 1, :, :rem, :])
+                new_kv.values = mx.contiguous(self.arena.arena_v[b_slot : b_slot + 1, :, :rem, :])
             if rem_b > 0:
                 new_ix.values = mx.contiguous(self.arena.arena_idx[b_slot : b_slot + 1, :, :rem_b, :])
             mx.eval(new_kv.keys, new_kv.values, *([new_ix.values] if new_ix.values is not None else []))
@@ -551,6 +591,9 @@ class LivePagedCacheList:
         while int(self.tail_kv.offset) >= pt:
             k_pg = mx.contiguous(self.tail_kv.keys[..., :pt, :])
             v_pg = mx.contiguous(self.tail_kv.values[..., :pt, :])
+            if self.arena.kv_dtype == mx.int8:
+                from .kernels import attn_kernel as AK
+                k_pg, v_pg = AK.kv_quant_q8_pair(k_pg, v_pg)
             i_pg = mx.contiguous(self.tail_idx.values[..., :pb, :])
             h = self.arena.alloc_page(k_pg, v_pg, i_pg)
             self.page_refs.append(h)
@@ -558,7 +601,7 @@ class LivePagedCacheList:
             rem = int(self.tail_kv.offset) - pt
             rem_b = rem // self.arena.compress_ratio
             new_kv = KVCache()
-            new_kv.step = self.tail_kv.step
+            new_kv.step = min(int(self.tail_kv.step), 256)
             new_kv.offset = rem
             if rem > 0:
                 new_kv.keys = mx.contiguous(self.tail_kv.keys[..., pt : pt + rem, :])
@@ -587,7 +630,7 @@ class LivePagedCacheList:
         from . import fastqwen4
 
         tk = KVCache()
-        tk.step = self.tail_kv.step
+        tk.step = min(int(self.tail_kv.step), 256)
         tk.offset = int(self.tail_kv.offset)
         if self.tail_kv.keys is not None and tk.offset > 0:
             tk.keys = mx.contiguous(self.tail_kv.keys[..., : tk.offset, :])
@@ -620,16 +663,22 @@ class LivePagedCacheList:
         from mlx_lm.models.cache import CacheList, KVCache
         from . import fastqwen4
 
+        is_q8 = (self.arena.kv_dtype == mx.int8)
         k_parts = [self.arena.arena_k[s : s + 1] for s in self.page_ids]
         v_parts = [self.arena.arena_v[s : s + 1] for s in self.page_ids]
         i_parts = [self.arena.arena_idx[s : s + 1] for s in self.page_ids]
         if self.tail_kv.keys is not None and self.tail_kv.offset > 0:
-            k_parts.append(self.tail_kv.keys[..., : self.tail_kv.offset, :])
-            v_parts.append(self.tail_kv.values[..., : self.tail_kv.offset, :])
+            tk_s = self.tail_kv.keys[..., : self.tail_kv.offset, :]
+            tv_s = self.tail_kv.values[..., : self.tail_kv.offset, :]
+            if is_q8:
+                from .kernels import attn_kernel as AK
+                tk_s, tv_s = AK.kv_quant_q8_pair(tk_s, tv_s)
+            k_parts.append(tk_s)
+            v_parts.append(tv_s)
         nb_t = self.tail_idx.offset // self.arena.compress_ratio
         if self.tail_idx.values is not None and nb_t > 0:
             i_parts.append(self.tail_idx.values[..., :nb_t, :])
-        kv = KVCache()
+        kv = fastqwen4.Q8KVCache() if is_q8 else KVCache()
         kv.step = self.tail_kv.step
         kv.offset = self.offset
         if k_parts:
@@ -659,18 +708,19 @@ class LivePagedCacheList:
 
 
 class SharedArenaPool:
-    """Manages one SharedPageArena per attention layer across all sessions & LRU entries."""
+    """Manages one SharedPageArena per (attention layer, kv_dtype) across all sessions & LRU entries."""
 
     def __init__(self, page_toks: int = PAGE_TOKS, compress_ratio: int = 4) -> None:
         self.page_toks = int(page_toks)
         self.compress_ratio = int(compress_ratio)
-        self._arenas: dict[int, SharedPageArena] = {}
+        self._arenas: dict[tuple, SharedPageArena] = {}
 
-    def arena_for(self, layer_idx: int) -> SharedPageArena:
-        a = self._arenas.get(layer_idx)
+    def arena_for(self, layer_idx: int, kv_dtype=mx.float16) -> SharedPageArena:
+        key = (int(layer_idx), kv_dtype)
+        a = self._arenas.get(key)
         if a is None:
-            a = SharedPageArena(self.page_toks, self.compress_ratio)
-            self._arenas[layer_idx] = a
+            a = SharedPageArena(self.page_toks, self.compress_ratio, kv_dtype=kv_dtype)
+            self._arenas[key] = a
         return a
 
     @property
@@ -711,19 +761,29 @@ def arena_page_cache(
             unique_bytes += lp.nbytes
             continue
         if (isinstance(c, CacheList) and len(c.caches) == 2
-                and type(c.caches[0]) is KVCache
+                and (type(c.caches[0]) is KVCache or isinstance(c.caches[0], fastqwen4.Q8KVCache))
                 and isinstance(c.caches[1], fastqwen4.CompactIdxCache)
                 and c.caches[0].keys is not None
                 and c.caches[0].offset == len(tokens)
                 and n_pages > 0):
             kv, ix = c.caches[0], c.caches[1]
+            is_q8 = isinstance(kv, fastqwen4.Q8KVCache)
             r = ix.compress_ratio
             pb = pt // r
-            arena = arena_pool.arena_for(li)
+            arena = arena_pool.arena_for(li, kv_dtype=(mx.int8 if is_q8 else mx.float16))
+            pkeys = [(model_key, li, pi, p_hashes[pi]) for pi in range(n_pages)]
+            miss = sum(
+                1 for pk in pkeys
+                if (pk not in arena._interned
+                    or arena._interned[pk][0]() is None
+                    or arena._interned[pk][0]()._finalizing)
+            )
+            if miss > 0:
+                arena.reserve_free(miss)
             refs: list[_ArenaPageHandle] = []
             layer_unique = 0
             for pi in range(n_pages):
-                pkey = (model_key, li, pi, p_hashes[pi])
+                pkey = pkeys[pi]
                 t0, t1 = pi * pt, (pi + 1) * pt
                 b0, b1 = pi * pb, (pi + 1) * pb
                 kp = mx.contiguous(kv.keys[..., t0:t1, :])
@@ -736,11 +796,16 @@ def arena_page_cache(
             rem = kv.offset - n_pages * pt
             rem_b = rem // r
             tk = KVCache()
-            tk.step = kv.step
+            tk.step = min(int(kv.step), 256)
             tk.offset = rem
             if rem > 0:
-                tk.keys = mx.contiguous(kv.keys[..., n_pages * pt : kv.offset, :])
-                tk.values = mx.contiguous(kv.values[..., n_pages * pt : kv.offset, :])
+                if is_q8:
+                    dk, dv = kv.dequant_slice(n_pages * pt, kv.offset)
+                    tk.keys = mx.contiguous(dk)
+                    tk.values = mx.contiguous(dv)
+                else:
+                    tk.keys = mx.contiguous(kv.keys[..., n_pages * pt : kv.offset, :])
+                    tk.values = mx.contiguous(kv.values[..., n_pages * pt : kv.offset, :])
             ti = fastqwen4.CompactIdxCache(r)
             ti.offset = rem
             if rem_b > 0 and ix.values is not None:
@@ -1430,7 +1495,7 @@ def _compact_cache_list(c, *, copy_cache: bool, fastqwen4, CacheList, KVCache):
                 if dst.values is not None:
                     eval_arrs.append(dst.values)
             new_subs.append(dst)
-        elif type(sub) is KVCache:
+        elif type(sub) in (KVCache, fastqwen4.Q8KVCache):
             dst = copy.copy(sub) if copy_cache else sub
             off = dst.offset
             if dst.keys is not None and (dst.keys.shape[2] - off) >= _KV_COMPACT_SLACK:

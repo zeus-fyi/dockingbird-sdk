@@ -116,7 +116,7 @@ inline float q8_dot16_u4_dev(const device uint4* w4, const device half4* x4, thr
 _SRC_R_FP16 = """
     uint lane = thread_index_in_simdgroup;
     uint sg = simdgroup_index_in_threadgroup;
-    int row = threadgroup_position_in_grid.x * 8 + sg;
+    int row = threadgroup_position_in_grid.x * 4 + sg;
     if (row >= ROWS) return;
     const device half4* wr = (const device half4*)(w + (size_t)row * K);
     const device half4* xr = (const device half4*)x;
@@ -491,10 +491,14 @@ def moe_decode_q6(moe, x: mx.array) -> mx.array:
     H = sw._hidden
     k = moe.top_k
     xf = x.reshape(-1)
-    rk = _kR16 if rw.dtype == mx.float16 else _kR
-    (logits,) = rk(inputs=[xf, rw], template=[("ROWS", E + 1), ("K", D)],
-                   grid=(((E + 1 + 7) // 8) * 256, 1, 1), threadgroup=(256, 1, 1),
-                   output_shapes=[(E + 1,)], output_dtypes=[mx.float32])
+    if rw.dtype == mx.float16:
+        (logits,) = _kR16(inputs=[xf, rw], template=[("ROWS", E + 1), ("K", D)],
+                          grid=(((E + 1 + 3) // 4) * 128, 1, 1), threadgroup=(128, 1, 1),
+                          output_shapes=[(E + 1,)], output_dtypes=[mx.float32])
+    else:
+        (logits,) = _kR(inputs=[xf, rw], template=[("ROWS", E + 1), ("K", D)],
+                        grid=(((E + 1 + 7) // 8) * 256, 1, 1), threadgroup=(256, 1, 1),
+                        output_shapes=[(E + 1,)], output_dtypes=[mx.float32])
     act, sel, wts = _kGQ6(
         inputs=[logits, xf, gu.weight, gu.scales, gu.biases, sgu.weight, sgu.scales, sgu.biases],
         template=[("E", E), ("TOPK", k), ("H", H), ("K", D), ("GS", gu.group_size)],

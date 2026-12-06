@@ -32,6 +32,7 @@ class _BatchKVTail:
     Attached exclusively to CacheList._mb_tail (zero back-reference -> immediate refcount free)."""
     __slots__ = (
         "base_idx", "length", "base_off", "lp_list", "base_nb", "tail_nb",
+        "base_off_arr", "base_nb_arr",
         "kv_k", "kv_v", "raw_ring", "idx_v", "kv_cache", "idx_cache",
     )
 
@@ -42,6 +43,8 @@ class _BatchKVTail:
         self.lp_list = list(lp_list)
         self.base_nb = list(base_nb)
         self.tail_nb = [0] * len(base_off)
+        self.base_off_arr = mx.array(self.base_off, mx.int32)
+        self.base_nb_arr = mx.array(self.base_nb, mx.int32)
         self.kv_k = kv_k
         self.kv_v = kv_v
         self.raw_ring = raw_ring
@@ -65,20 +68,21 @@ def _ensure_mb_tail(c, kv_cache: BatchKVCache, idx_cache, off_list: list[int], l
             c._mb_tail = None
     base_idx = int(kv_cache._idx)
     base_nb = [o // R for o in off_list]
-    dtype = kv_cache.keys.dtype
+    is_q8 = (kv_cache.keys.dtype == mx.int8)
+    tail_dtype = mx.float16 if is_q8 else kv_cache.keys.dtype
     Hkv = int(kv_cache.keys.shape[1])
-    Dk = int(kv_cache.keys.shape[3])
-    Dv = int(kv_cache.values.shape[3])
-    kv_k = mx.zeros((B, Hkv, _MB_TAIL_CAP, Dk), dtype)
-    kv_v = mx.zeros((B, Hkv, _MB_TAIL_CAP, Dv), dtype)
+    Dk = 256 if is_q8 else int(kv_cache.keys.shape[3])
+    Dv = 256 if is_q8 else int(kv_cache.values.shape[3])
+    kv_k = mx.zeros((B, Hkv, _MB_TAIL_CAP, Dk), tail_dtype)
+    kv_v = mx.zeros((B, Hkv, _MB_TAIL_CAP, Dv), tail_dtype)
     if idx_cache.values is None:
-        idx_cache._ensure_blk_cap(max(max(base_nb), 1), 128, dtype, B)
+        idx_cache._ensure_blk_cap(max(max(base_nb), 1), 128, tail_dtype, B)
     Di = int(idx_cache.values.shape[3])
     if idx_cache.keys is not None and int(idx_cache.keys.shape[2]) == R and int(idx_cache.keys.shape[0]) == B:
         raw_ring = idx_cache.keys
     else:
-        raw_ring = mx.zeros((B, 1, R, Di), dtype)
-    idx_v = mx.zeros((B, 1, _MB_BLK_TAIL_CAP, Di), dtype)
+        raw_ring = mx.zeros((B, 1, R, Di), tail_dtype)
+    idx_v = mx.zeros((B, 1, _MB_BLK_TAIL_CAP, Di), tail_dtype)
     tail = _BatchKVTail(base_idx, off_list, lp_list, base_nb, kv_k, kv_v, raw_ring, idx_v, kv_cache, idx_cache)
     c._mb_tail = tail
     return tail
@@ -221,7 +225,7 @@ def supported_mb(inner, ids: mx.array, cache) -> bool:
     return True
 
 
-def _run_mb_layer(layer, c, ids, h, px, pinj, B, off_b, off_list, lp_list, use_sparse, dense_mask, run_ple):
+def _run_mb_layer(layer, c, ids, h, px, pinj, B, off_b, off_list, lp_list, use_sparse, dense_mask, run_ple, step_meta):
     if run_ple and layer.ple is not None:
         if px is not None:
             h = L._inject(h, px, pinj)
@@ -260,13 +264,17 @@ def _run_mb_layer(layer, c, ids, h, px, pinj, B, off_b, off_list, lp_list, use_s
     )
 
     if use_tail:
-        # Zero-CoW immutable-base _BatchKVTail + single-dispatch batched Metal QSA!
+        # Zero-CoW immutable-base _BatchKVTail + single-dispatch batched Metal QSA (FP16 & Q8)!
         tail = _ensure_mb_tail(c, kv_cache, idx_cache, off_list, lp_list, R)
         pos = tail.length
         tail.kv_k[:, :, pos : pos + 1, :] = k
         tail.kv_v[:, :, pos : pos + 1, :] = v
         tail.length = pos + 1
-        tnb_prev_arr = mx.array(tail.tail_nb, mx.int32)
+        tnb_key = tuple(tail.tail_nb)
+        tnb_prev_arr = step_meta["tnb_cache"].get(tnb_key)
+        if tnb_prev_arr is None:
+            tnb_prev_arr = mx.array(tail.tail_nb, mx.int32)
+            step_meta["tnb_cache"][tnb_key] = tnb_prev_arr
         tail.raw_ring, tail.idx_v = AK.idx_step_mb_v12(
             idxr, raw_k, tail.raw_ring, tail.idx_v, off_b, tnb_prev_arr
         )
@@ -274,17 +282,23 @@ def _run_mb_layer(layer, c, ids, h, px, pinj, B, off_b, off_list, lp_list, use_s
             tnb + (1 if ((o + 1) % R == 0) else 0)
             for tnb, o in zip(tail.tail_nb, off_list)
         ]
-        new_off_arr = off_b + 1
+        new_off_arr = step_meta["new_off_arr"]
         kv_cache._idx = tail.base_idx + tail.length
         kv_cache.offset = new_off_arr
         idx_cache._idx = kv_cache._idx
         idx_cache.offset = new_off_arr
 
-        kv_len_list = [o + 1 for o in off_list]
+        kv_len_list = step_meta["kv_len_list"]
         nb_list = [tail.base_nb[bi] + tail.tail_nb[bi] for bi in range(B)]
         if use_sparse:
+            nb_key = tuple(nb_list)
+            nb_arr = step_meta["nb_cache"].get(nb_key)
+            if nb_arr is None:
+                nb_arr = mx.array(nb_list, mx.int32)
+                step_meta["nb_cache"][nb_key] = nb_arr
             top = AK.qsa_topk_mb_v12(
-                iq, idx_cache.values, tail.idx_v, nb_list, tail.base_nb, idxr.block_topk, R
+                iq, idx_cache.values, tail.idx_v, nb_list, tail.base_nb, idxr.block_topk, R,
+                nb_arr=nb_arr, bnb_arr=tail.base_nb_arr,
             )
         else:
             top = None
@@ -293,6 +307,7 @@ def _run_mb_layer(layer, c, ids, h, px, pinj, B, off_b, off_list, lp_list, use_s
             kv_len_list, tail.base_off, lp_list,
             keys_tail=tail.kv_k, values_tail=tail.kv_v,
             compress_ratio=R, token_budget=idxr.token_budget,
+            kv_len_arr=new_off_arr, base_len_arr=tail.base_off_arr, lp_arr=step_meta["lp_arr"],
         )
         return post_gated(h, gated, inject)
 
@@ -347,8 +362,7 @@ def _run_mb_layer(layer, c, ids, h, px, pinj, B, off_b, off_list, lp_list, use_s
 
 
 def batched_decode_forward(inner, ids: mx.array, cache: list) -> mx.array:
-    """Fused multi-agent decode forward for `ids` of shape `[B, 1]` (`2 <= B <= 8`).
-    Supports both standard T=1 and looped T>=2 adapters.
+    """Fused multi-agent decode forward for `ids` of shape `[B, 1]` (`2 <= B <= 16`).
     Returns `[B, 1, D]` fp16 hidden states ready for a single shared `lm_head` matmul."""
     B = int(ids.shape[0])
     h = mx.tile(inner.embed_tokens(ids).reshape(1, B, -1), (1, 1, inner.hc))
@@ -373,12 +387,19 @@ def batched_decode_forward(inner, ids: mx.array, cache: list) -> mx.array:
     attn0 = inner.layers[inner.first_attention].self_attn
     use_sparse = bool(attn0.sparse_attention and max_new_off > attn0.indexer.token_budget)
     dense_mask = kv0.make_mask(1) if not use_sparse else None
+    step_meta = {
+        "new_off_arr": (off_b + 1).astype(mx.int32) if off_b.dtype != mx.int32 else (off_b + 1),
+        "kv_len_list": [o + 1 for o in off_list],
+        "lp_arr": lp_arr if lp_arr.dtype == mx.int32 else lp_arr.astype(mx.int32),
+        "tnb_cache": {},
+        "nb_cache": {},
+    }
 
     n_layers = len(inner.layers)
     for li in range(n_layers):
         h, px, pinj = _run_mb_layer(
             inner.layers[li], cache[li], ids, h, px, pinj,
-            B, off_b, off_list, lp_list, use_sparse, dense_mask, True,
+            B, off_b, off_list, lp_list, use_sparse, dense_mask, True, step_meta,
         )
 
     if px is not None:
@@ -413,7 +434,7 @@ def install_batch_fast_step() -> None:
             for s in (self.samplers or [None] * len(self.uids))
         ]
         # Detect greedy (temp == 0) via speculative._SAMPLER_PARAMS if installed
-        import speculative as _sp
+        from . import speculative as _sp
         if not samplers or all(s is samplers[0] for s in samplers):
             s0 = samplers[0] if samplers else self.fallback_sampler
             p0 = getattr(s0, "_spec_params", None)

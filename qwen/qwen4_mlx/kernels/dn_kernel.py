@@ -133,6 +133,19 @@ inline float q8_dot16_u4_tg(const device uint4* w4, const threadgroup half4* x4,
          + dot(float4(as_type<uchar4>(w.z)), f2)
          + dot(float4(as_type<uchar4>(w.w)), f3);
 }
+inline void q8_dot16_u4_tg_dual(
+    const device uint4* w0, const device uint4* w1,
+    const threadgroup half4* x4, thread float& q0, thread float& q1, thread float& sx_out
+) {
+    uint4 a = *w0, b = *w1;
+    float4 f0 = float4(x4[0]), f1 = float4(x4[1]), f2 = float4(x4[2]), f3 = float4(x4[3]);
+    float4 fs = f0 + f1 + f2 + f3;
+    sx_out = fs.x + fs.y + fs.z + fs.w;
+    q0 = dot(float4(as_type<uchar4>(a.x)), f0) + dot(float4(as_type<uchar4>(a.y)), f1)
+       + dot(float4(as_type<uchar4>(a.z)), f2) + dot(float4(as_type<uchar4>(a.w)), f3);
+    q1 = dot(float4(as_type<uchar4>(b.x)), f0) + dot(float4(as_type<uchar4>(b.y)), f1)
+       + dot(float4(as_type<uchar4>(b.z)), f2) + dot(float4(as_type<uchar4>(b.w)), f3);
+}
 """
 
 # 1 simdgroup (32 lanes x half4 = 128 channels) per head -> zero TG barriers, coalesced conv_w [4, CD]!
@@ -342,11 +355,72 @@ _kprep_v4 = mx.fast.metal_kernel(
     output_names=["qn", "kn", "vv", "g_out", "beta_out", "conv_out"],
     source=_SRC_PREP_V4,
 )
+# v13 Dual-row fused RMSNormGated + 8-bit out_proj (16 rows/TG -> 128 TGs: halves redundant RMSNorm + TG reads; 0.00e+00!)
+_SRC_NORM_OUT_V13 = r"""
+    uint tid = thread_position_in_threadgroup.x;
+    uint lane = thread_index_in_simdgroup;
+    uint sg = simdgroup_index_in_threadgroup;
+    threadgroup half yn[4096];
+    uint hv = tid >> 3;
+    uint sub = tid & 7;
+    const device half4* y4 = (const device half4*)(y + hv * 128 + sub * 16);
+    const device half4* z4 = (const device half4*)(z + hv * 128 + sub * 16);
+    const device half4* nw4 = (const device half4*)(nw + sub * 16);
+    threadgroup half4* yn4 = (threadgroup half4*)(yn + hv * 128 + sub * 16);
+    float4 yv0 = float4(y4[0]), yv1 = float4(y4[1]), yv2 = float4(y4[2]), yv3 = float4(y4[3]);
+    float ss = dot(yv0, yv0) + dot(yv1, yv1) + dot(yv2, yv2) + dot(yv3, yv3);
+    ss += simd_shuffle_xor(ss, 1);
+    ss += simd_shuffle_xor(ss, 2);
+    ss += simd_shuffle_xor(ss, 4);
+    float inv = metal::precise::rsqrt(ss / 128.0f + eps[0]);
+    float4 zv0 = float4(z4[0]), zv1 = float4(z4[1]), zv2 = float4(z4[2]), zv3 = float4(z4[3]);
+    float4 e0 = metal::fast::exp2(metal::clamp(-zv0 * 1.4426950408889634f, -43.0f, 43.0f));
+    float4 e1 = metal::fast::exp2(metal::clamp(-zv1 * 1.4426950408889634f, -43.0f, 43.0f));
+    float4 e2 = metal::fast::exp2(metal::clamp(-zv2 * 1.4426950408889634f, -43.0f, 43.0f));
+    float4 e3 = metal::fast::exp2(metal::clamp(-zv3 * 1.4426950408889634f, -43.0f, 43.0f));
+    float4 g0 = ACT_SIG ? (1.0f / (1.0f + e0)) : (zv0 / (1.0f + e0));
+    float4 g1 = ACT_SIG ? (1.0f / (1.0f + e1)) : (zv1 / (1.0f + e1));
+    float4 g2 = ACT_SIG ? (1.0f / (1.0f + e2)) : (zv2 / (1.0f + e2));
+    float4 g3 = ACT_SIG ? (1.0f / (1.0f + e3)) : (zv3 / (1.0f + e3));
+    yn4[0] = half4(float4(half4(yv0 * inv) * nw4[0]) * g0);
+    yn4[1] = half4(float4(half4(yv1 * inv) * nw4[1]) * g1);
+    yn4[2] = half4(float4(half4(yv2 * inv) * nw4[2]) * g2);
+    yn4[3] = half4(float4(half4(yv3 * inv) * nw4[3]) * g3);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    int r0 = ((int)threadgroup_position_in_grid.x * 8 + (int)sg) * 2;
+    int r1 = r0 + 1;
+    const device uint4* w0 = (const device uint4*)(w + (size_t)r0 * (4096 / 4));
+    const device uint4* w1 = (const device uint4*)(w + (size_t)r1 * (4096 / 4));
+    const device half* s0 = scales + (size_t)r0 * (4096 / GS);
+    const device half* b0 = biases + (size_t)r0 * (4096 / GS);
+    const device half* s1 = scales + (size_t)r1 * (4096 / GS);
+    const device half* b1 = biases + (size_t)r1 * (4096 / GS);
+    const threadgroup half4* x4 = (const threadgroup half4*)yn;
+    float t0 = 0.0f, t1 = 0.0f;
+    for (int base = (int)lane * 16; base < 4096; base += 512) {
+        float q0, q1, sx;
+        q8_dot16_u4_tg_dual(w0 + base / 16, w1 + base / 16, x4 + base / 4, q0, q1, sx);
+        int g = base / GS;
+        t0 += float(s0[g]) * q0 + float(b0[g]) * sx;
+        t1 += float(s1[g]) * q1 + float(b1[g]) * sx;
+    }
+    t0 = simd_sum(t0); t1 = simd_sum(t1);
+    if (lane == 0) { out[r0] = half(t0); out[r1] = half(t1); }
+"""
+
 _k_norm_out_v4 = mx.fast.metal_kernel(
     name="dn_norm_out_q8_v4",
     input_names=["y", "z", "nw", "w", "scales", "biases", "eps"],
     output_names=["out"],
     source=_SRC_NORM_OUT_V4,
+    header=_HDR_DN_U4,
+)
+_k_norm_out_v13 = mx.fast.metal_kernel(
+    name="dn_norm_out_q8_v13",
+    input_names=["y", "z", "nw", "w", "scales", "biases", "eps"],
+    output_names=["out"],
+    source=_SRC_NORM_OUT_V13,
     header=_HDR_DN_U4,
 )
 
@@ -378,7 +452,7 @@ def prepare_v4(d) -> None:
 
 
 def dn_decode_v4(d, x: mx.array, conv_state: mx.array, ssm_state: mx.array):
-    """Full DeltaNet decode (B = S = 1) in 3 dispatches (v12): in_proj_fused + prep_f4_v12 + norm_out_q8."""
+    """Full DeltaNet decode (B = S = 1) in 3 dispatches (v13): in_proj_fused + prep_f4 (NSG_Y=8) + dual-row norm_out_q8."""
     if not hasattr(d, "_dn_v4_consts"):
         prepare_v4(d)
     eps_qk, sq, sk, cw_T, eps_n, act_sig = d._dn_v4_consts
@@ -388,8 +462,8 @@ def dn_decode_v4(d, x: mx.array, conv_state: mx.array, ssm_state: mx.array):
     if Dk == 128 and Dv == 128 and (Hv % Hk == 0) and (Hv // Hk == 2):
         y, st, conv = _k_prep_f4_v12(
             inputs=[p, conv_state.reshape(3, CD), cw_T, d.A_log, d.dt_bias, eps_qk, sq, sk, ssm_state],
-            template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv), ("NSG_Y", 4), ("R_SG", 4)],
-            grid=(32, Dv // 4, Hv), threadgroup=(32, 4, 1),
+            template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv), ("NSG_Y", 8), ("R_SG", 4)],
+            grid=(32, Dv // 4, Hv), threadgroup=(32, 8, 1),
             output_shapes=[(Hv * Dv,), ssm_state.shape, (3, CD)],
             output_dtypes=[mx.float16, mx.float32, conv_state.dtype],
         )
@@ -410,12 +484,20 @@ def dn_decode_v4(d, x: mx.array, conv_state: mx.array, ssm_state: mx.array):
         )
     op = d.out_proj
     d_out = op.scales.shape[0]
-    (out,) = _k_norm_out_v4(
-        inputs=[y, p[CD:CD + Hv * Dv], d.norm.weight, op.weight, op.scales, op.biases, eps_n],
-        template=[("GS", op.group_size), ("ACT_SIG", act_sig)],
-        grid=((d_out // 8) * 256, 1, 1), threadgroup=(256, 1, 1),
-        output_shapes=[(d_out,)], output_dtypes=[mx.float16],
-    )
+    if d_out % 16 == 0:
+        (out,) = _k_norm_out_v13(
+            inputs=[y, p[CD:CD + Hv * Dv], d.norm.weight, op.weight, op.scales, op.biases, eps_n],
+            template=[("GS", op.group_size), ("ACT_SIG", act_sig)],
+            grid=((d_out // 16) * 256, 1, 1), threadgroup=(256, 1, 1),
+            output_shapes=[(d_out,)], output_dtypes=[mx.float16],
+        )
+    else:
+        (out,) = _k_norm_out_v4(
+            inputs=[y, p[CD:CD + Hv * Dv], d.norm.weight, op.weight, op.scales, op.biases, eps_n],
+            template=[("GS", op.group_size), ("ACT_SIG", act_sig)],
+            grid=((d_out // 8) * 256, 1, 1), threadgroup=(256, 1, 1),
+            output_shapes=[(d_out,)], output_dtypes=[mx.float16],
+        )
     return out.reshape(1, 1, d_out), conv.reshape(1, 3, CD), st
 
 
@@ -1171,16 +1253,150 @@ _SRC_PREP_F4_MB_V12 = r"""
     }
 """
 
+# v13 3-Dispatch Fused Multi-Agent Batched DeltaNet prep + float4 recurrence + RMSNormGated (2 <= B <= 16, S = 1):
+# 1 TG per (b, hv) with NSG_Y=8 (256 threads): computes q/k/v ONCE (instead of 8x), keeps all Dv=128 outputs in
+# 256-byte TG-SRAM, and fuses RMSNormGated directly — eliminating 30 dispatches + 30*B DRAM round-trips of y!
+_SRC_PREP_F4_NORM_MB_V13 = r"""
+    constexpr int KD = Hk * Dk;
+    constexpr int CD = 2 * KD + Hv * Dv;
+    constexpr int CD4 = CD / 4;
+    constexpr int P = CD + Hv * Dv + 2 * Hv;
+    constexpr int P4 = P / 4;
+    uint z = threadgroup_position_in_grid.z;
+    uint b = z / (uint)Hv;
+    uint hv = z % (uint)Hv;
+    uint hk = hv / (uint)(Hv / Hk);
+    uint sg_y = thread_position_in_threadgroup.y;   // 0..NSG_Y-1 (8)
+    uint lane = thread_index_in_simdgroup;          // 0..31
+
+    threadgroup half4 q_tg[32];
+    threadgroup half4 k_tg[32];
+    threadgroup half4 v_tg[32];
+    threadgroup float gb_tg[2];
+    threadgroup half y_tg[128];
+    threadgroup float ss_sg[NSG_Y];
+
+    const device half4* cw4 = (const device half4*)conv_w;
+    const device half4* cs4 = (const device half4*)conv_state + (size_t)b * 3 * CD4;
+    const device half4* p4  = (const device half4*)proj + (size_t)b * P4;
+    device half4* co4 = (device half4*)conv_out + (size_t)b * 3 * CD4;
+
+    if (sg_y == 0) {
+        int c4 = (int)(hk * (Dk / 4) + lane);
+        half4 s0 = cs4[0 * CD4 + c4], s1 = cs4[1 * CD4 + c4], s2 = cs4[2 * CD4 + c4], pcur = p4[c4];
+        if ((hv & 1u) == 0u) {
+            co4[0 * CD4 + c4] = s1; co4[1 * CD4 + c4] = s2; co4[2 * CD4 + c4] = pcur;
+        }
+        float4 acc = float4(cw4[0 * CD4 + c4]) * float4(s0)
+                   + float4(cw4[1 * CD4 + c4]) * float4(s1)
+                   + float4(cw4[2 * CD4 + c4]) * float4(s2)
+                   + float4(cw4[3 * CD4 + c4]) * float4(pcur);
+        float4 hf = float4(half4(acc));
+        half4 sv = half4(hf / (1.0f + metal::fast::exp2(metal::clamp(-hf * 1.4426950408889634f, -43.0f, 43.0f))));
+        float4 sf = float4(sv);
+        float tot = simd_sum(dot(sf, sf));
+        float inv = metal::precise::rsqrt(tot / float(Dk) + rms_eps[0]);
+        q_tg[lane] = scale_q[0] * half4(sf * inv);
+    } else if (sg_y == 1) {
+        int c4 = (int)(KD / 4 + hk * (Dk / 4) + lane);
+        half4 s0 = cs4[0 * CD4 + c4], s1 = cs4[1 * CD4 + c4], s2 = cs4[2 * CD4 + c4], pcur = p4[c4];
+        if ((hv & 1u) == 0u) {
+            co4[0 * CD4 + c4] = s1; co4[1 * CD4 + c4] = s2; co4[2 * CD4 + c4] = pcur;
+        }
+        float4 acc = float4(cw4[0 * CD4 + c4]) * float4(s0)
+                   + float4(cw4[1 * CD4 + c4]) * float4(s1)
+                   + float4(cw4[2 * CD4 + c4]) * float4(s2)
+                   + float4(cw4[3 * CD4 + c4]) * float4(pcur);
+        float4 hf = float4(half4(acc));
+        half4 sv = half4(hf / (1.0f + metal::fast::exp2(metal::clamp(-hf * 1.4426950408889634f, -43.0f, 43.0f))));
+        float4 sf = float4(sv);
+        float tot = simd_sum(dot(sf, sf));
+        float inv = metal::precise::rsqrt(tot / float(Dk) + rms_eps[0]);
+        k_tg[lane] = scale_k[0] * half4(sf * inv);
+    } else if (sg_y == 2) {
+        int c4 = (int)(2 * KD / 4 + hv * (Dv / 4) + lane);
+        half4 s0 = cs4[0 * CD4 + c4], s1 = cs4[1 * CD4 + c4], s2 = cs4[2 * CD4 + c4], pcur = p4[c4];
+        co4[0 * CD4 + c4] = s1; co4[1 * CD4 + c4] = s2; co4[2 * CD4 + c4] = pcur;
+        float4 acc = float4(cw4[0 * CD4 + c4]) * float4(s0)
+                   + float4(cw4[1 * CD4 + c4]) * float4(s1)
+                   + float4(cw4[2 * CD4 + c4]) * float4(s2)
+                   + float4(cw4[3 * CD4 + c4]) * float4(pcur);
+        float4 hf = float4(half4(acc));
+        v_tg[lane] = half4(hf / (1.0f + metal::fast::exp2(metal::clamp(-hf * 1.4426950408889634f, -43.0f, 43.0f))));
+        if (lane == 0) {
+            size_t row_off = (size_t)b * P + CD + Hv * Dv;
+            float b_ = float(proj[row_off + hv]);
+            float a_ = float(proj[row_off + Hv + hv]);
+            float x_ = a_ + dt_bias[hv];
+            float e_ = metal::exp(-metal::abs(x_));
+            float sp = metal::max(x_, 0.0f) + ((e_ < 1e-4f) ? e_ * (1.0f - 0.5f * e_) : metal::log(1.0f + e_));
+            gb_tg[0] = metal::exp(-metal::exp(A_log[hv]) * sp);
+            gb_tg[1] = float(half(1.0f / (1.0f + metal::exp(-b_))));
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    float4 qv = float4(q_tg[lane]);
+    float4 kv = float4(k_tg[lane]);
+    float gt = gb_tg[0];
+    float bt = gb_tg[1];
+    const threadgroup half* v_h = (const threadgroup half*)v_tg;
+
+    constexpr uint R_SG = Dv / NSG_Y;
+    uint dv_base = sg_y * R_SG;
+    float my_ss = 0.0f;
+    for (uint r = 0; r < R_SG; ++r) {
+        uint dv = dv_base + r;
+        size_t idx4 = (((size_t)b * Hv + hv) * Dv + dv) * (Dk / 4) + lane;
+        float4 s = ((const device float4*)state_in)[idx4];
+        s *= gt;
+        float kv_mem = simd_sum(dot(s, kv));
+        float delta = (float(v_h[dv]) - kv_mem) * bt;
+        s += kv * delta;
+        ((device float4*)state_out)[idx4] = s;
+        float out = simd_sum(dot(s, qv));
+        if (lane == 0) {
+            half yh = half(out);
+            y_tg[dv] = yh;
+            float yf = float(yh);
+            my_ss += yf * yf;
+        }
+    }
+    if (lane == 0) ss_sg[sg_y] = my_ss;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (sg_y == 0) {
+        float tot_ss = 0.0f;
+        #pragma clang loop unroll(full)
+        for (uint i = 0; i < NSG_Y; ++i) tot_ss += ss_sg[i];
+        float inv = metal::precise::rsqrt(tot_ss / float(Dv) + norm_eps[0]);
+        half4 yv = ((const threadgroup half4*)y_tg)[lane];
+        half4 nw = ((const device half4*)norm_w)[lane];
+        half4 zv = ((const device half4*)(proj + (size_t)b * P + CD + hv * Dv))[lane];
+        float4 zf = float4(zv);
+        float4 ez = metal::exp(-zf);
+        float4 gv = ACT_SIG ? (1.0f / (1.0f + ez)) : (zf / (1.0f + ez));
+        half4 out4 = half4(float4(half4(float4(yv) * inv) * nw) * gv);
+        ((device half4*)(yn + ((size_t)b * Hv + hv) * Dv))[lane] = out4;
+    }
+"""
+
 _k_prep_f4_mb_v12 = mx.fast.metal_kernel(
     name="gdn_prep_f4_mb_v12",
     input_names=["proj", "conv_state", "conv_w", "A_log", "dt_bias", "rms_eps", "scale_q", "scale_k", "state_in"],
     output_names=["y", "state_out", "conv_out"],
     source=_SRC_PREP_F4_MB_V12,
 )
+_k_prep_f4_norm_mb_v13 = mx.fast.metal_kernel(
+    name="gdn_prep_f4_norm_mb_v13",
+    input_names=["proj", "conv_state", "conv_w", "A_log", "dt_bias", "rms_eps", "scale_q", "scale_k", "state_in", "norm_w", "norm_eps"],
+    output_names=["yn", "state_out", "conv_out"],
+    source=_SRC_PREP_F4_NORM_MB_V13,
+)
 
 
 def dn_decode_mb_v11(d, x: mx.array, conv_state: mx.array, ssm_state: mx.array):
-    """Multi-agent batched DeltaNet decode (2 <= B <= 16, S = 1) in 4 dispatches (v12).
+    """Multi-agent batched DeltaNet decode (2 <= B <= 16, S = 1) in 3 dispatches (v13).
     `x`: [1, B, D] fp16; `conv_state`: [B, 3, CD] fp16; `ssm_state`: [B, Hv, Dv, Dk] fp32.
     Returns `(out [1, B, D], new_conv [B, 3, CD], new_ssm [B, Hv, Dv, Dk])`."""
     if not hasattr(d, "_dn_v4_consts"):
@@ -1192,28 +1408,28 @@ def dn_decode_mb_v11(d, x: mx.array, conv_state: mx.array, ssm_state: mx.array):
     proj = d.in_proj_fused(x)  # [1, B, P] — loads 8-bit in_proj ONCE for all B agents!
     p2 = proj.reshape(B, -1)
     if Dk == 128 and Dv == 128 and (Hv % Hk == 0) and (Hv // Hk == 2):
-        y, st, conv_out = _k_prep_f4_mb_v12(
-            inputs=[p2, conv_state.reshape(B, 3, CD), cw_T, d.A_log, d.dt_bias, eps_qk, sq, sk, ssm_state],
-            template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv), ("NSG_Y", 4), ("R_SG", 4)],
-            grid=(32, Dv // 4, B * Hv), threadgroup=(32, 4, 1),
-            output_shapes=[(B, Hv, Dv), (B, Hv, Dv, Dk), (B, 3, CD)],
+        yn, st, conv_out = _k_prep_f4_norm_mb_v13(
+            inputs=[p2, conv_state.reshape(B, 3, CD), cw_T, d.A_log, d.dt_bias, eps_qk, sq, sk, ssm_state, d.norm.weight, eps_n],
+            template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv), ("NSG_Y", 8), ("ACT_SIG", act_sig)],
+            grid=(32, 8, B * Hv), threadgroup=(32, 8, 1),
+            output_shapes=[(1, B, Hv * Dv), (B, Hv, Dv, Dk), (B, 3, CD)],
             output_dtypes=[mx.float16, mx.float32, conv_state.dtype],
         )
-    else:
-        qn, kn, vv, g, bt, conv_out = _kprep_mb_v11(
-            inputs=[p2, conv_state.reshape(B, 3, CD), cw_T, d.A_log, d.dt_bias, eps_qk, sq, sk],
-            template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv)],
-            grid=((2 * Hk + Hv) * 32, B, 1), threadgroup=(32, 1, 1),
-            output_shapes=[(B, Hk, Dk), (B, Hk, Dk), (B, Hv, Dv), (B, Hv), (B, Hv), (B, 3, CD)],
-            output_dtypes=[mx.float16, mx.float16, mx.float16, mx.float32, mx.float16, conv_state.dtype],
-        )
-        y, st = _k_f4_mb_v11(
-            inputs=[qn.reshape(-1), kn.reshape(-1), vv.reshape(-1), g.reshape(-1), bt.reshape(-1), ssm_state],
-            template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv)],
-            grid=(32, Dv, B * Hv), threadgroup=(32, 8, 1),
-            output_shapes=[(B, Hv, Dv), (B, Hv, Dv, Dk)],
-            output_dtypes=[mx.float16, mx.float32],
-        )
+        return d.out_proj(yn), conv_out, st
+    qn, kn, vv, g, bt, conv_out = _kprep_mb_v11(
+        inputs=[p2, conv_state.reshape(B, 3, CD), cw_T, d.A_log, d.dt_bias, eps_qk, sq, sk],
+        template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv)],
+        grid=((2 * Hk + Hv) * 32, B, 1), threadgroup=(32, 1, 1),
+        output_shapes=[(B, Hk, Dk), (B, Hk, Dk), (B, Hv, Dv), (B, Hv), (B, Hv), (B, 3, CD)],
+        output_dtypes=[mx.float16, mx.float16, mx.float16, mx.float32, mx.float16, conv_state.dtype],
+    )
+    y, st = _k_f4_mb_v11(
+        inputs=[qn.reshape(-1), kn.reshape(-1), vv.reshape(-1), g.reshape(-1), bt.reshape(-1), ssm_state],
+        template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv)],
+        grid=(32, Dv, B * Hv), threadgroup=(32, 8, 1),
+        output_shapes=[(B, Hv, Dv), (B, Hv, Dv, Dk)],
+        output_dtypes=[mx.float16, mx.float32],
+    )
     (yn,) = _k_norm_gated_batch(
         inputs=[y.reshape(-1), p2, d.norm.weight, eps_n],
         template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv), ("ACT_SIG", act_sig)],
