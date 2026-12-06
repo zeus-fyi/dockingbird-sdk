@@ -1741,7 +1741,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### TOOL_PIN_INVALID
 
-When: Your `versions.toml` (in your Dockingbird folder) couldn't be read: one line per tool, `claude`, `codex` or `antigravity`, then a quoted version like "2.1.285", or "latest", or (Claude Code only) "stable"; nothing else, and the file must be a plain file of yours. Fix it, or remove it to run the latest.
+When: Your `versions.toml` (in your Dockingbird folder) couldn't be read: one line per tool, `claude`, `codex`, `antigravity` or `opencode`, then a quoted version like "2.1.285", or "latest", or (Claude Code only) "stable"; nothing else, and the file must be a plain file of yours. Fix it, or remove it to run the latest.
 
 ```text
 {path}: the {key} line isn't a version, latest or stable.
@@ -1772,7 +1772,14 @@ Fix it, or remove it to use the latest.
 Or:
 
 ```text
-{path} isn't TOML: one line each, claude, codex or antigravity, equals,
+{path}: OpenCode has no stable channel, so opencode can't be stable.
+Fix it, or remove it to use the latest.
+```
+
+Or:
+
+```text
+{path} isn't TOML: one line each, claude, codex, antigravity or opencode, equals,
 then a quoted version, latest or stable.
 Fix it, or remove it to use the latest.
 ```
@@ -4222,7 +4229,7 @@ Exit status: 2 (usage).
 
 ### START_COMPACT_AT_INVALID
 
-When: You gave `start --compact-at` (or a config's command) a value in no form Claude Code's own `/autocompact` takes (`auto`, a token count, `500k`, `1M`, or `500` for 500 thousand), or outside the agent's range: for a Claude Code agent 100K to 1M, the range its docs give (another value it would clamp or ignore without a word); for a Codex agent any count of tokens, since Codex documents no range; for an Antigravity agent 100K to 1M, the points `agy` takes. Nothing was started.
+When: You gave `start --compact-at` (or a config's command) a value in no form Claude Code's own `/autocompact` takes (`auto`, a token count, `500k`, `1M`, or `500` for 500 thousand), or outside the agent's range: for a Claude Code agent 100K to 1M, the range its docs give (another value it would clamp or ignore without a word); for a Codex agent any count of tokens, since Codex documents no range; for an Antigravity agent 100K to 1M, the points `agy` takes. An OpenCode agent takes no compact point in this release, `auto` included. Nothing was started.
 
 ```text
 dockingbird {command}: {field} (--compact-at), the compact point, must be
@@ -4246,6 +4253,13 @@ Or:
 dockingbird {command}: {field} (--compact-at), the compact point, must be
 auto, or 100K to 1M tokens in these forms:
 500000, 500k, 1M, or 500 for 500 thousand.
+See: dockingbird {command} -h
+```
+
+Or:
+
+```text
+dockingbird {command}: {field} (--compact-at): OpenCode takes no compact point in this release.
 See: dockingbird {command} -h
 ```
 
@@ -7448,7 +7462,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### SIGNED_OUT
 
-When: You ran `dockingbird logout`: the tool's sign-in and any saved key are gone. When Dockingbird followed this computer's own login of the tool, it stops following it; the login on this computer is unchanged, and `dockingbird login claude --here` (or `codex`) uses it again.
+When: You ran `dockingbird logout`: the tool's sign-in and any saved key are gone. When Dockingbird followed this computer's own login of the tool, it stops following it; the login on this computer is unchanged, and `dockingbird login claude --here` (or `codex`) uses it again. `dockingbird logout opencode --provider <id>` removes that provider's OpenCode key alone.
 
 ```text
 Signed out of {harness}. Dockingbird has no {harness} sign-in or key now.
@@ -7463,6 +7477,12 @@ Your own {harness} login here is unchanged. To use it again:
 dockingbird login {tool:cli} --here
 ```
 
+Or:
+
+```text
+Removed OpenCode's {provider} key. Dockingbird has no {provider} key now.
+```
+
 Next step, as the message gives it:
 
 - none, where the message only informs
@@ -7472,10 +7492,16 @@ Exit status: 0 (done).
 
 ### LOGOUT_NOT_SIGNED_IN
 
-When: You ran `dockingbird logout` for a tool that had no sign-in and no saved key.
+When: You ran `dockingbird logout` for a tool that had no sign-in and no saved key, or `logout opencode --provider <id>` for a provider with no saved key.
 
 ```text
 {harness} wasn't signed in. Nothing to do.
+```
+
+Or:
+
+```text
+OpenCode had no {provider} key. Nothing to do.
 ```
 
 Next step: none; it only informs.
@@ -7710,16 +7736,28 @@ Or:
 Paste your Gemini API key (hidden):
 ```
 
+Or:
+
+```text
+Paste your {provider} API key (hidden):
+```
+
 Next step: none; it only informs.
 
 Exit status: 0 (done).
 
 ### API_KEY_SAVED
 
-When: Dockingbird saved your API key. The tool uses it from now on, in place of any sign-in.
+When: Dockingbird saved your API key. The tool uses it from now on, in place of any sign-in. For OpenCode, the key is saved for the one provider you named with `--provider`, and only OpenCode agents whose model is on that provider receive it.
 
 ```text
 Saved. {harness} will use this key; your {harness} sign-in is not used.
+```
+
+Or:
+
+```text
+Saved. OpenCode agents on {provider} will use this key.
 ```
 
 Next step: none; it only informs.
@@ -7767,7 +7805,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### BASE_URL_UNSUPPORTED
 
-When: You gave `--base-url` for a tool that doesn't take one (Antigravity supports no custom base URL; `--base-url` works for Claude and Codex only). Nothing changed.
+When: You gave `--base-url` for a tool that doesn't take one (Antigravity and OpenCode support no custom base URL; `--base-url` works for Claude and Codex only). Nothing changed.
 
 ```text
 --base-url works only for Claude for now. Nothing changed.
@@ -7777,6 +7815,110 @@ Or:
 
 ```text
 --base-url works only for Claude and Codex. Nothing changed.
+```
+
+Or:
+
+```text
+--base-url works only for Claude and Codex, not OpenCode. Nothing changed.
+```
+
+Next step: none; it only informs.
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### LOGIN_KEY_ONLY
+
+When: You ran `dockingbird login opencode` without `--api-key`, or with `--here`. OpenCode signs in only with an API key saved for one provider: `dockingbird login opencode --provider <id> --api-key`. Nothing changed.
+
+```text
+OpenCode signs in only with a saved API key for now:
+dockingbird login opencode --provider <id> --api-key
+```
+
+Or:
+
+```text
+--here does not work for OpenCode yet; it signs in only with a saved API key:
+dockingbird login opencode --provider <id> --api-key
+```
+
+Next step: dockingbird login opencode --provider \<id> --api-key
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### PROVIDER_UNKNOWN
+
+When: You ran `dockingbird login opencode` or `logout opencode` with a `--provider` that isn't one of the OpenCode providers Dockingbird knows, or `login opencode --api-key` with no `--provider`, or `--provider` for a tool other than `opencode`. Except for that last case, the line names the providers it knows. Nothing changed. Or you started an OpenCode agent whose model's provider, the part before the first `/`, isn't one of them, or is `dockingbird-local` while its config names no local model; nothing was started.
+
+```text
+{provider} is not an OpenCode provider Dockingbird knows. Use one of: {providers}. Nothing changed.
+```
+
+Or:
+
+```text
+dockingbird login opencode needs --provider <id>, one of: {providers}. Nothing changed.
+```
+
+Or:
+
+```text
+--provider works only with opencode. Nothing changed.
+```
+
+Or:
+
+```text
+{provider} is not an OpenCode provider Dockingbird knows, so nothing was
+started. Use one of: {providers}.
+```
+
+Next step: none; it only informs.
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### START_OPENCODE_MODEL
+
+When: You started an OpenCode agent with no model, or with a model that isn't `<provider>/<model>`: a provider id, a `/`, then the model's own name. The agent gets its provider's key alone, so it needs one. Give it after `--`, as `--model <provider>/<model>`. Nothing was started.
+
+```text
+{model} is not an OpenCode model word, so nothing was started.
+Give it as <provider>/<model>: a provider id, a /, then the model.
+```
+
+Or:
+
+```text
+An OpenCode agent needs a model, so nothing was started.
+Give one after --: --model <provider>/<model>.
+```
+
+Next step: none; it only informs.
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### OPENCODE_LATER
+
+When: You asked OpenCode for something it does not have: a fallback to it or from it, or a settings file with `--harness-config` on `start` or `set`. Nothing was started or changed.
+
+```text
+OpenCode has no fallback in this release, to it or from it,
+so nothing was started.
+```
+
+Or:
+
+```text
+{option} works only for Claude, Codex and Antigravity, not OpenCode,
+so nothing was started.
+```
+
+Or:
+
+```text
+{option} works only for Claude, Codex and Antigravity, not OpenCode.
+Nothing changed.
 ```
 
 Next step: none; it only informs.
@@ -8458,6 +8600,28 @@ Next step, as the message gives it:
 - none, where the message only informs
 - dockingbird login agy
 - dockingbird login agy --here
+
+Exit status: 0 (done).
+
+### STATUS_SIGNIN_OPENCODE
+
+When: A line of `status` after the other sign-in lines, shown once this home has a saved OpenCode API key or an OpenCode agent: the providers it has a key for, or that it has none, with the command that saves one.
+
+```text
+OpenCode uses saved API keys for: {providers}.
+```
+
+Or:
+
+```text
+OpenCode has no saved API key. Save one:
+dockingbird login opencode --provider <id> --api-key
+```
+
+Next step, as the message gives it:
+
+- none, where the message only informs
+- dockingbird login opencode --provider \<id> --api-key
 
 Exit status: 0 (done).
 
@@ -12170,7 +12334,7 @@ Exit status: 2 (usage).
 
 ### SET_COMPACT_AT_INVALID
 
-When: You ran `dockingbird set NAME --compact-at` with a value in no form Claude Code's own `/autocompact` takes (`auto` for the tool's own window, a token count, `600k`, `1M`, or `600` for 600 thousand), or outside the agent's range: for a Claude Code agent 100K to 1M, the range its docs give (another value it would clamp or ignore without a word); for a Codex agent any count of tokens, since Codex documents no range; for an Antigravity agent 100K to 1M, since agy fails a turn below one message's size and ignores a point above its window. Nothing was changed.
+When: You ran `dockingbird set NAME --compact-at` with a value in no form Claude Code's own `/autocompact` takes (`auto` for the tool's own window, a token count, `600k`, `1M`, or `600` for 600 thousand), or outside the agent's range: for a Claude Code agent 100K to 1M, the range its docs give (another value it would clamp or ignore without a word); for a Codex agent any count of tokens, since Codex documents no range; for an Antigravity agent 100K to 1M, since agy fails a turn below one message's size and ignores a point above its window. An OpenCode agent takes no compact point in this release, `auto` included. Nothing was changed.
 
 ```text
 The compact point must be auto, or 100K to 1M tokens in Claude Code's own forms:
@@ -12194,16 +12358,62 @@ The compact point must be auto, or 100K to 1M tokens in these forms:
 See: dockingbird set -h
 ```
 
+Or:
+
+```text
+OpenCode takes no compact point in this release; nothing changed.
+See: dockingbird set -h
+```
+
 Next step: dockingbird set -h
 
 Exit status: 2 (usage).
 
+### SET_OPENCODE_PROVIDER
+
+When: You ran `dockingbird set NAME --model` for an OpenCode agent with a model of another provider than the one it runs on, or of a provider Dockingbird doesn't know, or Dockingbird couldn't read the model it runs. An OpenCode agent has only its own provider's key, so set keeps it on that provider; start another agent for another provider. Nothing changed.
+
+```text
+{name} runs on {provider} and has only {provider}'s key, so set keeps it there;
+nothing changed. Start another agent for another provider:
+dockingbird start --harness opencode -- --model <provider>/<model>
+```
+
+Or:
+
+```text
+An OpenCode model's provider is one of: {providers}. Nothing changed.
+See: dockingbird set -h
+```
+
+Or:
+
+```text
+Dockingbird couldn't read which provider {name} runs on, so it can't check
+the new model's; nothing changed. Try again once it has started.
+```
+
+Next step, as the message gives it:
+
+- dockingbird start --harness opencode -- --model \<provider>/\<model>
+- dockingbird set -h
+- none, where the message only informs
+
+Exit status: 1 (a problem Dockingbird printed).
+
 ### SET_VALUE_INVALID
 
-When: You ran `dockingbird set` with a model or effort Dockingbird can't hand to the tool as one argument: empty, with a control character, longer than the bound, starting with `-`, or (an effort) holding `=`. The line names the rule; type the value as the tool's own option takes it.
+When: You ran `dockingbird set` with a model or effort Dockingbird can't hand to the tool as one argument: empty, with a control character, longer than the bound, starting with `-`, or (an effort) holding `=`. The line names the rule; type the value as the tool's own option takes it. An OpenCode model is `<provider>/<model>`: a provider id, a `/`, then the model's own name.
 
 ```text
 The {field} must be printable, at most {count} characters, and not start with -.
+See: dockingbird set -h
+```
+
+Or:
+
+```text
+An OpenCode model is <provider>/<model>: a provider, a /, then the model.
 See: dockingbird set -h
 ```
 
@@ -15121,7 +15331,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### CONFIG_INVALID_FILE
 
-When: `dockingbird config add` or `dockingbird config remove` refused the file or the name you gave, or a start refused its config: the line names the setting that failed, never its value, and says why in one of these words: `has a key Dockingbird doesn't know` (the setting named has a key that isn't one of Dockingbird's), `the wrong type`, `not an allowed value`, `not a flag it takes (Claude: --effort, --fallback-model, --max-turns, --model; Codex: --model, -c, -m; Antigravity: --effort, --model)` (a tool argument in a flag's place that the tool doesn't take here), `empty`, `too long`, `too many`, `out of range`, `has an unprintable character`, `has a secret in it`, `not a valid name`, `a name Dockingbird keeps`, `repeated`, `cannot go with another key here` (two settings that can't be used together, for example the `full` set of `tools` in a config that works in a `scratch` folder), `not an allowed path`, `not a file Dockingbird can read safely`, `missing`, `too large`, `not UTF-8 text`, `not well formed` (a config that isn't valid TOML), `only for a config you added`, `a repository's config cannot ask for a browser, its extensions or its policy; set them on a config you added` (a `browser`, its extensions or its policy in a checkout's own config), `a repository's config cannot ask for a local model; set it on a config you added` (a local model in a checkout's own config), `not a Chrome Web Store link, a 32-letter extension id or a folder path starting with / or ~/` (an extension the browser can't be given), `its signing key under configs/.extension-keys can't be read; remove it and add the config again for a new id` (the key Dockingbird keeps for a folder extension is damaged), `is Codex, the tool the agent runs` (its fallback is the tool it runs already, so it can't move there), `can't be read` (a file the config names), or `refused by the check` (a refusal that gave no reason). A config must be a regular `.toml` file of yours outside Dockingbird's folder, and a name is lowercase letters, digits and dashes. A config runs in its own `mode` and `harness` only, so `--terminal` or `--harness` can't change them.
+When: `dockingbird config add` or `dockingbird config remove` refused the file or the name you gave, or a start refused its config: the line names the setting that failed, never its value, and says why in one of these words: `has a key Dockingbird doesn't know` (the setting named has a key that isn't one of Dockingbird's), `the wrong type`, `not an allowed value`, `not a flag it takes (Claude: --effort, --fallback-model, --max-turns, --model; Codex: --model, -c, -m; Antigravity: --effort, --model; OpenCode: --model, -m)` (a tool argument in a flag's place that the tool doesn't take here), `empty`, `too long`, `too many`, `out of range`, `has an unprintable character`, `has a secret in it`, `not a valid name`, `a name Dockingbird keeps`, `repeated`, `cannot go with another key here` (two settings that can't be used together, for example the `full` set of `tools` in a config that works in a `scratch` folder), `not an allowed path`, `not a file Dockingbird can read safely`, `missing`, `too large`, `not UTF-8 text`, `not well formed` (a config that isn't valid TOML), `only for a config you added`, `a repository's config cannot ask for a browser, its extensions or its policy; set them on a config you added` (a `browser`, its extensions or its policy in a checkout's own config), `a repository's config cannot ask for a local model; set it on a config you added` (a local model in a checkout's own config), `not a Chrome Web Store link, a 32-letter extension id or a folder path starting with / or ~/` (an extension the browser can't be given), `its signing key under configs/.extension-keys can't be read; remove it and add the config again for a new id` (the key Dockingbird keeps for a folder extension is damaged), `is Codex, the tool the agent runs` (its fallback is the tool it runs already, so it can't move there), `can't be read` (a file the config names), or `refused by the check` (a refusal that gave no reason). A config must be a regular `.toml` file of yours outside Dockingbird's folder, and a name is lowercase letters, digits and dashes. A config runs in its own `mode` and `harness` only, so `--terminal` or `--harness` can't change them.
 
 ```text
 {file}: invalid ({key}: {cause})
@@ -15389,7 +15599,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### START_NO_SIGNIN_BUS
 
-When: You started an agent without a terminal for a tool that isn't signed in and has no API key saved: nobody would see its sign-in, so nothing was started. Sign in once with `dockingbird login`. When `~/.claude/settings.json` was skipped on the way (a link, or a file others may write, say), the message names it and the rule, since that file may hold your only Claude login: make it a plain file of yours (not a link) that only you can write, readable and under 64 KiB. For Antigravity, sign in with `dockingbird login agy`, `--api-key`, `--adc -`, or `--here`.
+When: You started an agent without a terminal for a tool that isn't signed in and has no API key saved: nobody would see its sign-in, so nothing was started. Sign in once with `dockingbird login`. When `~/.claude/settings.json` was skipped on the way (a link, or a file others may write, say), the message names it and the rule, since that file may hold your only Claude login: make it a plain file of yours (not a link) that only you can write, readable and under 64 KiB. For Antigravity, sign in with `dockingbird login agy`, `--api-key`, `--adc -`, or `--here`. For OpenCode, the message names the provider of the agent's model whose API key isn't saved: save it with `dockingbird login opencode --provider <id> --api-key`.
 
 ```text
 {harness} isn't signed in, so nothing was started.
@@ -15415,10 +15625,19 @@ dockingbird login agy
 Or use --api-key, --adc -, or --here (this computer's agy sign-in).
 ```
 
+Or:
+
+```text
+OpenCode has no saved API key for {provider}, so nothing was started.
+An agent without a terminal can't sign in. Save one first:
+dockingbird login opencode --provider {provider} --api-key
+```
+
 Next step, as the message gives it:
 
 - dockingbird login {tool:cli}
 - dockingbird login agy
+- dockingbird login opencode --provider {provider} --api-key
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -15661,7 +15880,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### INSTRUCTION_FILE_UNREAD
 
-When: You started an agent with `--agent-md` or `--claude-md` where its tool would not read that file at startup: a scratch folder, Codex or Antigravity with `--claude-md`, a config's command whose repo settings don't load for Claude (its `repo_settings` is off, or the checkout isn't trusted), or Codex in a trusted checkout whose branch has `AGENTS.override.md`. Nothing was started.
+When: You started an agent with `--agent-md` or `--claude-md` where its tool would not read that file at startup: a scratch folder, Codex, Antigravity or OpenCode with `--claude-md`, a config's command whose repo settings don't load for Claude (its `repo_settings` is off, or the checkout isn't trusted), or Codex in a trusted checkout whose branch has `AGENTS.override.md`. Nothing was started.
 
 ```text
 A scratch folder has no repo copy, so {option} can't be used there; nothing was started.
@@ -15682,6 +15901,14 @@ Or:
 Antigravity doesn't read CLAUDE.md at startup, so --claude-md can't be used
 with Antigravity; nothing was started.
 Give Antigravity the file with --agent-md PATH instead.
+```
+
+Or:
+
+```text
+OpenCode doesn't read CLAUDE.md at startup, so --claude-md can't be used
+with OpenCode; nothing was started.
+Give OpenCode the file with --agent-md PATH instead.
 ```
 
 Or:
@@ -16575,7 +16802,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### MCP_CONNECTED
 
-When: You ran `dockingbird mcp install` and it connected Dockingbird's tools to Claude Code or Codex with the tool's own `mcp add`, and recorded it; the line shows how to undo it. The by-hand form: `--connected NAME` recorded a connection you made yourself.
+When: You ran `dockingbird mcp install` and it connected Dockingbird's tools to Claude Code or Codex with the tool's own `mcp add`, and recorded it; the line shows how to undo it. The by-hand form: `--connected NAME` recorded a connection you made yourself. OpenCode has no `mcp add`, so for it the server is written into `~/.config/opencode/opencode.json` under `mcp.servers`, every other setting kept.
 
 ```text
 Connected Dockingbird's tools to Claude Code: {path}
@@ -16593,6 +16820,13 @@ Or:
 
 ```text
 Connected Dockingbird's tools to Antigravity: {path}
+To undo, remove its dockingbird server from that file.
+```
+
+Or:
+
+```text
+Connected Dockingbird's tools to OpenCode: {path}
 To undo, remove its dockingbird server from that file.
 ```
 
@@ -16629,6 +16863,12 @@ Antigravity already has Dockingbird's tools; nothing changed.
 Or:
 
 ```text
+OpenCode already has Dockingbird's tools; nothing changed.
+```
+
+Or:
+
+```text
 {name} is already recorded as connected; nothing changed.
 ```
 
@@ -16638,7 +16878,7 @@ Exit status: 0 (done).
 
 ### MCP_CONNECT_FAILED
 
-When: You ran `dockingbird mcp install` and the tool's own `mcp add` failed or didn't answer, so nothing was recorded. What the tool printed is not shown; the message gives the command to run yourself, then the one that records it. With a `DOCKINGBIRD_HOME` that is not the default, that command passes it, on a second line after a `\`, so copy both lines.
+When: You ran `dockingbird mcp install` and the tool's own `mcp add` failed or didn't answer, so nothing was recorded. What the tool printed is not shown; the message gives the command to run yourself, then the one that records it. With a `DOCKINGBIRD_HOME` that is not the default, that command passes it, on a second line after a `\`, so copy both lines. For OpenCode, its config file couldn't be written: it is a link or not a plain file, it is too large to read, it isn't a JSON object, its `mcp` or `mcp.servers` isn't an object, or the write itself failed (a folder or the disk refused it). Nothing was written over it; the message gives the server's entry to add under `mcp.servers` yourself.
 
 ```text
 Claude Code didn't take Dockingbird's tools: {path}
@@ -16685,6 +16925,15 @@ Add this server as dockingbird under mcpServers there, then record it:
   dockingbird mcp install --connected antigravity
 ```
 
+Or:
+
+```text
+Couldn't write OpenCode's settings: {path}
+Add this server as dockingbird under mcp.servers there, then record it:
+  {definition}
+  dockingbird mcp install --connected opencode
+```
+
 Next step, as the message gives it:
 
 - claude mcp add --scope user dockingbird -- dockingbird mcp
@@ -16692,6 +16941,7 @@ Next step, as the message gives it:
 - claude mcp add --scope user dockingbird --env DOCKINGBIRD_HOME={shell_home} -- dockingbird mcp
 - codex mcp add dockingbird --env DOCKINGBIRD_HOME={shell_home} -- dockingbird mcp
 - dockingbird mcp install --connected antigravity
+- dockingbird mcp install --connected opencode
 
 Exit status: 1 (a problem Dockingbird printed).
 
@@ -16790,6 +17040,19 @@ Or:
 
 ```text
 No agy program on your PATH could be used, so Antigravity wasn't checked.
+```
+
+Or:
+
+```text
+OpenCode no longer has Dockingbird's tools.
+Connect them again: dockingbird mcp install
+```
+
+Or:
+
+```text
+No opencode program on your PATH could be used, so OpenCode wasn't checked.
 ```
 
 Or:
@@ -18012,6 +18275,13 @@ You connected Antigravity yourself; Dockingbird changed none of its settings.
 Remove its dockingbird server from {path} yourself if you want.
 ```
 
+Or:
+
+```text
+You connected OpenCode yourself; Dockingbird changed none of its settings.
+Remove its dockingbird server from {path} yourself if you want.
+```
+
 Next step: none; it only informs.
 
 Exit status: 0 (done).
@@ -18029,6 +18299,13 @@ Or:
 
 ```text
 Antigravity could not be disconnected from Dockingbird. Remove its
+dockingbird server from {path} yourself.
+```
+
+Or:
+
+```text
+OpenCode could not be disconnected from Dockingbird. Remove its
 dockingbird server from {path} yourself.
 ```
 
@@ -19826,7 +20103,7 @@ Exit status: 0 (done).
 
 ### CONNECT_VAULT_INVALID
 
-When: You ran `dockingbird connect NAME --vault`, and one of its words was refused before the passphrase was asked for; nothing was saved. The line names which: a manager other than `gopass`; a store that isn't a real folder under Dockingbird's `vaults` folder (a missing folder, a link, or a file in its place is refused), and the line adds that the folder must hold the whole home that `gopass setup --crypto age --storage fs` filled; a login name that isn't lowercase letters, digits and hyphens (the line numbers the `--login` words from 1 in the order given and names the refused one by its number, never the name typed); a site that isn't an origin such as `https://example.com` or `https://example.com:8443`, with no path or anything else after it (the line names its login, never the site's text); a username that is empty or has a control character (the line names its login, never the username); two `--login` words with the same name (the line names it); a `--totp` that names none of the `--login` names; or no `--login` at all. Then the two options that describe a `--totp` login's code page: a `--code-origin` or `--reveal` that names a login `--totp` doesn't mark (the line names the option); a second `--code-origin` for one login; a code origin that isn't an origin, by the same rule as a site (the line names its login); or `--reveal` steps that are too many for one login, or one that is empty, too long, has a control character or starts or ends with a space (the line names its login and the bounds).
+When: You ran `dockingbird connect NAME --vault`, and one of its words was refused before the passphrase was asked for; nothing was saved. The line names which: a manager other than `gopass`; a store that isn't a real folder under Dockingbird's `vaults` folder (a missing folder, a link, or a file in its place is refused), and the line adds that the folder must hold the whole home that `gopass setup --crypto age --storage fs` filled; a login name that isn't lowercase letters, digits and hyphens (the line numbers the `--login` words from 1 in the order given and names the refused one by its number, never the name typed); a site that isn't an origin such as `https://example.com` or `https://example.com:8443`, with no path or anything else after it (the line names its login, never the site's text); a username that is empty or has a control character (the line names its login, never the username); two `--login` words with the same name (the line names it); a `--totp` that names none of the `--login` names; or no `--login` at all. Then the two options that describe a `--totp` login's code page: a `--code-origin` or `--reveal` that names a login `--totp` doesn't mark (the line names the option); a second `--code-origin` for one login; a code origin that isn't an origin, by the same rule as a site (the line names its login); or `--reveal` steps that are too many for one login, or one that is empty, too long, has a control character or starts or ends with a space (the line names its login and the bounds). `--identifier-first` must also name a login listed by `--login`. Use it when a site asks for the username alone before showing its password field.
 
 ```text
 {word} isn't a password manager Dockingbird uses. Use --vault gopass.
@@ -19881,6 +20158,12 @@ Or:
 
 ```text
 {option} names a login that --totp doesn't mark.
+```
+
+Or:
+
+```text
+--identifier-first names a login that isn't one of --login's names.
 ```
 
 Or:
@@ -20452,7 +20735,7 @@ Exit status: 0 (done).
 
 ### SERVE_BROWSER_LOGIN
 
-When: An agent asked Dockingbird to sign in to a site in the browser `dockingbird serve` lends it, and `serve` typed the login's password, with its username when the agent named a field for it, or its current time-based code, into the page, and the site took it. The line names the agent, the site, the login by its name and how the typing went, as an input line does. It never shows the username, the password or the code, and Dockingbird tells the agent none of them.
+When: An agent asked Dockingbird to sign in to a site in the browser `dockingbird serve` lends it, and `serve` typed the login's password, with its username when the agent named a field for it, or its current time-based code, into the page, and the site took it. With `--identifier-first`, the same fill can enter the username and wait for the password at the login's origin. The line names the agent, the site, the login by its name and how the typing went, as an input line does. It never shows the username, the password or the code, and Dockingbird tells the agent none of them.
 
 ```text
 {other} signed in to {origin} as {login} for {name}: {typing}
@@ -20464,7 +20747,7 @@ Exit status: 0 (done).
 
 ### SERVE_BROWSER_LOGIN_REFUSED
 
-When: An agent's sign-in to a site in the lent browser was refused, or the site didn't accept it, and the agent was told the same reason: no browser was lent to it; the page isn't on the login's site, the named field isn't a password field, or the page has no code field, username field or sign-in button by that name, so nothing was typed; the vault has no entry, or no time-based code, for that login, or couldn't be read; the stored password has a character Dockingbird won't type; the browser isn't on a temporary profile; the login's second factor is a counter (HOTP), not a time-based code; the site didn't accept the sign-in, and the field was cleared; the Mac refused the typing itself (a window in front of the browser, its tab gone or not focused), and this line's words say what and where; another window came in front while the host typed, so the typing stopped and nothing was sent (the agent may ask again once the desktop is quiet); or the agent let the browser go before the result came back, and what was typed was cleared. No password or code reached the agent.
+When: An agent's sign-in to a site in the lent browser was refused, or the site didn't accept it, and the agent was told the same reason: no browser was lent to it; the page isn't on the login's site, the named field isn't a password field, or the page has no code field, username field or sign-in button by that name, so nothing was typed; the vault has no entry, or no time-based code, for that login, or couldn't be read; the stored password has a character Dockingbird won't type; the browser isn't on a temporary profile; the login's second factor is a counter (HOTP), not a time-based code; the site didn't accept the sign-in, and the field was cleared; the Mac refused the typing itself (a window in front of the browser, its tab gone or not focused), and this line's words say what and where; another window came in front while the host typed, so the typing stopped and nothing was sent (the agent may ask again once the desktop is quiet); or the agent let the browser go before the result came back, and what was typed was cleared. With `--identifier-first`, `field-not-password` can also mean that the password page did not appear after the username. The agent's answer describes the page and the typist closes the sign-in tab. No password or code reached the agent.
 
 ```text
 {other}'s sign-in to {origin} for {name} was refused: {refusal}

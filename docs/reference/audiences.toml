@@ -33,6 +33,7 @@ ga = [
     "mcp",
     "native",
     "node",
+    "opencode",
     "org",
     "pin",
     "questions",
