@@ -528,6 +528,7 @@ _SRC_Q6_LMH_AM1 = r"""
                   + q6_dot16_nosx(u1.z, u1.w, u2.x, xr + 8)
                   + q6_dot16_nosx(u2.y, u2.z, u2.w, xr + 12);
         float tot_h = float(half(simd_sum(fma(acc, sc, bi * sx))));
+        if (isnan(tot_h)) tot_h = -INFINITY;
         if (tot_h > best_v || (tot_h == best_v && r < best_i)) {
             best_v = tot_h;
             best_i = r;
@@ -571,7 +572,7 @@ _SRC_Q6_LMH_AM2 = r"""
         for (int s = 1; s < 8; ++s) {
             if (sv[s] > bv || (sv[s] == bv && si[s] < bi)) { bv = sv[s]; bi = si[s]; }
         }
-        out[0] = bi;
+        out[0] = (bi >= 0 && bi < V) ? bi : 0;
     }
 """
 
@@ -616,7 +617,7 @@ def q6_lm_head_argmax(lm_head, x: mx.array) -> mx.array:
         output_shapes=[(ntg,), (ntg,)], output_dtypes=[mx.float32, mx.int32],
     )
     (out,) = _kQ6LmhAm2(
-        inputs=[tv, ti], template=[("NTG", ntg)],
+        inputs=[tv, ti], template=[("NTG", ntg), ("V", V)],
         grid=(256, 1, 1), threadgroup=(256, 1, 1),
         output_shapes=[(1,)], output_dtypes=[mx.int32],
     )
@@ -680,6 +681,7 @@ _SRC_Q4_LMH_TOP2_1 = r"""
                   + (q4_dot8_eo(u1.x, float4(xe[4]), float4(xo[4])) + q4_dot8_eo(u1.y, float4(xe[5]), float4(xo[5])))
                   + (q4_dot8_eo(u1.z, float4(xe[6]), float4(xo[6])) + q4_dot8_eo(u1.w, float4(xe[7]), float4(xo[7])));
         float tot_h = float(half(simd_sum(fma(acc, sc, bi * sx))));
+        if (isnan(tot_h)) tot_h = -INFINITY;
         if (lane == 0) top2_insert(v1, i1, v2, i2, tot_h, r);
     }
     threadgroup float sv1[8], sv2[8];
@@ -725,7 +727,9 @@ _SRC_Q4_LMH_TOP2_2 = r"""
             top2_insert(bv1, bi1, bv2, bi2, sv1[s], si1[s]);
             top2_insert(bv1, bi1, bv2, bi2, sv2[s], si2[s]);
         }
-        out_ids[0] = bi1; out_ids[1] = bi2;
+        int o1 = (bi1 >= 0 && bi1 < V) ? bi1 : 0;
+        int o2 = (bi2 >= 0 && bi2 < V) ? bi2 : ((V > 1) ? (o1 == 0 ? 1 : 0) : 0);
+        out_ids[0] = o1; out_ids[1] = o2;
         out_vals[0] = bv1; out_vals[1] = bv2;
     }
 """
@@ -774,14 +778,87 @@ def q4_lm_head_top2(lm_head, x: mx.array) -> tuple[mx.array, mx.array]:
         output_dtypes=[mx.float32, mx.int32, mx.float32, mx.int32],
     )
     out_ids, out_vals = _kQ4LmhTop2_2(
-        inputs=[v1, i1, v2, i2], template=[("NTG", ntg)],
+        inputs=[v1, i1, v2, i2], template=[("NTG", ntg), ("V", V)],
         grid=(256, 1, 1), threadgroup=(256, 1, 1),
         output_shapes=[(2,), (2,)], output_dtypes=[mx.int32, mx.float32],
     )
     return out_ids, out_vals
 
 
+_SRC_Q4_LMH_AM1 = r"""
+    uint tid = thread_position_in_threadgroup.x;
+    uint lane = thread_index_in_simdgroup;
+    uint sg = simdgroup_index_in_threadgroup;
+    uint tg = threadgroup_position_in_grid.x;
+    uint ntg = threadgroups_per_grid.x;
+
+    const device half4* x4_dev = (const device half4*)x + lane * 16;
+    half4 xe[8], xo[8];
+    float sx = 0.0f;
+    #pragma clang loop unroll(full)
+    for (int g = 0; g < 8; ++g) {
+        half4 a = x4_dev[2 * g], b = x4_dev[2 * g + 1];
+        xe[g] = half4(a.x, a.z, b.x, b.z);
+        xo[g] = half4(a.y, a.w, b.y, b.w);
+        float4 fa = float4(a), fb = float4(b);
+        sx += ((fa.x + fa.y) + (fa.z + fa.w)) + ((fb.x + fb.y) + (fb.z + fb.w));
+    }
+
+    int rows_per_tg = (V + (int)ntg - 1) / (int)ntg;
+    int r0 = (int)tg * rows_per_tg;
+    int r1 = metal::min(r0 + rows_per_tg, V);
+
+    float v1 = -INFINITY;
+    int i1 = 0x7fffffff;
+    for (int r = r0 + (int)sg; r < r1; r += 8) {
+        const device uint4* wr4 = (const device uint4*)(w + (size_t)r * 256 + lane * 8);
+        uint4 u0 = wr4[0], u1 = wr4[1];
+        float sc = float(scales[(size_t)r * 32 + lane]);
+        float bi = float(biases[(size_t)r * 32 + lane]);
+        float acc = (q4_dot8_eo(u0.x, float4(xe[0]), float4(xo[0])) + q4_dot8_eo(u0.y, float4(xe[1]), float4(xo[1])))
+                  + (q4_dot8_eo(u0.z, float4(xe[2]), float4(xo[2])) + q4_dot8_eo(u0.w, float4(xe[3]), float4(xo[3])))
+                  + (q4_dot8_eo(u1.x, float4(xe[4]), float4(xo[4])) + q4_dot8_eo(u1.y, float4(xe[5]), float4(xo[5])))
+                  + (q4_dot8_eo(u1.z, float4(xe[6]), float4(xo[6])) + q4_dot8_eo(u1.w, float4(xe[7]), float4(xo[7])));
+        float tot_h = float(half(simd_sum(fma(acc, sc, bi * sx))));
+        if (isnan(tot_h)) tot_h = -INFINITY;
+        if (lane == 0 && (tot_h > v1 || (tot_h == v1 && r < i1))) { v1 = tot_h; i1 = r; }
+    }
+    threadgroup float sv1[8];
+    threadgroup int si1[8];
+    if (lane == 0) { sv1[sg] = v1; si1[sg] = i1; }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0) {
+        float bv = -INFINITY; int bi = 0x7fffffff;
+        for (int s = 0; s < 8; ++s) {
+            if (sv1[s] > bv || (sv1[s] == bv && si1[s] < bi)) { bv = sv1[s]; bi = si1[s]; }
+        }
+        tg_v[tg] = bv; tg_i[tg] = bi;
+    }
+"""
+
+_kQ4LmhAm1 = mx.fast.metal_kernel(
+    name="q4_lmh_am1_v12",
+    input_names=["x", "w", "scales", "biases"],
+    output_names=["tg_v", "tg_i"],
+    source=_SRC_Q4_LMH_AM1,
+    header=_HDR_Q4_LMH,
+)
+_Q4_LMH_AM_NTG = 2432
+
+
 def q4_lm_head_argmax(lm_head, x: mx.array) -> mx.array:
-    """Fused 4-bit lm_head + greedy argmax returning [1, 1] int32."""
-    ids, _ = q4_lm_head_top2(lm_head, x)
-    return ids[:1].reshape(1, 1)
+    """Dedicated single-best fused 4-bit lm_head + greedy argmax returning [1, 1] int32."""
+    V = int(lm_head.scales.shape[0])
+    ntg = _Q4_LMH_AM_NTG
+    tv, ti = _kQ4LmhAm1(
+        inputs=[x.reshape(-1), lm_head.weight.reshape(-1), lm_head.scales.reshape(-1), lm_head.biases.reshape(-1)],
+        template=[("V", V)],
+        grid=(ntg * 256, 1, 1), threadgroup=(256, 1, 1),
+        output_shapes=[(ntg,), (ntg,)], output_dtypes=[mx.float32, mx.int32],
+    )
+    (out,) = _kQ6LmhAm2(
+        inputs=[tv, ti], template=[("NTG", ntg), ("V", V)],
+        grid=(256, 1, 1), threadgroup=(256, 1, 1),
+        output_shapes=[(1,)], output_dtypes=[mx.int32],
+    )
+    return out.reshape(1, 1)

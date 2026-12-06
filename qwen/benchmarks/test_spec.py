@@ -95,6 +95,9 @@ def main() -> None:
             f"verifies {st['verify']}, accepted {st['accepted']}/{st['drafted']}{mtp_note}",
             flush=True,
         )
+        assert div is None and len(a) == len(b), (
+            f"[{name}/greedy] speculative diverged from baseline at token {div} (lens {len(a)} vs {len(b)})"
+        )
 
     ids = tok.apply_chat_template(prompts["code-edit"], add_generation_prompt=True, reasoning_effort="off")
     G.generate_step = spec

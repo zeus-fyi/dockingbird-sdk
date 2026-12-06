@@ -12,7 +12,7 @@ from . import (
     speculative,
     tree_spec,
 )
-from .fastqwen4 import optimize, reserve_kv, to_fp16
+from .fastqwen4 import BatchCompactIdxCache, CompactIdxCache, Q8KVCache, optimize, reserve_kv, to_fp16
 from .pcore_opt import (
     FastPromptLookup,
     make_rng,
@@ -23,7 +23,10 @@ from .pcore_opt import (
 )
 
 __all__ = [
+    "BatchCompactIdxCache",
+    "CompactIdxCache",
     "FastPromptLookup",
+    "Q8KVCache",
     "batch_decode",
     "draft_model",
     "fastqwen4",

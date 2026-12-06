@@ -212,7 +212,11 @@ def tree_forward(
     depths, anc, kth_anc = _build_tree_tables(parents)
     parents_mx = mx.array(parents, mx.int32)
 
+    if len(cache) != len(inner.layers):
+        raise ValueError(f"tree_forward requires len(cache)=={len(inner.layers)}, got {len(cache)}")
     attn_c0 = cache[inner.first_attention]
+    if getattr(attn_c0, "_is_live_paged", False):
+        raise ValueError("tree_forward does not support LivePagedCacheList; call materialize_paged_cache() first")
     offset = int(attn_c0[0].offset)
     pos_mx = mx.array([offset + d for d in depths], mx.int32)
 
@@ -333,15 +337,23 @@ def tree_forward(
 
 
 def can_sparse_tree(model, cache: list, max_depth: int) -> bool:
-    """True when tree_forward is 100% exact at the current cache offset (either dense or
-    does not straddle a 4-token QSA block completion inside the tree)."""
+    """True when tree_forward is 100% exact at the current cache offset (non-paged, and either
+    stays strictly within the dense budget across all depths or does not straddle a 4-token QSA
+    block completion inside the tree)."""
     inner = model.model
     fa = cache[inner.first_attention]
+    if getattr(fa, "_is_live_paged", False):
+        return False
     off = int(fa[0].offset)
     attn = inner.layers[inner.first_attention].self_attn
-    if not attn.sparse_attention or off <= attn.indexer.token_budget:
-        return True
     R = int(attn.indexer.compress_ratio)
+    if not attn.sparse_attention:
+        return True
+    # Dense branch lets every node attend all cached tokens; exact iff deepest node has <= block_topk blocks.
+    if off + max_depth <= int(attn.indexer.token_budget) + R - 2:
+        return True
+    if off <= int(attn.indexer.token_budget):
+        return False
     return ((off + max_depth + 1) // R) == (off // R)
 
 
@@ -353,6 +365,10 @@ def commit_tree(model, cache: list, cap: dict, path: list[int]) -> None:
     kth_anc = cap["kth_anc"]
     n_keep = len(path)
 
+    if len(cache) != len(inner.layers):
+        raise ValueError(f"commit_tree requires len(cache)=={len(inner.layers)}, got {len(cache)}")
+    if getattr(cache[inner.first_attention], "_is_live_paged", False):
+        raise ValueError("commit_tree does not support LivePagedCacheList")
     for li, (layer, c) in enumerate(zip(inner.layers, cache, strict=True)):
         if li in cap["ple"]:
             prev, ids, n_prev, eos, st, conv_in, st_len = cap["ple"][li]
@@ -390,7 +406,7 @@ def commit_tree(model, cache: list, cap: dict, path: list[int]) -> None:
             if isinstance(idx_cache, fastqwen4.CompactIdxCache):
                 idx_cache.update_from_prefill(rk_acc, idxr)
             else:
-                idxr._update_cache(rk_acc[:, :, None, :], idx_cache, None)
+                idxr._update_cache(rk_acc, idx_cache, None)
 
 
 def tree_verify_accept(
@@ -433,7 +449,10 @@ def tree_verify_accept(
             else:
                 final = pred
                 break
-        rows_lp = [logits[idx] for idx in path]  # lazy logits; caller computes logprobs only if needed
+        rows_lp = []
+        for idx in path:
+            lg_f32 = logits[idx].astype(mx.float32)
+            rows_lp.append(lg_f32 - mx.logsumexp(lg_f32, keepdims=True))
         return path, accepted, final, rows_lp
 
     # Exact lossless tree speculative sampling!

@@ -275,10 +275,17 @@ def _attn_call(self, x, mask=None, cache=None):
     if kv_cache is not None:
         if (not is_live_paged and S >= 512 and kv_cache.keys is not None
                 and (kv_cache.offset + S) > kv_cache.keys.shape[2]):
-            # Geometric KV growth up to 32K tokens (<=320 MiB max slack / 10L): cuts 256K
-            # full-KV mx.concatenate copies by ~12x (128 -> 11)!
-            kv_cache.step = min(32768, max(int(kv_cache.step), max(2048, (kv_cache.offset // 2) & ~255)))
-        k, v = kv_cache.update_and_fetch(k, v)
+            # v12 exact-boundary geometric KV growth ladder: hits 32K/64K/128K/256K/512K/1M with
+            # zero overshoot slack at 256K/512K while cutting 0->512K KV concat copies 15 -> 6!
+            if kv_cache.offset >= 262144:
+                kv_cache.step = max(int(kv_cache.step), 131072)
+            else:
+                kv_cache.step = min(65536, max(int(kv_cache.step), max(2048, (kv_cache.offset // 2) & ~255)))
+        if isinstance(kv_cache, Q8KVCache) and not is_live_paged:
+            kv_cache.update_q8(k, v)
+            k = v = None
+        else:
+            k, v = kv_cache.update_and_fetch(k, v)
     # v9/v11 fast sparse prefill/verify path (supports both contiguous & zero-copy LivePagedCacheList!)
     idxr = self.indexer
     if (B == 1 and S >= 2 and x.dtype == mx.float16 and kv_cache is not None
@@ -291,7 +298,7 @@ def _attn_call(self, x, mask=None, cache=None):
         split = idxr.n_heads * idxr.head_dim
         iq = iqk[..., :split].reshape(1, S, idxr.n_heads, idxr.head_dim)
         raw_k = iqk[..., split:].reshape(1, S, idxr.head_dim)
-        if is_live_paged:
+        if is_live_paged and cache.offset > idxr.token_budget:
             idx_cache.update_from_prefill(raw_k, idxr, base_blocks=cache.base_blocks)
             kv_len = cache.offset
             n_blocks = kv_len // r
@@ -304,41 +311,116 @@ def _attn_call(self, x, mask=None, cache=None):
             gated = _AK_BATCH.qsa_flash_prefill_paged(
                 q, cache.arena.arena_k, cache.arena.arena_v, cache.page_table,
                 kv_cache.keys, kv_cache.values, cache.base_len, gate, ids_b, n_complete, offset, r,
-                wn=(8 if S <= 128 else 4),
+                wn=(8 if S <= 128 else (2 if kv_len >= 65536 else 4)),
             )
             return self.o_proj(gated)
+        if not is_live_paged:
+            if isinstance(idx_cache, CompactIdxCache):
+                kv_len = idx_cache.update_from_prefill(raw_k, idxr)
+                idx_stride = 1
+            else:
+                raw_k_all = idxr._update_cache(raw_k, idx_cache, None)
+                kv_len = raw_k_all.shape[1]
+                idx_stride = r
+            if kv_len > idxr.token_budget:
+                n_blocks = kv_len // r
+                iq = idxr.rope(idxr.q_layernorm(iq).transpose(0, 2, 1, 3), offset=offset)
+                n_complete = ((offset + 1 + mx.arange(S)) // r)[None]
+                _, ids_b = _AK_BATCH.qsa_prefill_topk(
+                    iq, idx_cache.values, n_blocks, n_complete, 512, r, idx_stride=idx_stride
+                )
+                gated = _AK_BATCH.qsa_flash_prefill(
+                    q, kv_cache.keys, kv_cache.values, gate, ids_b, n_complete, offset, r,
+                    wn=(8 if S <= 128 else (2 if kv_len >= 65536 else 4)),
+                )
+                return self.o_proj(gated)
+            deps = tuple(a for a in (idx_cache.keys, idx_cache.values) if a is not None)
+            if deps:
+                kv_cache.keys = mx.depends(kv_cache.keys, deps)
+            if k is None:
+                k, v = kv_cache.dequant_slice(0, kv_len)
+            out = scaled_dot_product_attention(q, k, v, cache=kv_cache, scale=self.scale, mask=mask)
+            out = out.transpose(0, 2, 1, 3).reshape(1, S, -1)
+            return self.o_proj(out * mx.sigmoid(gate))
+    if is_live_paged:
+        # Fallback path when LivePagedCacheList misses fast sparse kernels (e.g., S==1 with
+        # FASTQWEN4_DISABLE_FAST_DECODE=1, non-fp16, or sparse_attention=False): assemble full
+        # [base_pages, tail] K/V + block keys so attention NEVER attends over tail-only!
+        k_parts = [cache.arena.arena_k[s : s + 1] for s in cache.page_ids]
+        v_parts = [cache.arena.arena_v[s : s + 1] for s in cache.page_ids]
+        k_parts.append(k)
+        v_parts.append(v)
+        k_full = mx.concatenate(k_parts, axis=2) if len(k_parts) > 1 else k_parts[0]
+        v_full = mx.concatenate(v_parts, axis=2) if len(v_parts) > 1 else v_parts[0]
+        r = int(idxr.compress_ratio)
+        split = idxr.n_heads * idxr.head_dim
+        raw_k_fb = iqk[..., split:].reshape(B, S, idxr.head_dim)
         if isinstance(idx_cache, CompactIdxCache):
-            kv_len = idx_cache.update_from_prefill(raw_k, idxr)
-            idx_stride = 1
+            idx_cache.update_from_prefill(raw_k_fb, idxr, base_blocks=cache.base_blocks)
         else:
-            raw_k_all = idxr._update_cache(raw_k, idx_cache, None)
-            kv_len = raw_k_all.shape[1]
-            idx_stride = r
+            idxr._update_cache(raw_k_fb, idx_cache, None)
+        kv_len = int(k_full.shape[2])
+        fb_mask = mask
         if kv_len > idxr.token_budget:
+            i_parts = [cache.arena.arena_idx[s : s + 1] for s in cache.page_ids]
+            nb_t = idx_cache.offset // r
+            if idx_cache.values is not None and nb_t > 0:
+                i_parts.append(idx_cache.values[..., :nb_t, :])
+            all_iv = mx.concatenate(i_parts, axis=2) if len(i_parts) > 1 else i_parts[0]
+            iq_fb = idxr.rope(
+                idxr.q_layernorm(iqk[..., :split].reshape(B, S, idxr.n_heads, idxr.head_dim)).transpose(0, 2, 1, 3),
+                offset=offset,
+            )
             n_blocks = kv_len // r
-            iq = idxr.rope(idxr.q_layernorm(iq).transpose(0, 2, 1, 3), offset=offset)
-            n_complete = ((offset + 1 + mx.arange(S)) // r)[None]
-            _, ids_b = _AK_BATCH.qsa_prefill_topk(
-                iq, idx_cache.values, n_blocks, n_complete, 512, r, idx_stride=idx_stride
-            )
-            gated = _AK_BATCH.qsa_flash_prefill(
-                q, kv_cache.keys, kv_cache.values, gate, ids_b, n_complete, offset, r,
-                wn=(8 if S <= 128 else 4),
-            )
-            return self.o_proj(gated)
+            n_complete = (offset + 1 + mx.arange(S, dtype=mx.int32)) // r
+            scores = mx.maximum(
+                mx.matmul(
+                    iq_fb.astype(mx.float32),
+                    all_iv[:, :, :n_blocks, :].astype(mx.float32).transpose(0, 1, 3, 2),
+                ),
+                0.0,
+            ).sum(axis=1) * (idxr.head_dim ** -0.5)  # [B, S, n_blocks]
+            b_idx = mx.arange(n_blocks, dtype=mx.int32)[None, None, :]
+            scores = mx.where(b_idx < n_complete[None, :, None], scores, mx.array(-float("inf"), mx.float32))
+            k_sel = min(int(idxr.block_topk), n_blocks)
+            top_b = mx.argpartition(-scores, kth=k_sel - 1, axis=-1)[..., :k_sel]  # [B, S, k_sel]
+            sel_scores = mx.take_along_axis(scores, top_b, axis=-1)
+            valid_b = sel_scores > -float("inf")
+            tok_b = (top_b[..., None] * r + mx.arange(r, dtype=mx.int32)).reshape(B, S, k_sel * r)
+            val_b = mx.broadcast_to(valid_b[..., None], (B, S, k_sel, r)).reshape(B, S, k_sel * r)
+            # Also include each query's own partial trailing block [n_complete*r .. offset+q]
+            q_pos = offset + mx.arange(S, dtype=mx.int32)
+            own_start = (q_pos // r) * r
+            own_tok = own_start[None, :, None] + mx.arange(r, dtype=mx.int32)[None, None, :]
+            own_tok = mx.broadcast_to(own_tok, (B, S, r))
+            own_val = own_tok <= q_pos[None, :, None]
+            tok_all = mx.concatenate([tok_b, own_tok], axis=-1)
+            val_all = mx.concatenate([val_b, own_val], axis=-1)
+            fb_mask = L._key_mask(tok_all, val_all, kv_len)
+        elif S > 1:
+            q_pos = (offset + mx.arange(S, dtype=mx.int32))[:, None]
+            k_pos = mx.arange(kv_len, dtype=mx.int32)[None, :]
+            fb_mask = k_pos <= q_pos
+        else:
+            fb_mask = None
         deps = tuple(a for a in (idx_cache.keys, idx_cache.values) if a is not None)
         if deps:
-            kv_cache.keys = mx.depends(kv_cache.keys, deps)
-        out = scaled_dot_product_attention(q, k, v, cache=kv_cache, scale=self.scale, mask=mask)
-        out = out.transpose(0, 2, 1, 3).reshape(1, S, -1)
+            k_full = mx.depends(k_full, deps)
+        out = mx.fast.scaled_dot_product_attention(q, k_full, v_full, scale=self.scale, mask=fb_mask)
+        out = out.transpose(0, 2, 1, 3).reshape(B, S, -1)
         return self.o_proj(out * mx.sigmoid(gate))
     self.indexer._pre.value = iqk
     selection = self.indexer(x, idx_cache)
+    if k is None and kv_cache is not None:
+        k, v = kv_cache.dequant_slice(0, kv_cache.offset)
     kv_len = k.shape[2]
     sparse = (selection is not None and self.sparse_attention and not self.training
               and (S == 1 or (B == 1 and kv_len >= self._min_context(q, k, v))))
     if sparse:
-        keys, values = (kv_cache.keys, kv_cache.values) if kv_cache is not None else (k, v)
+        if isinstance(kv_cache, Q8KVCache):
+            keys, values = k, v
+        else:
+            keys, values = (kv_cache.keys, kv_cache.values) if kv_cache is not None else (k, v)
         out = self._sparse_attention(q, keys, values, *selection)
     else:
         if selection is not None:
@@ -359,6 +441,9 @@ def _fused_inject_4d(hyper, x, inject):
 
 def _fused_inject(hyper, x, inject):
     B, S, D = x.shape
+    if (_HK_BATCH is not None and hyper.dtype == mx.float16 and x.dtype == mx.float16
+            and inject.dtype == mx.float16 and D == 2048 and hyper.shape[-1] == 4 * D):
+        return _HK_BATCH.inject_fp16(hyper, x, inject)
     return _fused_inject_4d(hyper.reshape(B, S, -1, D), x[:, :, None, :], inject[:, :, :, None]).reshape(B, S, -1)
 
 
@@ -447,6 +532,36 @@ def _patch_fused_calls():
         if not hasattr(self, "_pre"):
             raise RuntimeError("fused indexer without _pre")
         B, S, _ = x.shape
+        if isinstance(cache, BatchCompactIdxCache):
+            r = self.compress_ratio
+            qk = self.index_qk_proj(x)
+            split = self.n_heads * self.head_dim
+            q = qk[..., :split].reshape(B, S, self.n_heads, self.head_dim)
+            raw_k = qk[..., split:].reshape(B, S, self.head_dim)
+            off_before = cache.offset
+            new_offs = cache.update_from_batch_prefill(raw_k, self)
+            if max(new_offs) <= self.token_budget:
+                return None
+            max_nb = max(o // r for o in new_offs)
+            block_keys = cache.values[:, 0, :max_nb]
+            q = self.rope(self.q_layernorm(q).transpose(0, 2, 1, 3), offset=off_before).astype(mx.float32)
+            n_complete = mx.maximum((off_before[:, None] + 1 + mx.arange(S)[None, :]) // r, 0)
+            k = min(self.block_topk, max_nb)
+            scores = q @ block_keys[:, None].astype(mx.float32).swapaxes(-1, -2)
+            scores = mx.maximum(scores, 0).sum(axis=1) / math.sqrt(self.head_dim)
+            cols = mx.arange(max_nb)[None, None, :]
+            scores = mx.where(cols < n_complete[..., None], scores, -mx.inf)
+            cols_b = mx.broadcast_to(cols, scores.shape)
+            top = mx.stop_gradient(mx.argpartition(-scores, k - 1, axis=-1)[..., :k])
+            best = mx.take_along_axis(scores, top, axis=-1)
+            ids = mx.take_along_axis(cols_b, top, axis=-1)
+            ids = mx.concatenate([ids, n_complete[..., None]], axis=-1)
+            lp = cache.left_padding[:, None, None]
+            tok = lp + (ids[..., None] * r + mx.arange(r)).reshape(B, S, -1)
+            picked = mx.concatenate([best > -mx.inf, mx.ones((B, S, 1), mx.bool_)], axis=-1)
+            max_pos = (cache.left_padding[:, None] + off_before[:, None] + mx.arange(S)[None, :])[..., None]
+            valid = mx.repeat(picked, r, axis=-1) & (tok <= max_pos) & (tok >= lp)
+            return mx.clip(tok, 0, max(cache._idx - 1, 0)), mx.stop_gradient(valid)
         if isinstance(cache, CompactIdxCache):
             r = self.compress_ratio
             qk = self.index_qk_proj(x)
@@ -783,9 +898,10 @@ class CompactIdxCache(_mlx_cache.KVCache):
             cap = ((need_nb + self.step - 1) // self.step) * self.step
             self.values = mx.zeros((B, 1, cap, D), dtype)
         elif need_nb > self.values.shape[2]:
-            old_nb = self.offset // self.compress_ratio
+            cur_cap = int(self.values.shape[2])
+            old_nb = min(self.offset // self.compress_ratio, cur_cap)
             add = ((need_nb - old_nb + self.step - 1) // self.step) * self.step
-            base = self.values[..., :old_nb, :] if old_nb < self.values.shape[2] else self.values
+            base = self.values[..., :old_nb, :] if old_nb < cur_cap else self.values
             self.values = mx.concatenate([base, mx.zeros((B, 1, add, D), dtype)], axis=2)
 
     def _set_raw_tail(self, raw_tail: mx.array) -> None:
@@ -853,12 +969,17 @@ class CompactIdxCache(_mlx_cache.KVCache):
         pos = self._raw_len
         self.keys[..., pos : pos + 1, :] = raw_k
         self._raw_len = pos + 1
-        self.offset += 1
+        new_off = self.offset + 1
         if off_blk is not None:
             pb = pool_block(self.keys[..., pos - 3 : pos + 1, :], off_blk)
-            new_nb = self.offset // self.compress_ratio
+            new_nb = new_off // self.compress_ratio
+            # Grow BEFORE incrementing self.offset so old_nb reflects existing blocks (fixes N1).
             self._ensure_val_cap(new_nb, pb.shape[3], pb.dtype)
+            assert self.values is not None and int(self.values.shape[2]) >= new_nb, (
+                f"CompactIdxCache.values cap {self.values.shape[2] if self.values is not None else 0} < {new_nb}"
+            )
             self.values[..., new_nb - 1 : new_nb, :] = pb
+        self.offset = new_off
 
     def reserve_blocks(self, n_blocks: int, step_blocks: int = 1024) -> list:
         self.step = max(int(self.step), int(step_blocks))
@@ -917,34 +1038,299 @@ class CompactIdxCache(_mlx_cache.KVCache):
 
     @classmethod
     def merge(cls, caches):
-        """Expand single-stream CompactIdxCaches into a standard BatchKVCache so
-        mlx_lm.generate.BatchGenerator and multi-agent B=2..8 batching work seamlessly."""
-        from mlx_lm.models.cache import BatchKVCache, KVCache
-        expanded = []
-        for c in caches:
-            kv = KVCache()
+        """Merge single-stream CompactIdxCaches directly into an 8x-smaller contiguous stride-1
+        BatchCompactIdxCache (zero 8x stride-4 expansion!) for B=2..16 multi-agent batching."""
+        return BatchCompactIdxCache.merge_from_compact(caches)
+
+
+class BatchCompactIdxCache(_mlx_cache.BatchKVCache):
+    """8x-smaller contiguous stride-1 batched QSA indexer cache for B=2..16 multi-agent serving.
+    - `values`: [B, 1, blk_cap, 128] fp16 — stream b's pooled blocks live at values[b, 0, 0:nb[b], :]
+    - `keys`:   [B, 1, 4, 128] fp16       — stream b's 0..3 trailing raw keys live at keys[b, 0, 0:rem[b], :]
+    Implements the full mlx_lm BatchKVCache lifecycle (filter/extend/extract/prepare/finalize/trim/state)."""
+
+    _is_batch_compact_idx = True
+    step = 256  # block growth step (256 blocks = 1024 tokens)
+
+    def __init__(self, left_padding: list[int], compress_ratio: int = 4):
+        super().__init__(left_padding)
+        self.compress_ratio = int(compress_ratio)
+        self._right_padding_list: list[int] | None = None
+
+    @classmethod
+    def merge_from_compact(cls, caches):
+        lengths = [int(c.offset) for c in caches]
+        B = len(caches)
+        r = int(getattr(caches[0], "compress_ratio", 4)) if B > 0 else 4
+        max_len = max(lengths) if lengths else 0
+        padding = [max_len - l for l in lengths]
+        bc = cls(padding, compress_ratio=r)
+        if max_len == 0:
+            return bc
+        ref = next((c.keys if c.keys is not None else c.values for c in caches
+                    if (c.keys is not None or c.values is not None)), None)
+        if ref is None:
+            return bc
+        D = int(ref.shape[-1])
+        dtype = ref.dtype
+        nbs = [l // r for l in lengths]
+        max_nb = max(nbs)
+        blk_cap = max(max_nb, 1)
+        vals = mx.zeros((B, 1, blk_cap, D), dtype)
+        ring = mx.zeros((B, 1, r, D), dtype)
+        for i, c in enumerate(caches):
             off = int(c.offset)
-            kv.offset = off
-            if off > 0 and c.keys is not None:
-                r = int(c.compress_ratio)
-                D = int(c.keys.shape[-1])
-                dtype = c.keys.dtype
-                nb = off // r
-                k_full = mx.zeros((1, 1, off, D), dtype)
-                v_full = mx.zeros((1, 1, off, D), dtype)
-                rem = min(int(c._raw_len), off)
-                if rem > 0:
-                    k_full[:, :, off - rem : off, :] = c.keys[:, :, c._raw_len - rem : c._raw_len, :]
-                if nb > 0 and c.values is not None:
-                    pos = mx.arange(nb, dtype=mx.int32) * r + (r - 1)
-                    v_full[:, :, pos, :] = c.values[:, :, :nb, :]
-                kv.keys, kv.values = k_full, v_full
-            expanded.append(kv)
-        return BatchKVCache.merge(expanded)
+            nb = off // r
+            rem = off % r
+            if nb > 0 and c.values is not None:
+                vals[i : i + 1, :, :nb, :] = c.values[:, :, :nb, :]
+            if rem > 0 and c.keys is not None and int(getattr(c, "_raw_len", 0)) >= rem:
+                rl = int(c._raw_len)
+                ring[i : i + 1, :, :rem, :] = c.keys[:, :, rl - rem : rl, :]
+        bc.values = vals
+        bc.keys = ring
+        bc.offset = mx.array(lengths, mx.int32)
+        bc.left_padding = mx.array(padding, mx.int32)
+        bc._idx = max_len
+        return bc
+
+    @classmethod
+    def merge(cls, caches):
+        return cls.merge_from_compact(caches)
+
+    def _ensure_blk_cap(self, need_nb: int, D: int, dtype, B: int) -> None:
+        if self.values is None:
+            cap = max(((need_nb + self.step - 1) // self.step) * self.step, 1)
+            self.values = mx.zeros((B, 1, cap, D), dtype)
+        elif need_nb > int(self.values.shape[2]):
+            cur_cap = int(self.values.shape[2])
+            step_b = max(self.step, min(1024, cur_cap))
+            add = ((need_nb - cur_cap + step_b - 1) // step_b) * step_b
+            self.values = mx.concatenate([self.values, mx.zeros((B, 1, add, D), dtype)], axis=2)
+
+    def prepare(self, *, left_padding=None, lengths=None, right_padding=None):
+        if left_padding is not None:
+            if self.values is not None:
+                raise ValueError("Left padding can only be added to an empty BatchCompactIdxCache")
+            lp = mx.array(left_padding, mx.int32)
+            self.left_padding = self.left_padding + lp
+            self.offset = self.offset - lp
+        if right_padding is not None and max(right_padding) > 0:
+            self._right_padding = mx.array(right_padding, mx.int32)
+            self._right_padding_list = [int(x) for x in right_padding]
+
+    def finalize(self):
+        if self._right_padding is not None:
+            self.left_padding = self.left_padding + self._right_padding
+            self._right_padding = None
+            self._right_padding_list = None
+
+    def update_from_batch_prefill(self, raw_k_3d: mx.array, indexer) -> list[int]:
+        """Batched prefill update (B >= 1, S >= 1) respecting left_padding and _right_padding."""
+        B, S, D = raw_k_3d.shape
+        r = self.compress_ratio
+        dtype = raw_k_3d.dtype
+        off_prev = [int(x) for x in self.offset.tolist()]
+        rp_list = self._right_padding_list if self._right_padding_list is not None else [0] * B
+        if self.keys is None or int(self.keys.shape[0]) != B:
+            self.keys = mx.zeros((B, 1, r, D), dtype)
+        new_offs = []
+        max_new_nb = 0
+        per_stream = []
+        for bi in range(B):
+            op = off_prev[bi]
+            rp = rp_list[bi]
+            valid_end = S - rp
+            start = max(0, -op)
+            if start >= valid_end:
+                new_off = op + valid_end
+                new_offs.append(new_off)
+                per_stream.append((op, new_off, None, 0))
+                continue
+            cur_valid = max(op, 0)
+            seg = raw_k_3d[bi : bi + 1, start:valid_end, :]
+            rem = cur_valid % r
+            if rem > 0:
+                comb = mx.concatenate([self.keys[bi : bi + 1, 0, :rem, :], seg], axis=1)
+            else:
+                comb = seg
+            n_tot = cur_valid + int(seg.shape[1])
+            old_nb = cur_valid // r
+            new_nb = n_tot // r
+            max_new_nb = max(max_new_nb, new_nb)
+            new_offs.append(n_tot)
+            per_stream.append((old_nb, new_nb, comb, n_tot % r))
+        if max_new_nb > 0:
+            self._ensure_blk_cap(max_new_nb, D, dtype, B)
+        for bi, (old_nb, new_nb, comb, new_rem) in enumerate(per_stream):
+            if comb is None:
+                continue
+            add_nb = new_nb - old_nb
+            if add_nb > 0:
+                blks = comb[:, : add_nb * r, :].reshape(1, add_nb, r, D)
+                pooled = blks.astype(mx.float32).mean(axis=2).astype(dtype)
+                bk = indexer.block_rope(indexer.k_layernorm(pooled), offset=old_nb)
+                self.values[bi : bi + 1, :, old_nb:new_nb, :] = bk[:, None]
+            if new_rem > 0:
+                self.keys[bi : bi + 1, :, :new_rem, :] = comb[:, -new_rem:, :][:, None]
+        self.offset = mx.array(new_offs, mx.int32)
+        self._idx += S
+        return new_offs
+
+    def filter(self, batch_indices):
+        if self.values is not None:
+            self.values = self.values[batch_indices]
+        if self.keys is not None:
+            self.keys = self.keys[batch_indices]
+        self.offset = self.offset[batch_indices]
+        self.left_padding = self.left_padding[batch_indices]
+        min_lp = min(int(x) for x in self.left_padding.tolist())
+        if min_lp > 0:
+            self._idx -= min_lp
+            self.left_padding = self.left_padding - min_lp
+
+    def extend(self, other):
+        if not isinstance(other, BatchCompactIdxCache):
+            raise TypeError(f"Cannot extend BatchCompactIdxCache with {type(other).__name__}")
+        max_idx = max(self._idx, other._idx)
+        lp1 = self.left_padding + (max_idx - self._idx)
+        lp2 = other.left_padding + (max_idx - other._idx)
+        self.left_padding = mx.concatenate([lp1, lp2], axis=0)
+        self.offset = mx.concatenate([self.offset, other.offset], axis=0)
+        self._idx = max_idx
+        if self.values is None and other.values is None:
+            if self.keys is not None or other.keys is not None:
+                ref = self.keys if self.keys is not None else other.keys
+                r, D, dt = self.compress_ratio, int(ref.shape[-1]), ref.dtype
+                k1 = self.keys if self.keys is not None else mx.zeros((int(lp1.shape[0]), 1, r, D), dt)
+                k2 = other.keys if other.keys is not None else mx.zeros((int(lp2.shape[0]), 1, r, D), dt)
+                self.keys = mx.concatenate([k1, k2], axis=0)
+            return
+        ref = self.values if self.values is not None else other.values
+        D, dt = int(ref.shape[-1]), ref.dtype
+        r = self.compress_ratio
+        c1 = int(self.values.shape[2]) if self.values is not None else 0
+        c2 = int(other.values.shape[2]) if other.values is not None else 0
+        mc = max(c1, c2, 1)
+        def _pad_v(v, B_):
+            if v is None:
+                return mx.zeros((B_, 1, mc, D), dt)
+            if int(v.shape[2]) < mc:
+                return mx.pad(v, [(0, 0), (0, 0), (0, mc - int(v.shape[2])), (0, 0)])
+            return v
+        v1 = _pad_v(self.values, int(lp1.shape[0]))
+        v2 = _pad_v(other.values, int(lp2.shape[0]))
+        self.values = mx.concatenate([v1, v2], axis=0)
+        k1 = self.keys if self.keys is not None else mx.zeros((int(lp1.shape[0]), 1, r, D), dt)
+        k2 = other.keys if other.keys is not None else mx.zeros((int(lp2.shape[0]), 1, r, D), dt)
+        self.keys = mx.concatenate([k1, k2], axis=0)
+
+    def extract(self, idx: int) -> CompactIdxCache:
+        c = CompactIdxCache(self.compress_ratio)
+        off = int(self.offset.tolist()[idx])
+        c.offset = off
+        r = self.compress_ratio
+        nb = off // r
+        rem = off % r
+        if nb > 0 and self.values is not None:
+            c.values = mx.contiguous(self.values[idx : idx + 1, :, :nb, :])
+        if rem > 0 and self.keys is not None:
+            c._set_raw_tail(mx.contiguous(self.keys[idx : idx + 1, :, :rem, :]))
+        return c
+
+    def trim(self, n: int) -> int:
+        n = min(self._idx, int(n))
+        offs = [int(x) for x in self.offset.tolist()]
+        r = self.compress_ratio
+        for o in offs:
+            new_o = o - n
+            if new_o % r != 0 and (o % r) < n:
+                raise ValueError(f"BatchCompactIdxCache cannot trim {n} from offset {o}")
+        self._idx -= n
+        self.offset = self.offset - n
+        return n
+
+    @property
+    def state(self):
+        return self.keys, self.values, self.offset, self.left_padding, self._idx, self.compress_ratio
+
+    @state.setter
+    def state(self, v):
+        self.keys, self.values, self.offset, self.left_padding, self._idx, self.compress_ratio = v
+
+    @property
+    def nbytes(self):
+        total = 0
+        if self.keys is not None:
+            total += self.keys.nbytes
+        if self.values is not None:
+            total += self.values.nbytes
+        return total
 
 
-# Register in mlx_lm.models.cache so CacheList.state.setter and load_prompt_cache resolve it.
+class Q8KVCache(_mlx_cache.KVCache):
+    """Opt-in inline-scale per-head symmetric Int8 KV cache (gs=256, 260 B/row vs 512 B FP16).
+
+    Stores `[B, 2, cap, 260]` int8 per tensor (256 int8 values + 2B fp16 scale + 2B pad),
+    cutting 512K KV RAM from 10.00 GiB -> 5.08 GiB (1M: 20.00 -> 10.16 GiB) with zero
+    separate scale buffer, zero C++ DecodeRunner changes, and <0.0005 KLD vs fp32.
+    """
+
+    _is_q8_kv = True
+    step = 256
+    _Q8_ROW_BYTES = 260
+
+    def update_q8(self, keys: mx.array, values: mx.array) -> None:
+        from .kernels import attn_kernel as AK
+        qk, qv = AK.kv_quant_q8_pair(keys, values)
+        prev = self.offset
+        S = int(qk.shape[2])
+        if self.keys is None or (prev + S) > int(self.keys.shape[2]):
+            B, n_kv_heads, _, row_b = qk.shape
+            n_steps = (self.step + S - 1) // self.step
+            add_shape = (B, n_kv_heads, n_steps * self.step, row_b)
+            new_k = mx.zeros(add_shape, mx.int8)
+            new_v = mx.zeros(add_shape, mx.int8)
+            if self.keys is not None:
+                if int(self.keys.shape[2]) != prev:
+                    self.keys = self.keys[..., :prev, :]
+                    self.values = self.values[..., :prev, :]
+                self.keys = mx.concatenate([self.keys, new_k], axis=2)
+                self.values = mx.concatenate([self.values, new_v], axis=2)
+            else:
+                self.keys, self.values = new_k, new_v
+        self.offset += S
+        self.keys[..., prev : self.offset, :] = qk
+        self.values[..., prev : self.offset, :] = qv
+
+    def dequant_slice(self, start: int, end: int) -> tuple[mx.array, mx.array]:
+        from .kernels import attn_kernel as AK
+        return (
+            AK.kv_dequant_q8(self.keys[..., start:end, :]),
+            AK.kv_dequant_q8(self.values[..., start:end, :]),
+        )
+
+    def update_and_fetch(self, keys: mx.array, values: mx.array) -> tuple[mx.array, mx.array]:
+        self.update_q8(keys, values)
+        return self.dequant_slice(0, self.offset)
+
+    @classmethod
+    def merge(cls, caches):
+        fp16_caches = []
+        for c in caches:
+            kc = _mlx_cache.KVCache()
+            if c.keys is not None and c.offset > 0:
+                dk, dv = c.dequant_slice(0, c.offset)
+                kc.keys, kc.values = dk, dv
+                kc.offset = c.offset
+            fp16_caches.append(kc)
+        return _mlx_cache.BatchKVCache.merge(fp16_caches)
+
+
+# Register in mlx_lm.models.cache so CacheList.state.setter and load_prompt_cache resolve them.
 _mlx_cache.CompactIdxCache = CompactIdxCache
+_mlx_cache.BatchCompactIdxCache = BatchCompactIdxCache
+_mlx_cache.Q8KVCache = Q8KVCache
 
 
 # ---------------- Zero-CoW Immutable-Base + 256-Token Tail Buffer ----------------
@@ -992,7 +1378,7 @@ def reserve_kv(cache, n_rows: int, step: int = 4096) -> None:
                 r = kv.compress_ratio
                 arrs.extend(kv.reserve_blocks((int(n_rows) + r - 1) // r, max(int(step) // r, 1024)))
                 continue
-            if type(kv) is not KVCache:
+            if type(kv) not in (KVCache, Q8KVCache):
                 continue
             kv.step = max(int(getattr(kv, "step", 256)), int(step))
             if kv.keys is None:
@@ -1021,7 +1407,10 @@ def _flush_tail(c, *, sync: bool = True) -> list:
         mx.synchronize()
     kv, idx = tail.kv_cache, tail.idx_cache
     kv.offset = tail.base_len
-    kv.update_and_fetch(tail.kv_k[..., :n, :], tail.kv_v[..., :n, :])
+    if isinstance(kv, Q8KVCache):
+        kv.update_q8(tail.kv_k[..., :n, :], tail.kv_v[..., :n, :])
+    else:
+        kv.update_and_fetch(tail.kv_k[..., :n, :], tail.kv_v[..., :n, :])
     if isinstance(idx, CompactIdxCache):
         r = idx.compress_ratio
         old_nb = tail.base_len // r
@@ -1055,10 +1444,50 @@ def _flush_tail(c, *, sync: bool = True) -> list:
     return [kv.keys, kv.values, idx.keys, idx.values]
 
 
+def _flush_mb_tail(c, *, sync: bool = True) -> list:
+    """Flush a cycle-free multi-agent _BatchKVTail back into its BatchKVCache + BatchCompactIdxCache."""
+    tail = getattr(c, "_mb_tail", None)
+    if tail is None:
+        return []
+    c._mb_tail = None
+    n = tail.length
+    if n <= 0:
+        return []
+    if sync:
+        mx.synchronize()
+    kv, idx = tail.kv_cache, tail.idx_cache
+    B = int(tail.kv_k.shape[0])
+    # Geometric growth on BatchKVCache so multi-agent base KV copies stay rare!
+    kv.step = max(int(getattr(kv, "step", 256)), min(4096, max(1024, tail.base_idx // 2)))
+    kv._idx = tail.base_idx
+    kv.offset = mx.array(tail.base_off, mx.int32)
+    kv.update_and_fetch(tail.kv_k[:, :, :n, :], tail.kv_v[:, :, :n, :])
+    out = [kv.keys, kv.values, kv.offset]
+    if isinstance(idx, BatchCompactIdxCache):
+        max_nb = max(tail.base_nb[b] + tail.tail_nb[b] for b in range(B))
+        if max_nb > 0:
+            idx._ensure_blk_cap(max_nb, int(tail.idx_v.shape[3]), tail.idx_v.dtype, B)
+            for b in range(B):
+                tnb = tail.tail_nb[b]
+                if tnb > 0:
+                    bnb = tail.base_nb[b]
+                    idx.values[b : b + 1, :, bnb : bnb + tnb, :] = tail.idx_v[b : b + 1, :, :tnb, :]
+        idx.keys = tail.raw_ring
+        idx.offset = kv.offset
+        idx._idx = kv._idx
+        out.append(idx.keys)
+        if idx.values is not None:
+            out.append(idx.values)
+    return out
+
+
 def _flush_all_tails(cache) -> None:
     if cache is None:
         return
-    has_any = any(getattr(c, "_kv_tail", None) is not None for c in cache)
+    has_any = any(
+        getattr(c, "_kv_tail", None) is not None or getattr(c, "_mb_tail", None) is not None
+        for c in cache
+    )
     if not has_any:
         return
     mx.synchronize()
@@ -1067,6 +1496,9 @@ def _flush_all_tails(cache) -> None:
         arrs = _flush_tail(c, sync=False)
         if arrs:
             mx.eval(arrs)
+        m_arrs = _flush_mb_tail(c, sync=False)
+        if m_arrs:
+            mx.eval(m_arrs)
 
 
 def _install_kv_tail_hooks() -> None:
@@ -1075,15 +1507,25 @@ def _install_kv_tail_hooks() -> None:
         return
     from mlx_lm.models.cache import CacheList
 
-    # Hook CacheList.state and CacheList.trim directly (zero back-reference from KVCache
+    # Hook CacheList lifecycle methods directly (zero back-reference from KVCache/BatchKVCache
     # to CacheList -> cycle-free so dropped caches release KV memory immediately via refcount!).
     orig_cl_get = CacheList.state.fget
     orig_cl_set = CacheList.state.fset
     orig_cl_trim = CacheList.trim
+    orig_cl_filter = CacheList.filter
+    orig_cl_extend = CacheList.extend
+    orig_cl_extract = CacheList.extract
+    orig_cl_prepare = CacheList.prepare
+    orig_cl_finalize = CacheList.finalize
+    orig_cl_merge = CacheList.merge
 
     def _flush_now(self):
         if getattr(self, "_kv_tail", None) is not None:
             arrs = _flush_tail(self, sync=True)
+            if arrs:
+                mx.eval(arrs)
+        if getattr(self, "_mb_tail", None) is not None:
+            arrs = _flush_mb_tail(self, sync=True)
             if arrs:
                 mx.eval(arrs)
 
@@ -1093,14 +1535,52 @@ def _install_kv_tail_hooks() -> None:
 
     def cl_state_set(self, v):
         self._kv_tail = None
+        self._mb_tail = None
         return orig_cl_set(self, v)
 
     def cl_trim(self, n):
         _flush_now(self)
         return orig_cl_trim(self, n)
 
+    def cl_filter(self, batch_indices):
+        _flush_now(self)
+        if self.caches:
+            object.__setattr__(self.caches[0], "_mb_py_meta", None)
+        return orig_cl_filter(self, batch_indices)
+
+    def cl_extend(self, other):
+        _flush_now(self)
+        _flush_now(other)
+        if self.caches:
+            object.__setattr__(self.caches[0], "_mb_py_meta", None)
+        return orig_cl_extend(self, other)
+
+    def cl_extract(self, idx):
+        _flush_now(self)
+        return orig_cl_extract(self, idx)
+
+    def cl_prepare(self, **kwargs):
+        _flush_now(self)
+        return orig_cl_prepare(self, **kwargs)
+
+    def cl_finalize(self):
+        _flush_now(self)
+        return orig_cl_finalize(self)
+
+    @classmethod
+    def cl_merge(cls, caches):
+        for c in caches:
+            _flush_now(c)
+        return orig_cl_merge.__func__(cls, caches)
+
     CacheList.state = property(cl_state_get, cl_state_set)
     CacheList.trim = cl_trim
+    CacheList.filter = cl_filter
+    CacheList.extend = cl_extend
+    CacheList.extract = cl_extract
+    CacheList.prepare = cl_prepare
+    CacheList.finalize = cl_finalize
+    CacheList.merge = cl_merge
     _KV_TAIL_HOOKED = True
 
 
@@ -1122,16 +1602,27 @@ def _ensure_tail(c, kv_cache, idx_cache, R: int) -> _KVTail:
     off = kv_cache.offset
     rem = off % R
     base_len = off - rem
-    kv_k = mx.zeros((1, kv_cache.keys.shape[1], _TAIL_CAP, kv_cache.keys.shape[3]), kv_cache.keys.dtype)
-    kv_v = mx.zeros((1, kv_cache.values.shape[1], _TAIL_CAP, kv_cache.values.shape[3]), kv_cache.values.dtype)
+    is_q8 = isinstance(kv_cache, Q8KVCache)
+    if is_q8:
+        kv_k = mx.zeros((1, kv_cache.keys.shape[1], _TAIL_CAP, 256), mx.float16)
+        kv_v = mx.zeros((1, kv_cache.values.shape[1], _TAIL_CAP, 256), mx.float16)
+    else:
+        kv_k = mx.zeros((1, kv_cache.keys.shape[1], _TAIL_CAP, kv_cache.keys.shape[3]), kv_cache.keys.dtype)
+        kv_v = mx.zeros((1, kv_cache.values.shape[1], _TAIL_CAP, kv_cache.values.shape[3]), kv_cache.values.dtype)
     compact = isinstance(idx_cache, CompactIdxCache)
-    idx_k = mx.zeros((1, idx_cache.keys.shape[1], _TAIL_CAP, idx_cache.keys.shape[3]), idx_cache.keys.dtype)
+    idx_ref = idx_cache.keys if idx_cache.keys is not None else idx_cache.values
+    idx_k = mx.zeros((1, idx_ref.shape[1], _TAIL_CAP, idx_ref.shape[3]), idx_ref.dtype)
     idx_v_cap = (_TAIL_CAP // R) if compact else _TAIL_CAP
-    idx_v_dtype = idx_cache.values.dtype if idx_cache.values is not None else idx_cache.keys.dtype
-    idx_v = mx.zeros((1, idx_cache.keys.shape[1], idx_v_cap, idx_cache.keys.shape[3]), idx_v_dtype)
+    idx_v_dtype = idx_cache.values.dtype if idx_cache.values is not None else idx_ref.dtype
+    idx_v = mx.zeros((1, idx_ref.shape[1], idx_v_cap, idx_ref.shape[3]), idx_v_dtype)
     if rem > 0:
-        kv_k[..., :rem, :] = kv_cache.keys[..., base_len:off, :]
-        kv_v[..., :rem, :] = kv_cache.values[..., base_len:off, :]
+        if is_q8:
+            dk, dv = kv_cache.dequant_slice(base_len, off)
+            kv_k[..., :rem, :] = dk
+            kv_v[..., :rem, :] = dv
+        else:
+            kv_k[..., :rem, :] = kv_cache.keys[..., base_len:off, :]
+            kv_v[..., :rem, :] = kv_cache.values[..., base_len:off, :]
         if compact:
             # Move trailing rem raw keys into tail so idx_cache.keys[:_raw_len] ends exactly at base_len.
             idx_k[..., :rem, :] = idx_cache.keys[..., idx_cache._raw_len - rem : idx_cache._raw_len, :]
@@ -1144,7 +1635,7 @@ def _ensure_tail(c, kv_cache, idx_cache, R: int) -> _KVTail:
     return tail
 
 
-def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
+def compile_decode_v2(model: nn.Module, *, v4: bool = False, kv_q8: bool = False) -> None:
     """Decode (S == 1) through custom Metal kernels: fused MoE (3 dispatches; native 6-bit
     + fp16 router + prefetch in v4), split low-register hyper-connection mixer with residual
     inject folded in, 4-dispatch DeltaNet (v4) / coalesced float4 recurrence (v3), and
@@ -1177,13 +1668,16 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
             )
 
     _install_kv_tail_hooks()
+    object.__setattr__(model, "_kv_q8", bool(kv_q8))
     if v4 and not DISABLE_FAST_DECODE and os.environ.get("FASTQWEN4_COMPACT_IDX", "1") != "0":
         def _make_compact_cache(self):
             from mlx_lm.models.cache import ArraysCache, CacheList, KVCache
+            use_q8 = bool(getattr(self, "_kv_q8", False)) or (os.environ.get("FASTQWEN4_KV_Q8", "0") == "1")
+            kv_cls = Q8KVCache if use_q8 else KVCache
             caches = []
             for layer in self.layers:
                 if layer.layer_type == "full_attention":
-                    caches.append(CacheList(KVCache(), CompactIdxCache(layer.self_attn.indexer.compress_ratio)))
+                    caches.append(CacheList(kv_cls(), CompactIdxCache(layer.self_attn.indexer.compress_ratio)))
                 else:
                     caches.append(ArraysCache(2 if layer.ple is None else 4))
             return caches
@@ -1256,8 +1750,12 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
                 idxr = a.indexer
                 idx_split = idxr.n_heads * idxr.head_dim
                 def _mk_cb_att(gra=gra, grm=grm, a=a, idxr=idxr, idx_split=idx_split, moe=moe):
+                    use_pre_v12 = AK.supported_attn_pre_v11(a)
                     def pre(hp, px, pinj, off_arr):
                         x, inj, h = HK.hc_mix_batch(gra, hp, px, pinj)
+                        if use_pre_v12:
+                            q, k, v, gate, iq, raw_k = AK.attn_pre_verify_v12(a, a.qkvi_proj(x), off_arr)
+                            return h, inj, q, k, v, gate, iq, raw_k
                         S = x.shape[1]
                         q, k, v, iqk = mx.split(a.qkvi_proj(x), a._splits, axis=-1)
                         q, gate = mx.split(q.reshape(1, S, a.n_heads, -1), 2, axis=-1)
@@ -1271,6 +1769,24 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
                         )
                         raw_k = iqk[..., idx_split:].reshape(1, S, idxr.head_dim)
                         return h, inj, q, k, v, gate, iq, raw_k
+                    def pre_noinj(hp, off_arr):
+                        x, inj = HK.hc_mix_batch(gra, hp)
+                        if use_pre_v12:
+                            q, k, v, gate, iq, raw_k = AK.attn_pre_verify_v12(a, a.qkvi_proj(x), off_arr)
+                            return hp, inj, q, k, v, gate, iq, raw_k
+                        S = x.shape[1]
+                        q, k, v, iqk = mx.split(a.qkvi_proj(x), a._splits, axis=-1)
+                        q, gate = mx.split(q.reshape(1, S, a.n_heads, -1), 2, axis=-1)
+                        gate = gate.reshape(1, S, -1)
+                        q = a.rope(a.q_norm(q).transpose(0, 2, 1, 3), offset=off_arr)
+                        k = a.rope(a.k_norm(k.reshape(1, S, a.n_kv_heads, -1)).transpose(0, 2, 1, 3), offset=off_arr)
+                        v = v.reshape(1, S, a.n_kv_heads, -1).transpose(0, 2, 1, 3)
+                        iq = idxr.rope(
+                            idxr.q_layernorm(iqk[..., :idx_split].reshape(1, S, idxr.n_heads, idxr.head_dim)).transpose(0, 2, 1, 3),
+                            offset=off_arr,
+                        )
+                        raw_k = iqk[..., idx_split:].reshape(1, S, idxr.head_dim)
+                        return hp, inj, q, k, v, gate, iq, raw_k
                     def post(h, out, gate, inj):
                         S = out.shape[2]
                         o = out.transpose(0, 2, 1, 3).reshape(1, S, -1)
@@ -1281,7 +1797,7 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
                         x = a.o_proj(gated)
                         xm, injm, h2 = HK.hc_mix_batch(grm, h, x, inj)
                         return h2, MK.moe_batch_q6(moe, xm), injm
-                    return mx.compile(pre), mx.compile(post), mx.compile(post_gated)
+                    return mx.compile(pre), mx.compile(pre_noinj), mx.compile(post), mx.compile(post_gated)
                 object.__setattr__(layer, "_cb_att", _mk_cb_att())
     D, hc = inner.layers[0].attn_hyper_connection.d, inner.hc
     object.__setattr__(inner, "_zx", mx.zeros((1, 1, D), mx.float16))
@@ -1336,7 +1852,7 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
                 d_slot["post_attn"] = post_a
                 cb_att = getattr(layer, "_cb_att", None)
                 if cb_att is not None:
-                    _pre, _post, _post_g = cb_att
+                    _pre, _pre_ni, _post, _post_g = cb_att
                     _attn = layer.self_attn
                     _idxr = _attn.indexer
                     _r = int(_idxr.compress_ratio)
@@ -1346,13 +1862,20 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
                     _sc = _attn.scale
                     _ar_cache: dict[int, mx.array] = {}
 
-                    def _mk_att_step(pre=_pre, post=_post, post_g=_post_g, attn=_attn, idxr=_idxr,
+                    def _mk_att_step(pre=_pre, pre_ni=_pre_ni, post=_post, post_g=_post_g, attn=_attn, idxr=_idxr,
                                      r=_r, tb=_tb, btk=_btk, sp=_sp, sc=_sc, ar_c=_ar_cache):
                         def att_step(h, px, pinj, off_arr, c, S):
                             kv_cache, idx_cache = c.caches[0], c.caches[1]
                             offset = kv_cache.offset
-                            h, inject, q, k, v, gate, iq, raw_k = pre(h, px, pinj, off_arr)
-                            k, v = kv_cache.update_and_fetch(k, v)
+                            if px is not None:
+                                h, inject, q, k, v, gate, iq, raw_k = pre(h, px, pinj, off_arr)
+                            else:
+                                h, inject, q, k, v, gate, iq, raw_k = pre_ni(h, off_arr)
+                            if isinstance(kv_cache, Q8KVCache):
+                                kv_cache.update_q8(k, v)
+                                k = v = None
+                            else:
+                                k, v = kv_cache.update_and_fetch(k, v)
                             if isinstance(idx_cache, CompactIdxCache):
                                 kv_len = idx_cache.update_from_prefill(raw_k, idxr)
                                 idx_stride = 1
@@ -1379,6 +1902,8 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
                             deps = tuple(a for a in (idx_cache.keys, idx_cache.values) if a is not None)
                             if deps:
                                 kv_cache.keys = mx.depends(kv_cache.keys, deps)
+                            if k is None:
+                                k, v = kv_cache.dequant_slice(0, kv_len)
                             out = scaled_dot_product_attention(q, k, v, cache=kv_cache, scale=sc, mask="causal")
                             return post(h, out, gate, inject)
                         return att_step
@@ -1420,10 +1945,105 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
 
     _CANON_VERIFY_S = frozenset((2, 3, 4, 5, 6, 8, 16, 32, 48, 64))
 
+    def _run_batch_layer(self, li, layer, c, h, px, pinj, ids, mask, conv_mask, use_cb, off_arr, S, run_ple):
+        if run_ple and layer.ple is not None:
+            if px is not None:
+                h = L._inject(h, px, pinj)
+                px = pinj = None
+            h = h + layer.ple(h, ids, c, mask=conv_mask)
+        if use_cb and layer.layer_type == "linear_attention" and hasattr(layer, "_cb_dn"):
+            cb_inj, cb_noinj, cb_inj_cap, cb_noinj_cap, cb_inj_all, cb_noinj_all = layer._cb_dn
+            cs, ss = c[0], c[1]
+            if CAPTURE is not None:
+                if S <= 3:
+                    if px is not None:
+                        h, px, pinj, ncs, nss, proj, states = cb_inj_all(h, px, pinj, cs, ss)
+                    else:
+                        h, px, pinj, ncs, nss, proj, states = cb_noinj_all(h, cs, ss)
+                    CAPTURE[id(c)] = {
+                        "conv_in": cs, "proj": proj, "CD": layer.linear_attn.conv_dim,
+                        "K": layer.linear_attn.conv_kernel_size, "state_in": ss,
+                        "states": states,
+                    }
+                else:
+                    if px is not None:
+                        h, px, pinj, ncs, nss, proj, qn, kn, vv, g, bt = cb_inj_cap(h, px, pinj, cs, ss)
+                    else:
+                        h, px, pinj, ncs, nss, proj, qn, kn, vv, g, bt = cb_noinj_cap(h, cs, ss)
+                    CAPTURE[id(c)] = {
+                        "conv_in": cs, "proj": proj, "CD": layer.linear_attn.conv_dim,
+                        "K": layer.linear_attn.conv_kernel_size, "state_in": ss,
+                        "qn": qn, "kn": kn, "vv": vv, "g": g, "bt": bt,
+                    }
+            else:
+                if px is not None:
+                    h, px, pinj, ncs, nss = cb_inj(h, px, pinj, cs, ss)
+                else:
+                    h, px, pinj, ncs, nss = cb_noinj(h, cs, ss)
+            c[0], c[1] = ncs, nss
+            c.advance(S)
+            return h, px, pinj
+        if use_cb and layer.layer_type != "linear_attention" and hasattr(layer, "_cb_att"):
+            pre, pre_ni, post, post_g = layer._cb_att
+            attn = layer.self_attn
+            idxr = attn.indexer
+            kv_cache, idx_cache = c[0], c[1]
+            offset = kv_cache.offset
+            if px is not None:
+                h, inject, q, k, v, gate, iq, raw_k = pre(h, px, pinj, off_arr)
+            else:
+                h, inject, q, k, v, gate, iq, raw_k = pre_ni(h, off_arr)
+            if isinstance(kv_cache, Q8KVCache):
+                kv_cache.update_q8(k, v)
+                k = v = None
+            else:
+                k, v = kv_cache.update_and_fetch(k, v)
+            if isinstance(idx_cache, CompactIdxCache):
+                kv_len = idx_cache.update_from_prefill(raw_k, idxr)
+                idx_stride = 1
+            else:
+                raw_k_all = idxr._update_cache(raw_k, idx_cache, None)
+                kv_len = raw_k_all.shape[1]
+                idx_stride = int(idxr.compress_ratio)
+            if kv_len > idxr.token_budget and attn.sparse_attention:
+                r = int(idxr.compress_ratio)
+                n_blocks = kv_len // r
+                n_complete = ((offset + 1 + mx.arange(S)) // r)[None]
+                _, ids_b = AK.qsa_prefill_topk(
+                    iq, idx_cache.values, n_blocks, n_complete, idxr.block_topk, r, idx_stride=idx_stride
+                )
+                gated = AK.qsa_flash_prefill(
+                    q, kv_cache.keys, kv_cache.values, gate, ids_b, n_complete, offset, r,
+                    wn=8,
+                )
+                h, px, pinj = post_g(h, gated, inject)
+            else:
+                deps = tuple(a for a in (idx_cache.keys, idx_cache.values) if a is not None)
+                if deps:
+                    kv_cache.keys = mx.depends(kv_cache.keys, deps)
+                if k is None:
+                    k, v = kv_cache.dequant_slice(0, kv_len)
+                out = scaled_dot_product_attention(q, k, v, cache=kv_cache, scale=attn.scale, mask=mask)
+                h, px, pinj = post(h, out, gate, inject)
+            return h, px, pinj
+        if px is not None:
+            x, inject, h = HK.hc_mix_batch(layer.attn_hyper_connection, h, px, pinj)
+        else:
+            x, inject = HK.hc_mix_batch(layer.attn_hyper_connection, h)
+        if layer.layer_type == "linear_attention":
+            x = layer.linear_attn(x, conv_mask, c)
+        else:
+            x = layer.self_attn(x, mask, c)
+        xm, injm, h = HK.hc_mix_batch(layer.mlp_hyper_connection, h, x, inject)
+        px = layer.mlp(xm)
+        pinj = injm
+        return h, px, pinj
+
     def _batch_folded_forward(self, ids, cache):
         h = self.embed_tokens(ids)
+        n_layers = len(self.layers)
         if cache is None:
-            cache = [None] * len(self.layers)
+            cache = [None] * n_layers
         attn_cache = cache[self.first_attention]
         is_paged_run = bool(attn_cache is not None and getattr(attn_cache, "_is_live_paged", False))
         mask = create_attention_mask(
@@ -1432,100 +2052,41 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
         conv_mask = create_ssm_mask(h, cache=cache[self.first_linear])
         h = mx.tile(h, (1, 1, self.hc))
         S = ids.shape[1]
+        if (S >= 512 and attn_cache is not None and not is_paged_run
+                and attn_cache[0].offset >= 16384):
+            # Drain async Metal completion handlers from the prior chunk so MLX slice_update
+            # sees refcount==1 on KV/indexer buffers and donates in-place (avoids 512K CoW copies).
+            mx.synchronize()
         use_cb = (not is_paged_run and S in _CANON_VERIFY_S and conv_mask is None and cache[0] is not None
                   and _decode_ready(self, cache))
         off_arr = mx.array(attn_cache[0].offset, mx.int32) if (use_cb and attn_cache is not None) else None
         px = pinj = None
-        n_layers = len(self.layers)
-        for li, (layer, c) in enumerate(zip(self.layers, cache, strict=True)):
-            if layer.ple is not None:
-                if px is not None:
-                    h = L._inject(h, px, pinj)
-                    px = pinj = None
-                h = h + layer.ple(h, ids, c, mask=conv_mask)
-            if use_cb and layer.layer_type == "linear_attention" and hasattr(layer, "_cb_dn"):
-                cb_inj, cb_noinj, cb_inj_cap, cb_noinj_cap, cb_inj_all, cb_noinj_all = layer._cb_dn
-                cs, ss = c[0], c[1]
-                if CAPTURE is not None:
-                    if S <= 6:
-                        if px is not None:
-                            h, px, pinj, ncs, nss, proj, states = cb_inj_all(h, px, pinj, cs, ss)
-                        else:
-                            h, px, pinj, ncs, nss, proj, states = cb_noinj_all(h, cs, ss)
-                        CAPTURE[id(c)] = {
-                            "conv_in": cs, "proj": proj, "CD": layer.linear_attn.conv_dim,
-                            "K": layer.linear_attn.conv_kernel_size, "state_in": ss,
-                            "states": states,
-                        }
-                    else:
-                        if px is not None:
-                            h, px, pinj, ncs, nss, proj, qn, kn, vv, g, bt = cb_inj_cap(h, px, pinj, cs, ss)
-                        else:
-                            h, px, pinj, ncs, nss, proj, qn, kn, vv, g, bt = cb_noinj_cap(h, cs, ss)
-                        CAPTURE[id(c)] = {
-                            "conv_in": cs, "proj": proj, "CD": layer.linear_attn.conv_dim,
-                            "K": layer.linear_attn.conv_kernel_size, "state_in": ss,
-                            "qn": qn, "kn": kn, "vv": vv, "g": g, "bt": bt,
-                        }
-                else:
-                    if px is not None:
-                        h, px, pinj, ncs, nss = cb_inj(h, px, pinj, cs, ss)
-                    else:
-                        h, px, pinj, ncs, nss = cb_noinj(h, cs, ss)
-                c[0], c[1] = ncs, nss
-                c.advance(S)
-                continue
-            if use_cb and layer.layer_type != "linear_attention" and px is not None and hasattr(layer, "_cb_att"):
-                pre, post, post_g = layer._cb_att
-                attn = layer.self_attn
-                idxr = attn.indexer
-                kv_cache, idx_cache = c[0], c[1]
-                offset = kv_cache.offset
-                h, inject, q, k, v, gate, iq, raw_k = pre(h, px, pinj, off_arr)
-                k, v = kv_cache.update_and_fetch(k, v)
-                if isinstance(idx_cache, CompactIdxCache):
-                    kv_len = idx_cache.update_from_prefill(raw_k, idxr)
-                    idx_stride = 1
-                else:
-                    raw_k_all = idxr._update_cache(raw_k, idx_cache, None)
-                    kv_len = raw_k_all.shape[1]
-                    idx_stride = int(idxr.compress_ratio)
-                if kv_len > idxr.token_budget and attn.sparse_attention:
-                    r = int(idxr.compress_ratio)
-                    n_blocks = kv_len // r
-                    n_complete = ((offset + 1 + mx.arange(S)) // r)[None]
-                    _, ids_b = AK.qsa_prefill_topk(
-                        iq, idx_cache.values, n_blocks, n_complete, idxr.block_topk, r, idx_stride=idx_stride
-                    )
-                    gated = AK.qsa_flash_prefill(
-                        q, kv_cache.keys, kv_cache.values, gate, ids_b, n_complete, offset, r,
-                        wn=8,
-                    )
-                    h, px, pinj = post_g(h, gated, inject)
-                else:
-                    deps = tuple(a for a in (idx_cache.keys, idx_cache.values) if a is not None)
-                    if deps:
-                        kv_cache.keys = mx.depends(kv_cache.keys, deps)
-                    out = scaled_dot_product_attention(q, k, v, cache=kv_cache, scale=attn.scale, mask=mask)
-                    h, px, pinj = post(h, out, gate, inject)
-                continue
-            if px is not None:
-                x, inject, h = HK.hc_mix_batch(layer.attn_hyper_connection, h, px, pinj)
-            else:
-                x, inject = HK.hc_mix_batch(layer.attn_hyper_connection, h)
-            if layer.layer_type == "linear_attention":
-                x = layer.linear_attn(x, conv_mask, c)
-            else:
-                x = layer.self_attn(x, mask, c)
-            xm, injm, h = HK.hc_mix_batch(layer.mlp_hyper_connection, h, x, inject)
-            px = layer.mlp(xm)
-            pinj = injm
-            # v9 prefill memory bound: flush transient MoE/DeltaNet/QSA buffers every 4 layers
-            # during long prefill chunks (S >= 512), cutting the +11.5 GiB spike to +3.25 GiB
-            # (~-8.3 GiB peak RAM!) with zero speed loss.
+
+        def _raw_eval_arrs(c_item):
+            if c_item is None:
+                return ()
+            if hasattr(c_item, "caches"):
+                arrs = []
+                for sub in c_item.caches:
+                    k_a = getattr(sub, "keys", None)
+                    v_a = getattr(sub, "values", None)
+                    if k_a is not None:
+                        arrs.append(k_a)
+                    if v_a is not None:
+                        arrs.append(v_a)
+                return arrs
+            if hasattr(c_item, "cache"):
+                return [a for a in c_item.cache if a is not None]
+            return c_item.state
+
+        for li in range(n_layers):
+            h, px, pinj = _run_batch_layer(
+                self, li, self.layers[li], cache[li], h, px, pinj, ids, mask, conv_mask, use_cb, off_arr, S, True
+            )
             if S >= 512 and (li + 1) % 4 == 0 and (li + 1) < n_layers:
-                st_arrs = [cache[j].state for j in range(li - 3, li + 1) if cache[j] is not None]
+                st_arrs = [_raw_eval_arrs(cache[j]) for j in range(li - 3, li + 1)]
                 mx.eval(h, px, pinj, st_arrs)
+
         if px is not None:
             h = L._inject(h, px, pinj)
         if CAPTURE_HIDDEN:
@@ -1547,12 +2108,12 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
                     return nr.forward(ids, cache, CAPTURE is None, getattr(self, "_use_kv_tail", False))
             elif _decode_ready(self, cache):
                 return _fast2_forward(self, ids, cache)
-        _flush_all_tails(cache)
         if (v4 and not DISABLE_FAST_DECODE and input_embeddings is None
-                and ids.ndim == 2 and 2 <= ids.shape[0] <= 8 and ids.shape[1] == 1):
+                and ids.ndim == 2 and 2 <= ids.shape[0] <= 16 and ids.shape[1] == 1):
             from . import batch_decode as _BD
             if _BD.supported_mb(self, ids, cache):
                 return _BD.batched_decode_forward(self, ids, cache)
+        _flush_all_tails(cache)
         if (v4 and not DISABLE_FAST_DECODE and input_embeddings is None
                 and ids.ndim == 2 and ids.shape[0] == 1 and 2 <= ids.shape[1] <= 4096):
             S = ids.shape[1]
@@ -1560,12 +2121,13 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
             fa_c0 = cache[self.first_attention] if cache is not None else None
             is_live_paged = getattr(fa_c0, "_is_live_paged", False)
             if (not is_live_paged and S in _CANON_VERIFY_S and cache is not None and nr is not None
-                    and getattr(self, "_has_cb_verify", False) and nr.decode_ready(cache)):
-                if CAPTURE_HIDDEN:
-                    out, h_m = nr.verify_forward(ids, cache, S, CAPTURE, True)
-                    LAST_MULTI_HIDDEN = h_m
-                    return out
-                return nr.verify_forward(ids, cache, S, CAPTURE, False)
+                    and getattr(self, "_has_cb_verify", False)):
+                if nr.decode_ready(cache):
+                    if CAPTURE_HIDDEN:
+                        out, h_m = nr.verify_forward(ids, cache, S, CAPTURE, True)
+                        LAST_MULTI_HIDDEN = h_m
+                        return out
+                    return nr.verify_forward(ids, cache, S, CAPTURE, False)
             if HK.supported_batch(self.layers[0].attn_hyper_connection):
                 return _batch_folded_forward(self, ids, cache)
         return orig_call(self, ids, cache, input_embeddings)
@@ -1589,17 +2151,27 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False) -> None:
     Qwen4Model.__call__ = _model_call_fast
 
 
+def _slot_decode_ready(layer, c) -> bool:
+    if c is None:
+        return False
+    if layer.layer_type == "linear_attention":
+        if c[1] is None or getattr(c, "lengths", None) is not None \
+                or getattr(c, "left_padding", None) is not None:
+            return False
+    else:
+        kv, idx = c[0], c[1]
+        if getattr(kv, "left_padding", None) is not None or hasattr(kv, "bits") \
+                or getattr(idx, "left_padding", None) is not None:
+            return False
+    return True
+
+
 def _decode_ready(inner, cache) -> bool:
+    if len(cache) != len(inner.layers):
+        return False
     for layer, c in zip(inner.layers, cache):
-        if layer.layer_type == "linear_attention":
-            if c[1] is None or getattr(c, "lengths", None) is not None \
-                    or getattr(c, "left_padding", None) is not None:
-                return False
-        else:
-            kv, idx = c[0], c[1]
-            if getattr(kv, "left_padding", None) is not None or hasattr(kv, "bits") \
-                    or getattr(idx, "left_padding", None) is not None:
-                return False
+        if not _slot_decode_ready(layer, c):
+            return False
     return True
 
 
@@ -1734,7 +2306,10 @@ def _fast2_forward(inner, ids, cache):
             h, inject, q, k, v, gate, iq, raw_k = pre_attn(h, px, pinj, off_arr)
             R = attn.indexer.compress_ratio
             if fa_is_paged:
-                kv_cache.update_and_fetch(k, v)
+                if isinstance(kv_cache, Q8KVCache):
+                    kv_cache.update_q8(k, v)
+                else:
+                    kv_cache.update_and_fetch(k, v)
                 idx_cache.step_s1(raw_k, pool_block, off_blk)
                 kv_len = c.offset
                 nb = kv_len // R
@@ -1768,7 +2343,10 @@ def _fast2_forward(inner, ids, cache):
                                                 kv_len, R, keys_tail=tail.kv_k,
                                                 values_tail=tail.kv_v, base_len=tail.base_len)
             else:
-                kv_cache.update_and_fetch(k, v)
+                if isinstance(kv_cache, Q8KVCache):
+                    kv_cache.update_q8(k, v)
+                else:
+                    kv_cache.update_and_fetch(k, v)
                 is_compact = isinstance(idx_cache, CompactIdxCache)
                 if is_compact:
                     idx_cache.step_s1(raw_k, pool_block, off_blk)
@@ -1807,7 +2385,8 @@ def optimize(model: nn.Module, *, fp16: bool = True, fuse_proj: bool = True,
              compile_step: bool = True, q8_experts: bool = False,
              hc_kernel: bool = False, merge_shared: bool = False,
              kernels_v2: bool = False, q6_moe: bool = False,
-             kernels_v4: bool = False) -> nn.Module:
+             kernels_v4: bool = False, kv_q8: bool | None = None) -> nn.Module:
+    use_kv_q8 = (os.environ.get("FASTQWEN4_KV_Q8", "0") == "1") if kv_q8 is None else bool(kv_q8)
     if fp16:
         to_fp16(model)
     if q6_moe:
@@ -1828,9 +2407,9 @@ def optimize(model: nn.Module, *, fp16: bool = True, fuse_proj: bool = True,
     if kernels_v4:
         if not (q6_moe and fuse_proj):
             raise ValueError("kernels_v4 needs q6_moe and fuse_proj")
-        compile_decode_v2(model, v4=True)
+        compile_decode_v2(model, v4=True, kv_q8=use_kv_q8)
     elif kernels_v2:
         if not (q8_experts and fuse_proj and merge_shared):
             raise ValueError("kernels_v2 needs q8_experts, fuse_proj and merge_shared")
-        compile_decode_v2(model, v4=False)
+        compile_decode_v2(model, v4=False, kv_q8=use_kv_q8)
     return model

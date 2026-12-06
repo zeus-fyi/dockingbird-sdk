@@ -23,7 +23,11 @@ from mlx.utils import tree_flatten, tree_unflatten
 
 
 def verify_tokenizer_match(target_tok, draft_tok) -> tuple[bool, str]:
-    """Verify that `draft_tok` and `target_tok` share identical token IDs."""
+    """Verify that `draft_tok` and `target_tok` share identical token IDs and compatible vocab."""
+    t_vocab = getattr(target_tok, "vocab_size", None)
+    d_vocab = getattr(draft_tok, "vocab_size", None)
+    if t_vocab is not None and d_vocab is not None and int(d_vocab) > int(t_vocab):
+        return False, f"draft vocab_size ({d_vocab}) exceeds target vocab_size ({t_vocab})"
     probes = [
         "def fibonacci(n: int) -> int:\n    return n if n < 2 else fibonacci(n-1) + fibonacci(n-2)",
         "Let's think step by step about prime numbers congruent to 3 mod 4.",
@@ -164,8 +168,10 @@ class ExternalDraftSession:
     """
 
     def __init__(self, draft_model: nn.Module):
+        from mlx_lm.models.cache import make_prompt_cache
+
         self.model = draft_model
-        self.cache = draft_model.make_cache()
+        self.cache = make_prompt_cache(draft_model)
         self.has_hybrid = any(not _is_trimmable_cache_entry(c) for c in self.cache)
         self.committed_off: int = 0
         self.pending: list[int] = []
@@ -175,11 +181,11 @@ class ExternalDraftSession:
         self._last_drafts: list[int] = []
 
     def prefill(self, prompt_ids: list[int], *, step_size: int = 2048) -> None:
-        """Prefill `prompt_ids[:-1]` into the draft model (last token becomes initial `cur_u`)."""
+        """Prefill all `prompt_ids` into the draft model (target already consumed prompt_ids[-1])."""
         n = len(prompt_ids)
-        if n <= 1:
+        if n <= 0:
             return
-        ids_pref = prompt_ids[:-1]
+        ids_pref = prompt_ids
         for s in range(0, len(ids_pref), step_size):
             chunk = mx.array(ids_pref[s : s + step_size], mx.int32)[None]
             self.model(chunk, cache=self.cache)

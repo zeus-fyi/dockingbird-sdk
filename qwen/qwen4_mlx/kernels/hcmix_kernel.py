@@ -265,31 +265,28 @@ _SRC_DOWN_V4 = """
         for (int p = 0; p < NSG; ++p) t += ps[p];
         half a = half(t) / half(HC);
         float af = float(a);
-        if (row < R) down_act[row] = half(af / (1.0f + metal::exp(-af)));
-        else inject_out[row - R] = half(2.0h) * half(1.0f / (1.0f + metal::exp(-af)));
+        float e = metal::fast::exp2(metal::clamp(-af * 1.4426950408889634f, -43.0f, 43.0f));
+        if (row < R) down_act[row] = half(af / (1.0f + e));
+        else inject_out[row - R] = half(2.0h) * half(1.0f / (1.0f + e));
     }
 """
 
 _SRC_B_V4 = """
-    uint tid = thread_position_in_threadgroup.x;
     uint lane = thread_index_in_simdgroup;
     uint sg = simdgroup_index_in_threadgroup;
-    threadgroup float xs[R];
-    xs[tid] = float(down_act[tid]);
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    int d = (int)threadgroup_position_in_grid.x * 8 + (int)sg;
+    int d = (int)threadgroup_position_in_grid.x * 4 + (int)sg;
     uint s = lane >> 3;           // stream 0..3
     uint sub = lane & 7;          // 0..7 -> 32 weights = 2 x uint4
     int rrow = d * HC + (int)s;   // contiguous [D, HC, R] layout
     int base = (int)sub * 32;
     const device uint4* w4 = (const device uint4*)(w + (size_t)rrow * (R / 4) + base / 4);
     uint4 v0 = w4[0], v1 = w4[1];
-    const threadgroup float4* x4 = (const threadgroup float4*)(xs + base);
-    float4 f0 = x4[0], f1 = x4[1], f2 = x4[2], f3 = x4[3];
+    const device half4* da4 = (const device half4*)(down_act + base);
+    float4 f0 = float4(da4[0]), f1 = float4(da4[1]), f2 = float4(da4[2]), f3 = float4(da4[3]);
     float4 fs = f0 + f1 + f2 + f3;
     float qx = dot(float4(as_type<uchar4>(v0.x)), f0) + dot(float4(as_type<uchar4>(v0.y)), f1)
              + dot(float4(as_type<uchar4>(v0.z)), f2) + dot(float4(as_type<uchar4>(v0.w)), f3);
-    f0 = x4[4]; f1 = x4[5]; f2 = x4[6]; f3 = x4[7];
+    f0 = float4(da4[4]); f1 = float4(da4[5]); f2 = float4(da4[6]); f3 = float4(da4[7]);
     fs += f0 + f1 + f2 + f3;
     qx += dot(float4(as_type<uchar4>(v1.x)), f0) + dot(float4(as_type<uchar4>(v1.y)), f1)
         + dot(float4(as_type<uchar4>(v1.z)), f2) + dot(float4(as_type<uchar4>(v1.w)), f3);
@@ -412,7 +409,7 @@ def _hc_mix_v4(gr, hyper, x_inj=None, inj=None):
     (mixed,) = _kB4(
         inputs=[normed, da, up.weight, up.scales, up.biases],
         template=[("HC", hc), ("D", D), ("R", R), ("GS", up.group_size)],
-        grid=((D // 8) * 256, 1, 1), threadgroup=(256, 1, 1),
+        grid=((D // 4) * 128, 1, 1), threadgroup=(128, 1, 1),
         output_shapes=[(D,)], output_dtypes=[mx.float16],
     )
     mixed, injo = mixed.reshape(1, 1, D), injo.reshape(1, 1, hc)
@@ -572,20 +569,17 @@ _SRC_HC_DOWN_SMALL_S = r"""
         for (int p = 0; p < NSG; ++p) sum += ps[p][t];
         half a = half(sum) / half(HC);
         float af = float(a);
-        if (row < R) down_act[(size_t)t * R + row] = half(af / (1.0f + metal::exp(-af)));
-        else inject_out[(size_t)t * HC + (row - R)] = half(2.0h) * half(1.0f / (1.0f + metal::exp(-af)));
+        float e = metal::fast::exp2(metal::clamp(-af * 1.4426950408889634f, -43.0f, 43.0f));
+        if (row < R) down_act[(size_t)t * R + row] = half(af / (1.0f + e));
+        else inject_out[(size_t)t * HC + (row - R)] = half(2.0h) * half(1.0f / (1.0f + e));
     }
 """
 
 _SRC_HC_UP_SMALL_S = r"""
-    uint tid = thread_position_in_threadgroup.x;
     uint lane = thread_index_in_simdgroup;
     uint sg = simdgroup_index_in_threadgroup;
     int S = meta[0];
-    threadgroup float xs[8][R];
-    for (int t = 0; t < S; ++t) xs[t][tid] = float(down_act[(size_t)t * R + tid]);
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    int d = (int)threadgroup_position_in_grid.x * 8 + (int)sg;
+    int d = (int)threadgroup_position_in_grid.x * 2 + (int)sg;
     uint s = lane >> 3;
     uint sub = lane & 7;
     int rrow = d * HC + (int)s;
@@ -604,9 +598,11 @@ _SRC_HC_UP_SMALL_S = r"""
     float4 w6 = float4(as_type<uchar4>(v1.z)) * sc + bi;
     float4 w7 = float4(as_type<uchar4>(v1.w)) * sc + bi;
     for (int tok = 0; tok < S; ++tok) {
-        const threadgroup float4* x4 = (const threadgroup float4*)(xs[tok] + base);
-        float t = dot(w0, x4[0]) + dot(w1, x4[1]) + dot(w2, x4[2]) + dot(w3, x4[3])
-                + dot(w4_, x4[4]) + dot(w5, x4[5]) + dot(w6, x4[6]) + dot(w7, x4[7]);
+        const device half4* da4 = (const device half4*)(down_act + (size_t)tok * R + base);
+        float t = dot(w0, float4(da4[0])) + dot(w1, float4(da4[1]))
+                + dot(w2, float4(da4[2])) + dot(w3, float4(da4[3]))
+                + dot(w4_, float4(da4[4])) + dot(w5, float4(da4[5]))
+                + dot(w6, float4(da4[6])) + dot(w7, float4(da4[7]));
         t += simd_shuffle_xor(t, 1); t += simd_shuffle_xor(t, 2); t += simd_shuffle_xor(t, 4);
         float contrib = 0.0f;
         if (sub == 0) {
@@ -666,7 +662,7 @@ def hc_mix_batch(gr, hyper: mx.array, x_inj: mx.array | None = None, inj: mx.arr
         output_dtypes=[mx.float16, mx.float16],
     )
     dn, up = gr.input_mix_weight_down, gr.input_mix_weight_up
-    if S <= 6 and dn.bits == 8 and up.bits == 8 and dn.group_size == 64 and up.group_size == 64:
+    if S <= 8 and dn.bits == 8 and up.bits == 8 and dn.group_size == 64 and up.group_size == 64:
         meta = _hc_meta_s(S)
         down_act, inject = _kDownSmallS(
             inputs=[normed.reshape(-1), dn.weight, dn.scales, dn.biases, meta],
@@ -678,7 +674,7 @@ def hc_mix_batch(gr, hyper: mx.array, x_inj: mx.array | None = None, inj: mx.arr
         (mixed,) = _kUpSmallS(
             inputs=[normed.reshape(-1), down_act.reshape(-1), up.weight, up.scales, up.biases, meta],
             template=[("HC", hc), ("D", D), ("R", R), ("GS", up.group_size)],
-            grid=((D // 8) * 256, 1, 1), threadgroup=(256, 1, 1),
+            grid=((D // 2) * 64, 1, 1), threadgroup=(64, 1, 1),
             output_shapes=[(1, S, D)],
             output_dtypes=[mx.float16],
         )
@@ -696,3 +692,40 @@ def hc_mix_batch(gr, hyper: mx.array, x_inj: mx.array | None = None, inj: mx.arr
     if use_inj:
         return mixed, inject, hout
     return mixed, inject
+
+
+_SRC_INJECT_FP16 = r"""
+    uint s = threadgroup_position_in_grid.x;
+    uint tok = threadgroup_position_in_grid.y;
+    uint tid = thread_position_in_threadgroup.x;
+    size_t toff = (size_t)tok * (HC * D) + (size_t)s * D;
+    const device half4* hp4 = (const device half4*)(hp + toff);
+    const device half4* xi4 = (const device half4*)(xin + (size_t)tok * D);
+    device half4* ho4 = (device half4*)(hout + toff);
+    half inj_s = inj[(size_t)tok * HC + s];
+    ho4[tid * 2 + 0] = hp4[tid * 2 + 0] + xi4[tid * 2 + 0] * inj_s;
+    ho4[tid * 2 + 1] = hp4[tid * 2 + 1] + xi4[tid * 2 + 1] * inj_s;
+"""
+
+_kInjectFP16 = mx.fast.metal_kernel(
+    name="hc_inject_fp16_v11",
+    input_names=["hp", "xin", "inj"],
+    output_names=["hout"],
+    source=_SRC_INJECT_FP16,
+)
+
+
+def inject_fp16(hyper: mx.array, x_inj: mx.array, inj: mx.array) -> mx.array:
+    """Bit-exact FMA match to folded INJ=1 inside hc_mix / hc_mix_batch."""
+    B, S, D = x_inj.shape
+    hc = hyper.shape[-1] // D
+    N = B * S
+    (out,) = _kInjectFP16(
+        inputs=[hyper.reshape(-1), x_inj.reshape(-1), inj.reshape(-1)],
+        template=[("HC", hc), ("D", D)],
+        grid=(hc * 256, N, 1),
+        threadgroup=(256, 1, 1),
+        output_shapes=[hyper.shape],
+        output_dtypes=[mx.float16],
+    )
+    return out

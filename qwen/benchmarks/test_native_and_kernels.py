@@ -917,8 +917,15 @@ def test_v11_kernels_and_features() -> None:
     iq_dec = (mx.random.normal((1, 4, 1, 128)) * 0.2).astype(mx.float32)
     mx.eval(k_full, v_full, iv_full, q_dec, g_dec, iq_dec)
     arena = PC.SharedPageArena(page_toks=4096, compress_ratio=4)
-    p0, _ = arena.intern_page(("m", 0, b"p0"), k_full[:, :, 0:4096, :], v_full[:, :, 0:4096, :], iv_full[:, :, 0:1024, :])
+    # Intern dummy pages + reverse order so page_table is strictly non-identity (e.g. [3, 2])
+    z_k = mx.zeros((1, 2, 4096, 256), mx.float16)
+    z_i = mx.zeros((1, 1, 1024, 128), mx.float16)
+    mx.eval(z_k, z_i)
+    d0, _ = arena.intern_page(("m", 0, b"d0"), z_k, z_k, z_i)
+    d1, _ = arena.intern_page(("m", 1, b"d1"), z_k, z_k, z_i)
     p1, _ = arena.intern_page(("m", 1, b"p1"), k_full[:, :, 4096:8192, :], v_full[:, :, 4096:8192, :], iv_full[:, :, 1024:2048, :])
+    p0, _ = arena.intern_page(("m", 0, b"p0"), k_full[:, :, 0:4096, :], v_full[:, :, 0:4096, :], iv_full[:, :, 0:1024, :])
+    assert p0.slot != 0 and p0.slot > p1.slot, f"Expected non-identity page slots, got {[p0.slot, p1.slot]}"
     pt = mx.array([p0.slot, p1.slot], mx.int32)
     kt = mx.contiguous(k_full[:, :, 8192:kv_len, :])
     vt = mx.contiguous(v_full[:, :, 8192:kv_len, :])
@@ -931,7 +938,7 @@ def test_v11_kernels_and_features() -> None:
     mx.eval(top_c, top_p, out_c, out_p)
     assert mx.array_equal(top_c, top_p).item(), "qsa_topk_paged mismatch vs contiguous!"
     assert float(mx.max(mx.abs(out_c.astype(mx.float32) - out_p.astype(mx.float32)))) == 0.0, "indexed_flash_decode_paged diff!"
-    del p0, p1
+    del d0, d1, p0, p1
     gc.disable()
     try:
         assert arena.live_pages == 0, f"SharedPageArena leaked {arena.live_pages} pages with gc.disable()"
@@ -955,6 +962,8 @@ def test_v11_kernels_and_features() -> None:
         loaded_c, loaded_n = ds.find_longest_prefix("m", toks_d + [999], [4096])
         assert loaded_n == 4096 and loaded_c is not None
         assert mx.array_equal(loaded_c[0][0].keys, kv_s.keys).item()
+        ds.flush_and_close()
+    assert mx.default_device() == mx.gpu, f"DiskKVCacheStore leaked default device: {mx.default_device()}"
 
     # 5. Bit-exact fused attn_pre_v11 across off = 0..262140
     class _DummyIdx:
@@ -991,7 +1000,9 @@ def test_v11_kernels_and_features() -> None:
         got = AK.attn_pre_v11(da, qkvi, oa)
         mx.eval(q, k, v, gate, iq, rk, *got)
         for a, b in zip((q, k, v, gate, iq, rk), got):
-            assert float(mx.max(mx.abs(a.astype(mx.float32) - b.astype(mx.float32)))) <= 2e-3
+            assert mx.array_equal(a, b).item(), (
+                f"attn_pre_v11 non-bit-exact @ off={off}: max={float(mx.max(mx.abs(a.astype(mx.float32) - b.astype(mx.float32))).item())}"
+            )
 
     # 6. Fused counting-sort prefill MoE kernels (_k_prefill_route/_prefix/_scatter/_unsort_wsum)
     S_p, D_p, k_p, E_p = 131, 2048, 8, 256
@@ -1032,6 +1043,276 @@ def test_v11_kernels_and_features() -> None:
     print("  PASS")
 
 
+def test_v11_adversarial_regressions() -> None:
+    """Regression tests covering adversarial v11 fixes (N1/N4/N5/N6/N11, A1/A3, M1/M3/M4/M8/M9,
+    sample NaN guards, and _ensure_tail rem==0)."""
+    print("[9/10] Testing v11 adversarial regressions...", flush=True)
+    import struct
+    from qwen4_mlx import prompt_checkpoints as PC
+    from qwen4_mlx import tree_spec as TS
+
+    # N1: CompactIdxCache.step_s1 growth from zero-slack tail
+    ix = F.CompactIdxCache(4)
+    ix.offset = 12
+    ix.values = mx.zeros((1, 1, 3, 128), mx.float16)
+    ix._set_raw_tail(mx.zeros((1, 1, 4, 128), mx.float16))
+    for i in range(16):
+        n_new = ix.offset + 1
+        ob = mx.array(n_new - 4, mx.int32) if (n_new % 4 == 0) else None
+        ix.step_s1(mx.full((1, 1, 1, 128), float(i + 1), mx.float16), lambda x, o: x.mean(axis=2, keepdims=True), ob)
+    assert ix.offset == 28 and ix.values.shape[2] >= 7 and float(ix.values[0, 0, 6, 0].item()) != 0.0
+
+    # A3: RK234 capless fallback deterministic lowest-index ties at N=8192
+    iq_z = mx.zeros((1, 4, 1, 128), mx.float32)
+    iv_z = mx.zeros((1, 1, 8192, 128), mx.float16)
+    ref_ids = list(range(512))
+    for _ in range(5):
+        assert AK.qsa_topk(iq_z, iv_z, 8192, 512, 4, idx_stride=1).tolist() == ref_ids
+
+    # F1: NaN hidden state guard on q6_lm_head_argmax and q4_lm_head_top2/argmax
+    ql6 = nn.QuantizedLinear(2048, 4096, bias=False, group_size=64, bits=6)
+    ql6.scales = ql6.scales.astype(mx.float16); ql6.biases = ql6.biases.astype(mx.float16)
+    ql4 = nn.QuantizedLinear(2048, 4096, bias=False, group_size=64, bits=4)
+    ql4.scales = ql4.scales.astype(mx.float16); ql4.biases = ql4.biases.astype(mx.float16)
+    x_nan = mx.full((1, 1, 2048), float("nan"), mx.float16)
+    id6 = int(SK.q6_lm_head_argmax(ql6, x_nan)[0].item())
+    ids4, _ = SK.q4_lm_head_top2(ql4, x_nan)
+    id4_am = int(SK.q4_lm_head_argmax(ql4, x_nan)[0].item())
+    assert 0 <= id6 < 4096 and 0 <= int(ids4[0].item()) < 4096 and 0 <= int(ids4[1].item()) < 4096 and 0 <= id4_am < 4096
+
+    # M1 + M4: LivePagedCacheList cross-page trim + branch + async DiskKVCacheStore restart + path traversal
+    arena = PC.SharedPageArena(4096, 4)
+    k0 = (mx.random.normal((1, 2, 4096, 256)) * 0.2).astype(mx.float16)
+    v0 = (mx.random.normal((1, 2, 4096, 256)) * 0.2).astype(mx.float16)
+    i0 = (mx.random.normal((1, 1, 1024, 128)) * 0.2).astype(mx.float16)
+    k1 = (mx.random.normal((1, 2, 4096, 256)) * 0.2).astype(mx.float16)
+    v1 = (mx.random.normal((1, 2, 4096, 256)) * 0.2).astype(mx.float16)
+    i1 = (mx.random.normal((1, 1, 1024, 128)) * 0.2).astype(mx.float16)
+    mx.eval(k0, v0, i0, k1, v1, i1)
+    h0, _ = arena.intern_page(("reg", 0), k0, v0, i0)
+    h1, _ = arena.intern_page(("reg", 1), k1, v1, i1)
+    tk = KVCache(); tk.offset = 0; ti = F.CompactIdxCache(4)
+    lpc = PC.LivePagedCacheList(arena, [h0, h1], tk, ti)
+    assert lpc.trim(400) == 400 and lpc.offset == 7792 and lpc.tail_kv.offset == 3696
+    with tempfile.TemporaryDirectory() as td:
+        st1 = PC.DiskKVCacheStore(td, max_gb=0.5)
+        toks = list(range(100, 100 + 7792))
+        assert st1.put_async("m_reg", toks, [lpc], cache_type="system")
+        st1.flush_and_close()
+        assert st1._safe_filename("../escape.q4kv") is None
+        st2 = PC.DiskKVCacheStore(td, max_gb=0.5)
+        got_c, got_n = st2.find_longest_prefix("m_reg", toks + [1, 2])
+        assert got_n == 7792 and got_c is not None and mx.array_equal(got_c[0][0].keys[:, :, :4096, :], k0).item()
+        st2.flush_and_close()
+    del lpc, h0, h1
+    gc.disable()
+    try:
+        assert arena.live_pages == 0
+    finally:
+        gc.enable()
+
+    # M3: tree_verify_accept sampled (_filtered_probs) + can_sparse_tree depth-3 boundary
+    logits_row = mx.array([2.1, 1.5, 0.8, 0.2, -0.5, -1.0], mx.float32)
+    params = {"temp": 0.9, "top_p": 0.95, "min_p": 0.0, "min_tokens_to_keep": 1, "top_k": 0}
+    p_path, acc_d, fin, rlp = TS.tree_verify_accept(mx.stack([logits_row]*3, axis=0), [0, 1, 2], [-1, 0, 0], params, np.random.default_rng(7))
+    assert 0 <= fin < 6 and len(rlp) == len(p_path)
+
+    # N4/N5/N6/N11 native guards
+    bad_odd = struct.pack("<IIQII", 0x564B3451, 1, 7, 4096, 1) + struct.pack("<I", 0x80000007) + b"1234567"
+    try:
+        nat.neon_kv_decompress(bad_odd); raise AssertionError("odd fp16 accepted")
+    except ValueError:
+        pass
+    try:
+        nat.neon_kv_compress(np.zeros((16, 16), dtype=np.float16).T, True); raise AssertionError("non-contig accepted")
+    except (ValueError, BufferError):
+        pass
+    try:
+        nat.neon_accept(np.zeros((2, 16), dtype=np.float16), [0], 1.0, 1.0, 0.0, 1, 0, ["bad"], [0.5], None)
+        raise AssertionError("bad u_accepts accepted")
+    except TypeError:
+        pass
+
+    # Regression: _ensure_tail when CompactIdxCache has rem==0 (keys is None, values populated)
+    kv_rem0 = KVCache()
+    kv_rem0.keys = mx.zeros((1, 2, 16, 256), mx.float16)
+    kv_rem0.values = mx.zeros((1, 2, 16, 256), mx.float16)
+    kv_rem0.offset = 16
+    ic_rem0 = F.CompactIdxCache(4)
+    ic_rem0._ensure_val_cap(4, 128, mx.float16)
+    ic_rem0.offset = 16
+    assert ic_rem0.keys is None
+    cl_rem0 = CacheList(kv_rem0, ic_rem0)
+    t_rem0 = F._ensure_tail(cl_rem0, kv_rem0, ic_rem0, 4)
+    assert t_rem0.idx_k.shape == (1, 1, F._TAIL_CAP, 128) and t_rem0.length == 0
+    print("  PASS", flush=True)
+
+
+def test_v12_kernels_and_longctx() -> None:
+    """v12 standalone tests: Q8KVCache (quant/dequant/decode/prefill/lifecycle), BatchCompactIdxCache
+    full BatchGenerator lifecycle, attn_pre_verify_v12, attn_pre_mb_v12, qsa_topk_mb_v12,
+    indexed_flash_decode_mb_v12, qsa_rk1_v12/rk234_v12 (sub64 + clamped bins), and _kQ4LmhAm1."""
+    print("[10/10] Testing v12 Q8KVCache, BatchCompactIdxCache, MB/Verify fused kernels & 512K radix...", flush=True)
+    mx.random.seed(123)
+
+    # 1. Q8KVCache: quant/dequant, dense/sparse+tail decode, prefill wn=2/4/8, and lifecycle
+    k_b = (mx.random.normal((1, 2, 4096, 256)) * 0.7).astype(mx.float16)
+    v_b = (mx.random.normal((1, 2, 4096, 256)) * 0.7).astype(mx.float16)
+    k_b[0, 0, 0, :] = 0.0
+    qk_b, qv_b = AK.kv_quant_q8_pair(k_b, v_b)
+    dk_b, dv_b = AK.kv_dequant_q8(qk_b), AK.kv_dequant_q8(qv_b)
+    mx.eval(qk_b, qv_b, dk_b, dv_b)
+    assert qk_b.dtype == mx.int8 and qk_b.shape == (1, 2, 4096, 260)
+    assert float(mx.max(mx.abs(dk_b[0, 0, 0])).item()) == 0.0
+
+    q1 = (mx.random.normal((1, 16, 1, 256)) * 0.4).astype(mx.float16)
+    g1 = (mx.random.normal((1, 1, 4096)) * 0.5).astype(mx.float16)
+    kt = (mx.random.normal((1, 2, 256, 256)) * 0.7).astype(mx.float16)
+    vt = (mx.random.normal((1, 2, 256, 256)) * 0.7).astype(mx.float16)
+    top_b = mx.concatenate([mx.arange(0, 508, dtype=mx.int32) * 2, mx.array([1024, 1025, 1026, 1027], mx.int32)])
+    ref_d = AK.indexed_flash_decode(q1, dk_b[:, :, :1029, :], dv_b[:, :, :1029, :], g1, None, 1029, 4)
+    got_d = AK.indexed_flash_decode(q1, qk_b[:, :, :1029, :], qv_b[:, :, :1029, :], g1, None, 1029, 4)
+    ref_s = AK.indexed_flash_decode(q1, dk_b, dv_b, g1, top_b, 4115, 4, keys_tail=kt, values_tail=vt, base_len=4096)
+    got_s = AK.indexed_flash_decode(q1, qk_b, qv_b, g1, top_b, 4115, 4, keys_tail=kt, values_tail=vt, base_len=4096)
+    mx.eval(ref_d, got_d, ref_s, got_s)
+    assert float(mx.max(mx.abs(ref_d - got_d)).item()) <= 2e-3
+    assert float(mx.max(mx.abs(ref_s - got_s)).item()) <= 2e-3
+
+    S_p = 19
+    q_p = (mx.random.normal((1, 16, S_p, 256)) * 0.4).astype(mx.float16)
+    g_p = (mx.random.normal((1, S_p, 4096)) * 0.5).astype(mx.float16)
+    off_p = 4096 - S_p
+    nc_p = ((off_p + 1 + mx.arange(S_p, dtype=mx.int32)) // 4)[None]
+    bids_p = (mx.arange(512, dtype=mx.int32)[None, None, :] * 2) % mx.maximum(nc_p[:, :, None], 1)
+    for wn in (2, 4, 8):
+        rp = AK.qsa_flash_prefill(q_p, dk_b, dv_b, g_p, bids_p, nc_p, off_p, 4, wn=wn)
+        gp = AK.qsa_flash_prefill(q_p, qk_b, qv_b, g_p, bids_p, nc_p, off_p, 4, wn=wn)
+        mx.eval(rp, gp)
+        assert float(mx.max(mx.abs(rp - gp)).item()) <= 2e-3
+
+    qc = F.Q8KVCache()
+    qc.update_q8(k_b[:, :, :512, :], v_b[:, :, :512, :])
+    qc.update_q8(k_b[:, :, 512:1027, :], v_b[:, :, 512:1027, :])
+    assert qc.offset == 1027 and qc.keys.dtype == mx.int8 and not hasattr(qc, "bits")
+    dk_c, _ = qc.dequant_slice(0, 1027)
+    mx.eval(dk_c)
+    assert float(mx.max(mx.abs(dk_c - dk_b[:, :, :1027, :])).item()) == 0.0
+    qc2 = F.Q8KVCache(); qc2.state = qc.state
+    qc2.trim(3)
+    assert qc2.offset == 1024
+    # _ensure_tail allocates native fp16 tail over Q8KVCache and dequantizes trailing rem tokens
+    cl_q8 = CacheList(qc, F.CompactIdxCache(4))
+    cl_q8[1].offset = 1027; cl_q8[1]._set_raw_tail(mx.zeros((1, 1, 4, 128), mx.float16))
+    t_q8 = F._ensure_tail(cl_q8, cl_q8[0], cl_q8[1], 4)
+    assert t_q8.kv_k.dtype == mx.float16 and int(t_q8.kv_k.shape[-1]) == 256 and t_q8.length == 3
+    bc_q8 = F.Q8KVCache.merge([qc, qc2])
+    assert bc_q8.keys.dtype == mx.float16 and int(bc_q8.keys.shape[0]) == 2
+
+    # 2. BatchCompactIdxCache full BatchGenerator lifecycle
+    class _FakeIdxr:
+        def __init__(self):
+            self.k_layernorm = nn.RMSNorm(128, eps=1e-6)
+            self.k_layernorm.weight = mx.ones((128,), mx.float16)
+            self.block_rope = nn.RoPE(128, traditional=False, base=10_000_000.0)
+    idxr = _FakeIdxr()
+    bc = F.BatchCompactIdxCache([0, 0, 0])
+    bc.prepare(left_padding=[3, 0, 1], right_padding=[0, 2, 1])
+    rk_b = (mx.random.normal((3, 12, 128)) * 0.4).astype(mx.float16)
+    mx.eval(rk_b)
+    offs = bc.update_from_batch_prefill(rk_b, idxr)
+    assert offs == [9, 10, 10]
+    bc.finalize()
+    for bi, (s_start, s_end) in enumerate([(3, 12), (0, 10), (1, 11)]):
+        ref_c = F.CompactIdxCache(4)
+        ref_c.update_from_prefill(rk_b[bi : bi + 1, s_start:s_end, :], idxr)
+        ext_c = bc.extract(bi)
+        mx.eval(ref_c.values, ref_c.keys, ext_c.values, ext_c.keys)
+        assert ext_c.offset == ref_c.offset == (s_end - s_start)
+        nb_e = ext_c.offset // 4
+        assert float(mx.max(mx.abs(ext_c.values[..., :nb_e, :] - ref_c.values[..., :nb_e, :])).item()) == 0.0
+    bc.trim(1)
+    assert [int(v) for v in bc.offset.tolist()] == [8, 9, 9]
+    bc_m = F.BatchCompactIdxCache.merge_from_compact([bc.extract(0), bc.extract(2)])
+    bc.filter(mx.array([1], mx.int32))
+    bc.extend(bc_m)
+    assert [int(v) for v in bc.offset.tolist()] == [9, 8, 9]
+
+    # 3. v12 Fused attn_pre_verify_v12 (S=2, 16) + attn_pre_mb_v12 (B=4) bit-exactness
+    class _FakeAttn:
+        def __init__(self):
+            self.n_heads, self.n_kv_heads, self.head_dim = 16, 2, 256
+            self.q_norm = nn.RMSNorm(256, eps=1e-6); self.q_norm.weight = (mx.random.normal((256,)) * 0.2 + 1.0).astype(mx.float16)
+            self.k_norm = nn.RMSNorm(256, eps=1e-6); self.k_norm.weight = (mx.random.normal((256,)) * 0.2 + 1.0).astype(mx.float16)
+            self.rope = nn.RoPE(64, traditional=False, base=10_000_000.0)
+            self.indexer = type("I", (), {})()
+            self.indexer.n_heads, self.indexer.head_dim = 4, 128
+            self.indexer.q_layernorm = nn.RMSNorm(128, eps=1e-6); self.indexer.q_layernorm.weight = (mx.random.normal((128,)) * 0.2 + 1.0).astype(mx.float16)
+            self.indexer.rope = nn.RoPE(64, traditional=False, base=10_000_000.0)
+            self._splits = [8192, 8704, 9216]
+    fa = _FakeAttn()
+    for S_v in (2, 16):
+        qkvi_v = (mx.random.normal((1, S_v, 9856)) * 0.4).astype(mx.float16)
+        off_v = mx.array(4101, mx.int32)
+        got_v = AK.attn_pre_verify_v12(fa, qkvi_v, off_v)
+        q_r, k_r, v_r, iqk_r = mx.split(qkvi_v, fa._splits, axis=-1)
+        q_r, g_r = mx.split(q_r.reshape(1, S_v, 16, 512), 2, axis=-1)
+        g_r = g_r.reshape(1, S_v, 4096)
+        q_r = fa.rope(fa.q_norm(q_r).transpose(0, 2, 1, 3), offset=off_v)
+        k_r = fa.rope(fa.k_norm(k_r.reshape(1, S_v, 2, 256)).transpose(0, 2, 1, 3), offset=off_v)
+        v_r = v_r.reshape(1, S_v, 2, 256).transpose(0, 2, 1, 3)
+        iq_r = fa.indexer.rope(fa.indexer.q_layernorm(iqk_r[..., :512].reshape(1, S_v, 4, 128)).transpose(0, 2, 1, 3), offset=off_v)
+        rk_r = iqk_r[..., 512:].reshape(1, S_v, 128)
+        mx.eval(got_v, q_r, k_r, v_r, g_r, iq_r, rk_r)
+        for a, b in zip((q_r, k_r, v_r, g_r, iq_r, rk_r), got_v):
+            nd = int(mx.sum(a != b).item())
+            md = float(mx.max(mx.abs(a.astype(mx.float32) - b.astype(mx.float32))).item()) if nd else 0.0
+            assert nd <= 2 and md <= 1e-3, f"attn_pre_verify_v12 S={S_v} mismatch: n_diff={nd}, max={md}"
+        # Verify S=2..64 matches S=1 attn_pre_v11 BIT-FOR-BIT on every token position!
+        for ti in (0, S_v - 1):
+            ref_s1 = AK.attn_pre_v11(fa, qkvi_v[:, ti : ti + 1, :], mx.array(4101 + ti, mx.int32))
+            mx.eval(ref_s1)
+            assert mx.array_equal(got_v[0][:, :, ti : ti + 1, :], ref_s1[0]).item()
+            assert mx.array_equal(got_v[1][:, :, ti : ti + 1, :], ref_s1[1]).item()
+            assert mx.array_equal(got_v[2][:, :, ti : ti + 1, :], ref_s1[2]).item()
+            assert mx.array_equal(got_v[3][:, ti : ti + 1, :], ref_s1[3]).item()
+            assert mx.array_equal(got_v[4][:, :, ti : ti + 1, :].astype(mx.float32), ref_s1[4]).item()
+            assert mx.array_equal(got_v[5][:, ti : ti + 1, :], ref_s1[5][:, 0, :, :]).item()
+
+    B_m = 4
+    qkvi_m = (mx.random.normal((B_m, 1, 9856)) * 0.4).astype(mx.float16)
+    offs_m = [0, 513, 4099, 131073]
+    got_m = AK.attn_pre_mb_v12(fa, qkvi_m, mx.array(offs_m, mx.int32))
+    mx.eval(got_m)
+    for bi, ov in enumerate(offs_m):
+        ref_b = AK.attn_pre_v11(fa, qkvi_m[bi : bi + 1], mx.array(ov, mx.int32))
+        mx.eval(ref_b)
+        for idx_t in range(6):
+            if idx_t == 3:  # gate [1, B, 4096]
+                assert mx.array_equal(got_m[idx_t][:, bi : bi + 1, :], ref_b[idx_t]).item()
+            else:
+                assert mx.array_equal(got_m[idx_t][bi : bi + 1], ref_b[idx_t]).item()
+
+    # 4. v12 qsa_rk1_v12 / qsa_rk234_v12 F2-sub64 + clamped bin (t_bin==0 & t_bin==1023) bit-exactness
+    iq_c = mx.ones((1, 4, 1, 128), mx.float32) * 1e-6
+    iv_c = (mx.random.uniform(0.0, 1e-3, (1, 1, 8192, 128))).astype(mx.float16)
+    sc_c = AK.qsa_score(iq_c, iv_c, 8192, 4, idx_stride=1)
+    top_c = AK.qsa_topk(iq_c, iv_c, 8192, 512, 4, idx_stride=1)
+    mx.eval(sc_c, top_c)
+    s_c_np, sel_c_np = np.asarray(sc_c), np.asarray(top_c)
+    assert len(np.unique(sel_c_np)) == 512 and np.all(sel_c_np[:-1] < sel_c_np[1:])
+    assert float(np.max(np.abs(np.sort(s_c_np)[-512:] - np.sort(s_c_np[sel_c_np])))) == 0.0
+
+    # 5. v12 q4_lm_head_argmax single-best parity vs q4_lm_head_top2[0]
+    ql4_p = nn.QuantizedLinear(2048, 4096, bias=False, group_size=64, bits=4)
+    ql4_p.scales = ql4_p.scales.astype(mx.float16); ql4_p.biases = ql4_p.biases.astype(mx.float16)
+    x_p = (mx.random.normal((1, 1, 2048)) * 0.5).astype(mx.float16)
+    am4 = SK.q4_lm_head_argmax(ql4_p, x_p)
+    t2_ids, _ = SK.q4_lm_head_top2(ql4_p, x_p)
+    mx.eval(am4, t2_ids)
+    assert int(am4[0].item()) == int(t2_ids[0].item())
+    print("  PASS", flush=True)
+
+
 def main() -> None:
     mx.set_cache_limit(int(os.environ.get("FASTQWEN4_CACHE_LIMIT_GB", "8")) * 1024**3)
     test_native_core()
@@ -1042,7 +1323,9 @@ def main() -> None:
     test_v8_batched_kernels()
     test_compact_idx_and_smart_lru()
     test_v11_kernels_and_features()
-    print("ALL 8 STANDALONE APPLE SILICON MLX + C++20 TESTS PASSED!")
+    test_v11_adversarial_regressions()
+    test_v12_kernels_and_longctx()
+    print("ALL 10 STANDALONE APPLE SILICON MLX + C++20 TESTS PASSED!")
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ Environment toggles:
   FASTQWEN4_MTP_TREE        Opt-in tree MTP topology (tree3|tree4|tree5|tree5_d3|tree6_d3).
   FASTQWEN4_MTP_GATE        EMA break-even acceptance gate (default: 0.78; 0 disables backoff).
   FASTQWEN4_DRAFT_MODEL     Optional HF repo / local path to a tiny same-vocab dense draft model.
+  FASTQWEN4_KV_Q8=1         Opt-in inline-scale per-head Int8 KV cache (260 B/row; 512K in <50 GiB, 1M in ~55.6 GiB).
   FASTQWEN4_CHECKPOINTS=0   Disable server multi-turn prompt-cache checkpointing.
   FASTQWEN4_PAGED_CACHE=0   Disable 4K shared-prefix paged KV deduplication in LRUPromptCache.
   FASTQWEN4_ZERO_COPY_PAGED=0  Disable zero-copy SharedPageArena paged KV kernels (use materialize).
@@ -23,7 +24,7 @@ Environment toggles:
   FASTQWEN4_KV_DISK_DIR     Directory for `.q4kv` disk cache (default: ~/.cache/qwen4-kv).
   FASTQWEN4_KV_DISK_GB      Max disk cache budget in GB (default: 16).
   FASTQWEN4_REF_ENCODER=0   Disable optional Qwen4 reference tiktoken chat encoder.
-  FASTQWEN4_BATCH=1         Enable v11 multi-agent B=2..8 continuous batching Metal kernels.
+  FASTQWEN4_BATCH=1         Enable v12 zero-CoW multi-agent B=2..16 continuous batching Metal kernels.
   FASTQWEN4_CACHE_LIMIT_GB  Cap MLX freed-buffer cache in GiB (default: 8).
   FASTQWEN4_GPU_LOCK        Optional path to an exclusive flock file held while server runs.
 """
@@ -103,14 +104,16 @@ def _fast_load(*args, **kwargs):
                 draft_status = Path(draft_env).name
             except Exception as exc:
                 print(f"[fast_mlx] warning: failed to load draft model {draft_env}: {exc}", file=sys.stderr)
+        kv_q8_status = "on (260B/row int8)" if os.environ.get("FASTQWEN4_KV_Q8", "0") == "1" else "off (native fp16)"
         print(
-            "[fast_mlx] fastqwen4 optimizations applied (v11: C++20/NEON/GCD _qwen4_native + "
+            "[fast_mlx] fastqwen4 optimizations applied (v12: C++20/NEON/GCD _qwen4_native + "
             "DecodeRunner.forward[contiguous+paged]/verify_forward + NEON vuzpq_u8/LZFSE NVMe persistence, "
             "native 6-bit MoE small-S<=8/batched/hot-SMM S<=64 + fused counting-sort prefill MoE, "
-            "fused batched + 32-tok TG-tiled + B=2..8 + tree DeltaNet, split/small-S HCMIX, "
-            "bit-exact fused attn_pre_v11 + 1-TG 2K-16K/2-dispatch/paged QSA + 8-GQA FlashDecode/paged + "
-            "zero-copy SharedPageArena KV + geometric KVCache growth, "
-            f"P5 + S=16->64 PromptLookup + native MTP [{mtp_status}] + draft [{draft_status}], "
+            "3-dispatch fused DeltaNet + 32-tok TG-tiled + B=2..16 zero-CoW batch + tree, "
+            "zero-barrier ROWS_TG=4 / small-S<=8 HCMIX, "
+            "bit-exact fused attn_pre_v11/verify_v12/mb_v12 + hoisted-2x/sub64 512K-1M QSA + 8-GQA FlashDecode/paged + "
+            f"zero-copy SharedPageArena KV + exact-boundary geometric growth + kv_q8 [{kv_q8_status}], "
+            f"P5(S<=3) + S=16->64 PromptLookup + native MTP [{mtp_status}] + draft [{draft_status}], "
             "fused q6/q4 lm_head argmax/top2 + exact radix Metal sampler)",
             file=sys.stderr,
         )

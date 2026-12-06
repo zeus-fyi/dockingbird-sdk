@@ -33,9 +33,9 @@ import mlx.core as mx
 import numpy as np
 
 MIN_GAP = 128       # only checkpoint if at least this many new tokens precede the boundary
-# Prefill chunk: 4096 is ~20% faster than 2048 but holds ~10 GB more at peak; use it
-# only while the total prompt is short enough that the extra memory is harmless.
-BIG_STEP, BIG_STEP_MAX_PROMPT = 4096, 65536
+# Prefill chunk: with v10-v12 fused kernels, 2048 beats 4096 by +15% on M2 Ultra SLC
+# while saving 2.8-10 GiB of peak activation memory!
+BIG_STEP, BIG_STEP_MAX_PROMPT = 2048, 65536
 PAGE_TOKS = 4096    # 4K-token immutable prefix page granularity for shared-prefix paged KV
 _KV_COMPACT_SLACK = 512      # compact KVCache trailing zero-padding when >= 512 unused rows
 _IDX_COMPACT_SLACK = 256     # compact CompactIdxCache trailing padding when >= 256 unused blocks
@@ -331,18 +331,22 @@ class _ArenaPageHandle:
     """Refcount-tracked handle to one immutable 4,096-token slot inside a SharedPageArena.
     When the last LivePagedCacheList or LRU entry drops it, __del__ returns the slot to
     the arena's free-list immediately (0 cycles, works even with gc.disable())."""
-    __slots__ = ("_arena_ref", "slot", "nbytes", "__weakref__")
+    __slots__ = ("_arena_ref", "slot", "nbytes", "_key", "_gen", "_finalizing", "__weakref__")
 
-    def __init__(self, arena: "SharedPageArena", slot: int, nbytes: int) -> None:
+    def __init__(self, arena: "SharedPageArena", slot: int, nbytes: int, key: tuple | None = None, gen: int = 0) -> None:
         self._arena_ref = weakref.ref(arena)
         self.slot = int(slot)
         self.nbytes = int(nbytes)
+        self._key = key
+        self._gen = int(gen)
+        self._finalizing = False
 
     def __del__(self) -> None:
+        self._finalizing = True
         ref = getattr(self, "_arena_ref", None)
         arena = ref() if ref is not None else None
         if arena is not None:
-            arena._release_slot(self.slot)
+            arena._release_slot(self.slot, self._key, self._gen)
 
 
 class SharedPageArena:
@@ -355,6 +359,11 @@ class SharedPageArena:
     def __init__(self, page_toks: int = PAGE_TOKS, compress_ratio: int = 4, grow_step: int = 8) -> None:
         self.page_toks = int(page_toks)
         self.compress_ratio = int(compress_ratio)
+        if self.page_toks != 4096 or self.compress_ratio != 4:
+            raise ValueError(
+                f"SharedPageArena requires page_toks=4096, compress_ratio=4 to match paged Metal kernels "
+                f"(got page_toks={self.page_toks}, compress_ratio={self.compress_ratio})"
+            )
         self.page_blks = self.page_toks // self.compress_ratio
         self.grow_step = int(grow_step)
         self.cap_pages = 0
@@ -362,15 +371,26 @@ class SharedPageArena:
         self.arena_k: mx.array | None = None
         self.arena_v: mx.array | None = None
         self.arena_idx: mx.array | None = None
-        self._interned: weakref.WeakValueDictionary[tuple, _ArenaPageHandle] = weakref.WeakValueDictionary()
-        self._lock = threading.Lock()
+        self._interned: dict[tuple, tuple[weakref.ref, int]] = {}
+        self._slot_gen: dict[int, int] = {}
+        self._next_gen: int = 1
+        self._lock = threading.RLock()
         self._nbytes_per_page = (2 * self.page_toks * 256 * 2) * 2 + (self.page_blks * 128 * 2)
 
-    def _release_slot(self, slot: int) -> None:
+    def _release_slot(self, slot: int, key: tuple | None = None, gen: int = 0) -> None:
         with self._lock:
+            if self._slot_gen.get(int(slot)) != int(gen):
+                return
+            self._slot_gen.pop(int(slot), None)
+            if key is not None:
+                entry = self._interned.get(key)
+                if entry is not None and entry[1] == int(gen):
+                    self._interned.pop(key, None)
             self.free_slots.append(int(slot))
 
     def _ensure_slot_locked(self, kv_dtype=mx.float16, idx_dtype=mx.float16) -> int:
+        if kv_dtype != mx.float16 or idx_dtype != mx.float16:
+            raise ValueError(f"SharedPageArena requires float16 pages (got kv={kv_dtype}, idx={idx_dtype})")
         if not self.free_slots:
             old_cap = self.cap_pages
             add = max(self.grow_step, old_cap // 2) if old_cap > 0 else self.grow_step
@@ -391,16 +411,21 @@ class SharedPageArena:
 
     def intern_page(self, key: tuple, k_page: mx.array, v_page: mx.array, idx_page: mx.array) -> tuple[_ArenaPageHandle, bool]:
         with self._lock:
-            existing = self._interned.get(key)
-            if existing is not None:
-                return existing, False
+            entry = self._interned.get(key)
+            if entry is not None:
+                existing = entry[0]()
+                if existing is not None and not existing._finalizing:
+                    return existing, False
             slot = self._ensure_slot_locked(k_page.dtype, idx_page.dtype)
             self.arena_k[slot] = k_page[0] if k_page.ndim == 4 else k_page
             self.arena_v[slot] = v_page[0] if v_page.ndim == 4 else v_page
             self.arena_idx[slot] = idx_page[0] if idx_page.ndim == 4 else idx_page
             mx.eval(self.arena_k, self.arena_v, self.arena_idx)
-            h = _ArenaPageHandle(self, slot, self._nbytes_per_page)
-            self._interned[key] = h
+            gen = self._next_gen
+            self._next_gen += 1
+            h = _ArenaPageHandle(self, slot, self._nbytes_per_page, key=key, gen=gen)
+            self._interned[key] = (weakref.ref(h), gen)
+            self._slot_gen[slot] = gen
             return h, True
 
     def alloc_page(self, k_page: mx.array, v_page: mx.array, idx_page: mx.array) -> _ArenaPageHandle:
@@ -410,7 +435,11 @@ class SharedPageArena:
             self.arena_v[slot] = v_page[0] if v_page.ndim == 4 else v_page
             self.arena_idx[slot] = idx_page[0] if idx_page.ndim == 4 else idx_page
             mx.eval(self.arena_k, self.arena_v, self.arena_idx)
-            return _ArenaPageHandle(self, slot, self._nbytes_per_page)
+            gen = self._next_gen
+            self._next_gen += 1
+            h = _ArenaPageHandle(self, slot, self._nbytes_per_page, key=None, gen=gen)
+            self._slot_gen[slot] = gen
+            return h
 
     @property
     def live_pages(self) -> int:
@@ -468,14 +497,49 @@ class LivePagedCacheList:
         return True
 
     def trim(self, n: int) -> int:
-        n = int(n)
+        from mlx_lm.models.cache import KVCache
+        from . import fastqwen4
+
+        n = min(int(n), self.offset)
         if n <= 0:
             return 0
         if n <= int(self.tail_kv.offset):
             self.tail_kv.trim(n)
             self.tail_idx.trim(n)
             return n
-        raise ValueError(f"LivePagedCacheList cannot trim {n} tokens past base_len={self.base_len} (tail={self.tail_kv.offset})")
+        new_off = self.offset - n
+        pt = self.arena.page_toks
+        pb = self.arena.page_blks
+        r = self.arena.compress_ratio
+        if new_off % r != 0:
+            raise ValueError(
+                f"LivePagedCacheList cannot trim past tail to non-block-aligned offset {new_off} "
+                f"(arena pages only retain pooled block keys, not raw per-token indexer keys)"
+            )
+        keep_pages = new_off // pt
+        rem = new_off - keep_pages * pt
+        rem_b = rem // r
+        new_kv = KVCache()
+        new_kv.step = self.tail_kv.step
+        new_kv.offset = rem
+        new_ix = fastqwen4.CompactIdxCache(r)
+        new_ix.offset = rem
+        if rem > 0:
+            b_slot = self.page_ids[keep_pages]
+            new_kv.keys = mx.contiguous(self.arena.arena_k[b_slot : b_slot + 1, :, :rem, :])
+            new_kv.values = mx.contiguous(self.arena.arena_v[b_slot : b_slot + 1, :, :rem, :])
+            if rem_b > 0:
+                new_ix.values = mx.contiguous(self.arena.arena_idx[b_slot : b_slot + 1, :, :rem_b, :])
+            mx.eval(new_kv.keys, new_kv.values, *([new_ix.values] if new_ix.values is not None else []))
+        self.page_refs = self.page_refs[:keep_pages]
+        self.page_ids = [h.slot for h in self.page_refs]
+        self.page_table = mx.array(self.page_ids, mx.int32) if self.page_ids else mx.zeros((0,), mx.int32)
+        self.base_len = keep_pages * pt
+        self.base_blocks = keep_pages * pb
+        self.tail_kv = new_kv
+        self.tail_idx = new_ix
+        self.caches = [new_kv, new_ix]
+        return n
 
     def promote_full_tail_pages(self) -> int:
         from mlx_lm.models.cache import KVCache
@@ -544,7 +608,12 @@ class LivePagedCacheList:
         dup = self.clone_zero_copy()
         mtp_st = getattr(self, "_mtp_state", None)
         if mtp_st is not None:
-            object.__setattr__(dup, "_mtp_state", mtp_st)
+            mc, fh = mtp_st
+            mc_copy = copy.deepcopy(mc) if mc is not None else None
+            fh_copy = mx.contiguous(fh) if fh is not None else None
+            if fh_copy is not None:
+                mx.eval(fh_copy)
+            object.__setattr__(dup, "_mtp_state", (mc_copy, fh_copy))
         return dup
 
     def materialize(self):
@@ -580,6 +649,10 @@ class LivePagedCacheList:
     @property
     def state(self):
         return (self.page_table, self.tail_kv.state, self.tail_idx.state)
+
+    @property
+    def meta_state(self):
+        return (self.base_len, self.base_blocks, list(self.page_ids))
 
     def __getitem__(self, idx: int):
         return self.caches[idx]
@@ -754,7 +827,16 @@ def clone_live_paged_cache(prompt_cache):
 
 class DiskKVCacheStore:
     """Persistent NVMe `.q4kv` checkpoint store with exact 128-bit blake2b prefix matching,
-    async background serialization, LRU disk-quota eviction, and <0.6s 256K warm resume."""
+    async background serialization, LRU disk-quota eviction, and ~2.4 GB/s end-to-end warm resume."""
+
+    @staticmethod
+    def _safe_filename(name: str) -> str | None:
+        if not isinstance(name, str) or not name:
+            return None
+        base = os.path.basename(name)
+        if base != name or not base.endswith(".q4kv") or "/" in base or "\\" in base or ".." in base:
+            return None
+        return base
 
     def __init__(self, root_dir: str | os.PathLike, *, max_gb: float = 16.0) -> None:
         self.root = Path(root_dir).expanduser().resolve()
@@ -784,7 +866,16 @@ class DiskKVCacheStore:
             raw = json.loads(self.index_path.read_text("utf-8"))
             if not isinstance(raw, dict):
                 return {}
-            return {k: v for k, v in raw.items() if (self.root / v.get("file", "")).exists()}
+            out = {}
+            for k, v in raw.items():
+                if not isinstance(v, dict):
+                    continue
+                fname = self._safe_filename(v.get("file", ""))
+                if fname is None:
+                    continue
+                if (self.root / fname).is_file():
+                    out[k] = v
+            return out
         except Exception:
             return {}
 
@@ -794,6 +885,16 @@ class DiskKVCacheStore:
         os.replace(tmp, self.index_path)
 
     def _evict_locked(self) -> None:
+        live_files = {v.get("file", "") for v in self._index.values()}
+        try:
+            for p in self.root.glob("*.q4kv"):
+                if p.name not in live_files:
+                    try:
+                        p.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
         total = sum(int(v.get("size", 0)) for v in self._index.values())
         if total <= self.max_bytes:
             return
@@ -804,11 +905,12 @@ class DiskKVCacheStore:
         for k, v in order:
             if total <= self.max_bytes:
                 break
-            p = self.root / v.get("file", "")
-            try:
-                p.unlink(missing_ok=True)
-            except OSError:
-                pass
+            fname = self._safe_filename(v.get("file", ""))
+            if fname is not None:
+                try:
+                    (self.root / fname).unlink(missing_ok=True)
+                except OSError:
+                    pass
             total -= int(v.get("size", 0))
             self._index.pop(k, None)
 
@@ -835,6 +937,9 @@ class DiskKVCacheStore:
             logging.warning(f"[q4kv-disk] save failed for {fname}: {exc}")
 
     def _run_writer(self) -> None:
+        # Never enter `with mx.stream(mx.cpu):` here — in MLX `mx.stream(...)` mutates the
+        # process-global default device across all threads! Instead, `save_compressed_cache`
+        # passes explicit `stream=mx.cpu` on individual ops so the main thread stays on GPU.
         while not self._stop.is_set():
             try:
                 item = self._q.get(timeout=0.5)
@@ -847,22 +952,47 @@ class DiskKVCacheStore:
             self._write_sync(key_hex, n_toks, cache_type, cache_snap)
             self._q.task_done()
 
-    def put_async(self, model_key, tokens: list[int], prompt_cache, *, cache_type: str = "user") -> None:
-        if len(tokens) < 512:
-            return
+    def put_async(self, model_key, tokens: list[int], prompt_cache, *, cache_type: str = "user") -> bool:
+        if len(tokens) < 512 or self._stop.is_set() or self._q.full():
+            return False
         key_hex = self.token_hash(model_key, tokens)
         with self._lock:
             if key_hex in self._index and (self.root / self._index[key_hex]["file"]).exists():
                 self._index[key_hex]["atime"] = time.time()
-                return
+                return True
+        if self._q.full():
+            return False
         snap = [c.materialize() if isinstance(c, (LivePagedCacheList, PagedLayerKV)) else copy.deepcopy(c) for c in prompt_cache]
+        # Evaluate all GPU arrays on the caller thread so the background CPU writer never touches GPU streams.
+        eval_arrs = []
+        for sc in snap:
+            st = getattr(sc, "state", None)
+            if isinstance(st, (list, tuple)):
+                for el in st:
+                    if isinstance(el, mx.array):
+                        eval_arrs.append(el)
+                    elif isinstance(el, (list, tuple)):
+                        eval_arrs.extend(a for a in el if isinstance(a, mx.array))
         mtp_st = getattr(prompt_cache[0], "_mtp_state", None) if prompt_cache else None
         if mtp_st is not None and snap:
-            object.__setattr__(snap[0], "_mtp_state", copy.deepcopy(mtp_st))
+            mtp_copy = copy.deepcopy(mtp_st)
+            object.__setattr__(snap[0], "_mtp_state", mtp_copy)
+            mc_c, fh_c = mtp_copy
+            if isinstance(fh_c, mx.array):
+                eval_arrs.append(fh_c)
+            if mc_c is not None and hasattr(mc_c, "state"):
+                for el in mc_c.state:
+                    if isinstance(el, mx.array):
+                        eval_arrs.append(el)
+                    elif isinstance(el, (list, tuple)):
+                        eval_arrs.extend(a for a in el if isinstance(a, mx.array))
+        if eval_arrs:
+            mx.eval(eval_arrs)
         try:
             self._q.put_nowait((key_hex, len(tokens), cache_type, snap))
+            return True
         except queue.Full:
-            pass
+            return False
 
     def put_sync(self, model_key, tokens: list[int], prompt_cache, *, cache_type: str = "user") -> None:
         if len(tokens) < 64:
@@ -959,7 +1089,16 @@ def snapshot_branch(prompt_cache) -> BranchCheckpoint:
     evals: list[mx.array] = []
 
     for li, c in enumerate(prompt_cache):
-        if isinstance(c, CacheList):
+        if isinstance(c, LivePagedCacheList):
+            offset = int(c.offset)
+            ix = c.tail_idx
+            if isinstance(ix, fastqwen4.CompactIdxCache):
+                rem = ix.offset % ix.compress_ratio
+                if rem > 0 and ix.keys is not None and ix._raw_len >= rem:
+                    rk = mx.contiguous(ix.keys[..., ix._raw_len - rem : ix._raw_len, :])
+                    idx_rem[li] = rk
+                    evals.append(rk)
+        elif isinstance(c, CacheList):
             kv, ix = c.caches[0], c.caches[1]
             offset = int(kv.offset)
             if isinstance(ix, fastqwen4.CompactIdxCache):
@@ -1004,7 +1143,33 @@ def restore_branch(prompt_cache, branch: BranchCheckpoint) -> None:
 
     fastqwen4._flush_all_tails(prompt_cache)
     for li, c in enumerate(prompt_cache):
-        if isinstance(c, CacheList):
+        if isinstance(c, LivePagedCacheList):
+            drop = int(c.offset) - branch.offset
+            if drop < 0:
+                raise ValueError(f"Cannot restore branch at offset {branch.offset} > live offset {c.offset}")
+            if drop > 0:
+                if drop <= int(c.tail_kv.offset):
+                    c.tail_kv.trim(drop)
+                    ix = c.tail_idx
+                    if isinstance(ix, fastqwen4.CompactIdxCache):
+                        ix.offset = int(c.tail_kv.offset)
+                        rk = branch.idx_rem_keys.get(li)
+                        if rk is not None:
+                            ix.keys = mx.contiguous(rk)
+                            ix._raw_len = int(rk.shape[2])
+                        else:
+                            ix._raw_len = 0
+                    else:
+                        ix.trim(drop)
+                else:
+                    c.trim(drop)
+                    ix = c.tail_idx
+                    if isinstance(ix, fastqwen4.CompactIdxCache):
+                        rk = branch.idx_rem_keys.get(li)
+                        if rk is not None:
+                            ix.keys = mx.contiguous(rk)
+                            ix._raw_len = int(rk.shape[2])
+        elif isinstance(c, CacheList):
             kv, ix = c.caches[0], c.caches[1]
             drop = int(kv.offset) - branch.offset
             if drop < 0:
@@ -1053,11 +1218,11 @@ def restore_branch(prompt_cache, branch: BranchCheckpoint) -> None:
 _DISK_MAGIC = b"Q4DK0001"
 _DTYPE_TO_STR = {
     mx.float16: "f16", mx.float32: "f32", mx.bfloat16: "bf16",
-    mx.int32: "i32", mx.int64: "i64", mx.uint32: "u32", mx.uint8: "u8",
+    mx.int32: "i32", mx.int64: "i64", mx.uint32: "u32", mx.uint8: "u8", mx.int8: "i8",
 }
 _STR_TO_NP = {
     "f16": np.float16, "f32": np.float32, "i32": np.int32,
-    "i64": np.int64, "u32": np.uint32, "u8": np.uint8,
+    "i64": np.int64, "u32": np.uint32, "u8": np.uint8, "i8": np.int8,
 }
 
 
@@ -1081,9 +1246,9 @@ def save_compressed_cache(path: str | os.PathLike, prompt_cache, metadata: dict 
             return None
         dt = _DTYPE_TO_STR.get(a.dtype)
         if dt is None:
-            a = a.astype(mx.float32)
+            a = a.astype(mx.float32, stream=mx.cpu)
             dt = "f32"
-        ac = mx.contiguous(a)
+        ac = mx.contiguous(a, stream=mx.cpu)
         mx.eval(ac)
         raw_total += int(ac.nbytes)
         comp = pcore_opt.neon_kv_compress(ac)
@@ -1094,10 +1259,12 @@ def save_compressed_cache(path: str | os.PathLike, prompt_cache, metadata: dict 
     def _pack_cl(cl: CacheList) -> dict:
         kv, ix = cl.caches[0], cl.caches[1]
         is_c = isinstance(ix, fastqwen4.CompactIdxCache)
+        is_q8 = isinstance(kv, fastqwen4.Q8KVCache)
         return {
             "kind": "cache_list",
             "offset": int(kv.offset),
             "step": int(getattr(kv, "step", 256)),
+            "kv_q8": is_q8,
             "k": _pack_arr(kv.keys[..., : kv.offset, :] if kv.keys is not None and kv.offset > 0 else None),
             "v": _pack_arr(kv.values[..., : kv.offset, :] if kv.values is not None and kv.offset > 0 else None),
             "idx_compact": is_c,
@@ -1211,7 +1378,7 @@ def load_compressed_cache(path: str | os.PathLike) -> tuple[list, dict]:
         return arrays[sp["blob"]] if sp is not None else None
 
     def _unpack_cl(lm) -> CacheList:
-        kv = KVCache()
+        kv = fastqwen4.Q8KVCache() if lm.get("kv_q8") else KVCache()
         kv.step = int(lm["step"])
         kv.offset = int(lm["offset"])
         kv.keys = _get(lm["k"])

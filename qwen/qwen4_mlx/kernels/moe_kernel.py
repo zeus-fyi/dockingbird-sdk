@@ -202,7 +202,8 @@ _SRC_G = """
     tu = simd_sum(tu);
     if (lane == 0) {
         half gh = half(tg), uh = half(tu);
-        half sgh = half(float(gh) / (1.0f + metal::exp(-float(gh))));
+        float gf = float(gh);
+        half sgh = half(gf / (1.0f + metal::fast::exp2(metal::clamp(-gf * 1.4426950408889634f, -43.0f, 43.0f))));
         act[slot * H + j] = sgh * uh;
     }
 """
@@ -404,7 +405,8 @@ _SRC_G_Q6 = _SRC_G.split("    constexpr int TG_PER_SLOT")[0] + """
     tg = simd_sum(tg); tu = simd_sum(tu);
     if (lane == 0) {
         half gh = half(tg), uh = half(tu);
-        half sgh = half(float(gh) / (1.0f + metal::exp(-float(gh))));
+        float gf = float(gh);
+        half sgh = half(gf / (1.0f + metal::fast::exp2(metal::clamp(-gf * 1.4426950408889634f, -43.0f, 43.0f))));
         act[slot * H + j] = sgh * uh;
     }
 """

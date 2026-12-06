@@ -307,6 +307,12 @@ def _filtered(logprobs, p):
     return logprobs
 
 
+def _filtered_probs(logprobs: mx.array, params: dict) -> mx.array:
+    """Return normalized fp32 probabilities after top-p / min-p / top-k filtering and temperature scaling."""
+    l = _filtered(logprobs, params) * (1.0 / params["temp"])
+    return mx.softmax(l.astype(mx.float32), axis=-1)
+
+
 def _accept(rows_logprobs, drafts, params):
     """rows_logprobs [n+1, V] (row j predicts drafts[j]); returns (n_accepted, final_token)
     where final_token is sampled from the residual (rejection) or from row n (bonus)."""
@@ -411,6 +417,14 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
     plist = prompt.tolist() if isinstance(prompt, mx.array) else list(prompt)
     total = len(plist)
 
+    def _target_off() -> int:
+        for c in cache:
+            if getattr(c, "_is_live_paged", False):
+                return int(c.offset)
+            if hasattr(c, "caches"):
+                return int(c[0].offset)
+        return 0
+
     # Optional native 1-layer MTP self-speculative session (strictly lossless fallback
     # whenever PromptLookup has no verbatim match).
     mtp_head = getattr(model, "_mtp_head", None)
@@ -418,7 +432,7 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
     _mtp_mod = None
     if mtp_head is not None and os.environ.get("FASTQWEN4_MTP", "1") != "0":
         from . import mtp as _mtp_mod
-        init_off = next((int(c[0].offset) for c in cache if hasattr(c, "caches")), 0)
+        init_off = _target_off()
         if init_off == 0:
             mtp_sess = _mtp_mod.MTPSession(mtp_head)
         else:
@@ -427,14 +441,6 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
                     and int(st[0][0].offset) == init_off - 1):
                 mtp_sess = _mtp_mod.MTPSession(mtp_head, mtp_cache=st[0], frontier_hidden=st[1])
         _mtp_mod.clear_cache_state(cache)
-
-    def _target_off() -> int:
-        for c in cache:
-            if getattr(c, "_is_live_paged", False):
-                return int(c.offset)
-            if hasattr(c, "caches"):
-                return int(c[0].offset)
-        return 0
 
     def _save_mtp_state() -> None:
         if mtp_sess is not None and _mtp_mod is not None:
@@ -536,8 +542,9 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
         n = 0
         last_clear = 0
         backoff = 0
-        mtp_k_min = int(os.environ.get("FASTQWEN4_MTP_K", "1"))
-        mtp_k_max = int(os.environ.get("FASTQWEN4_MTP_K_MAX", "2"))
+        mtp_k_min = max(1, int(os.environ.get("FASTQWEN4_MTP_K_MIN", os.environ.get("FASTQWEN4_MTP_K", "1"))))
+        mtp_k_max = max(mtp_k_min, int(os.environ.get("FASTQWEN4_MTP_K_MAX", "2")))
+        mtp_gate = float(os.environ.get("FASTQWEN4_MTP_GATE", "0.78"))
         mtp_k = min(mtp_k_min, mtp_k_max)
         mtp_streak = 0
         mtp_ema1 = 0.85
@@ -640,22 +647,90 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
                 return mx.array([final], mx.int32), final_lp
 
         while n < limit:
-            # Final allowed token: yield without running an extra forward step.
-            if n + 1 >= limit:
-                tok = y.item() if isinstance(y, mx.array) else int(y)
-                if n == 0:
-                    progress(total, total)
-                try:
-                    yield tok, lp
-                except GeneratorExit:
-                    _save_mtp_state()
-                    raise
-                n += 1
-                look.append(tok)
-                break
+            # External small dense draft model (K=4..8) works with or without an MTP head.
+            if ext_sess is not None and ext_backoff == 0 and n + 1 < limit:
+                tok_ext = y.item() if isinstance(y, mx.array) else int(y)
+                pl_ext = look.draft_after_5(tok_ext, MAX_DRAFT) if backoff == 0 else []
+                if limit != float("inf"):
+                    pl_ext = pl_ext[: int(limit) - n - 1]
+                if len(pl_ext) >= MIN_DRAFT:
+                    backoff = max(0, backoff - 1)
+                    y, lp = yield from _run_pl_streak(tok_ext, lp, pl_ext)
+                    if y is None:
+                        break
+                    continue
+                k_ext = ext_k if limit == float("inf") else min(ext_k, int(limit) - n - 1)
+                if k_ext >= 2:
+                    cur_u_arr = mx.array([[tok_ext]], mx.int32)
+                    d_ids = ext_sess.draft_gpu(tok_ext, k_ext)
+                    ver_in = mx.concatenate([cur_u_arr, d_ids], axis=1)
+                    S = 1 + k_ext
+                    fastqwen4.CAPTURE = cap = {}
+                    if mtp_sess is not None:
+                        fastqwen4.CAPTURE_HIDDEN = True
+                        fastqwen4.LAST_MULTI_HIDDEN = None
+                    try:
+                        logits_raw = model(ver_in, cache=cache)[0]
+                        h_ver = fastqwen4.LAST_MULTI_HIDDEN if mtp_sess is not None else None
+                    finally:
+                        fastqwen4.CAPTURE = None
+                        fastqwen4.CAPTURE_HIDDEN = False
+                        fastqwen4.LAST_MULTI_HIDDEN = None
+                    mx.async_eval(logits_raw, d_ids)
+                    if n == 0:
+                        progress(total, total)
+                    try:
+                        yield tok_ext, lp
+                    except GeneratorExit:
+                        rollback(model, cache, cap, S, 1)
+                        ext_sess.on_verify_commit([], 0)
+                        if mtp_sess is not None and h_ver is not None:
+                            mtp_sess.on_target_commit(mx.array([[tok_ext]], mx.int32), h_ver[:, :1, :])
+                        _save_mtp_state()
+                        raise
+                    n += 1
+                    look.append(tok_ext)
+                    mx.eval(logits_raw, d_ids)
+                    drafts = d_ids[0].tolist()
+                    m, final, rows = _verify_accept(logits_raw, drafts, params, spec_rng)
+                    rollback(model, cache, cap, S, 1 + m)
+                    STATS["verify"] += 1
+                    STATS["drafted"] += k_ext
+                    STATS["accepted"] += m
+                    emitted = 0
+                    try:
+                        for j in range(m):
+                            yield drafts[j], rows[j]
+                            emitted += 1
+                            n += 1
+                            look.append(drafts[j])
+                    except GeneratorExit:
+                        keep_n = min(1 + m, emitted + 2)
+                        rollback(model, cache, cap, 1 + m, keep_n)
+                        ext_sess.on_verify_commit(drafts, keep_n - 1)
+                        if mtp_sess is not None and h_ver is not None:
+                            kept_toks = [tok_ext] + drafts[: keep_n - 1]
+                            mtp_sess.on_target_commit(mx.array([kept_toks], mx.int32), h_ver[:, :keep_n, :])
+                        _save_mtp_state()
+                        raise
+                    ext_sess.on_verify_commit(drafts, m)
+                    if mtp_sess is not None and h_ver is not None:
+                        mtp_sess.on_target_commit(mx.array([[tok_ext] + drafts[:m]], mx.int32), h_ver[:, : 1 + m, :])
+                    ext_ema = 0.75 * ext_ema + 0.25 * float(m)
+                    if ext_ema < 2.2:
+                        ext_backoff = 16
+                        ext_ema = 2.4
+                    del cap
+                    if n >= limit:
+                        break
+                    y = final
+                    lp = rows[m]
+                    continue
 
             # Hybrid Mode: Native 1-layer MTP + 5-gram / 3-gram PromptLookup priority.
-            if mtp_sess is not None and mtp_backoff == 0:
+            # Note: When n + 1 >= limit, fall through to the S=1 step below so the final
+            # yielded token is always fed into the KV/DeltaNet cache (matches stock invariant).
+            if mtp_sess is not None and mtp_backoff == 0 and n + 1 < limit:
                 tok = y.item() if isinstance(y, mx.array) else int(y)
                 pl5 = look.draft_after_5(tok, MAX_DRAFT) if backoff == 0 else []
                 backoff = max(0, backoff - 1)
@@ -680,70 +755,6 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
                                 break
                             continue
 
-                # External small dense draft model (K=4..8) when attached & above break-even
-                if ext_sess is not None and ext_backoff == 0:
-                    k_ext = ext_k if limit == float("inf") else min(ext_k, int(limit) - n - 1)
-                    if k_ext >= 2:
-                        cur_u_arr = mx.array([[tok]], mx.int32)
-                        d_ids = ext_sess.draft_gpu(tok, k_ext)
-                        ver_in = mx.concatenate([cur_u_arr, d_ids], axis=1)
-                        S = 1 + k_ext
-                        fastqwen4.CAPTURE = cap = {}
-                        if mtp_sess is not None:
-                            fastqwen4.CAPTURE_HIDDEN = True
-                            fastqwen4.LAST_MULTI_HIDDEN = None
-                        try:
-                            logits_raw = model(ver_in, cache=cache)[0]
-                            h_ver = fastqwen4.LAST_MULTI_HIDDEN if mtp_sess is not None else None
-                        finally:
-                            fastqwen4.CAPTURE = None
-                            fastqwen4.CAPTURE_HIDDEN = False
-                            fastqwen4.LAST_MULTI_HIDDEN = None
-                        mx.async_eval(logits_raw, d_ids)
-                        if n == 0:
-                            progress(total, total)
-                        try:
-                            yield tok, lp
-                        except GeneratorExit:
-                            rollback(model, cache, cap, S, 1)
-                            ext_sess.on_verify_commit([], 0)
-                            _save_mtp_state()
-                            raise
-                        n += 1
-                        look.append(tok)
-                        mx.eval(logits_raw, d_ids)
-                        drafts = d_ids[0].tolist()
-                        m, final, rows = _verify_accept(logits_raw, drafts, params, spec_rng)
-                        rollback(model, cache, cap, S, 1 + m)
-                        ext_sess.on_verify_commit(drafts, m)
-                        if mtp_sess is not None and h_ver is not None:
-                            mtp_sess.on_target_commit(mx.array([[tok] + drafts[:m]], mx.int32), h_ver[:, : 1 + m, :])
-                        STATS["verify"] += 1
-                        STATS["drafted"] += k_ext
-                        STATS["accepted"] += m
-                        emitted = 0
-                        try:
-                            for j in range(m):
-                                yield drafts[j], rows[j]
-                                emitted += 1
-                                n += 1
-                                look.append(drafts[j])
-                        except GeneratorExit:
-                            keep_n = min(1 + m, emitted + 2)
-                            rollback(model, cache, cap, 1 + m, keep_n)
-                            _save_mtp_state()
-                            raise
-                        ext_ema = 0.75 * ext_ema + 0.25 * float(m)
-                        if ext_ema < 2.2:
-                            ext_backoff = 16
-                            ext_ema = 2.4
-                        del cap
-                        if n >= limit:
-                            break
-                        y = final
-                        lp = rows[m]
-                        continue
-
                 # Optional Tree-Structured MTP drafting (FASTQWEN4_MTP_TREE=tree4|tree5_d3|...)
                 if _tree_mod is not None and _tree_mod.can_sparse_tree(model, cache, 3 if "d3" in mtp_tree_mode else 2):
                     cur_u_arr = mx.array([[tok]], mx.int32)
@@ -757,6 +768,8 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
                     except GeneratorExit:
                         _tree_mod.commit_tree(model, cache, t_cap, [0])
                         mtp_sess.on_mtp_tree_commit([], h_ver, [0])
+                        if ext_sess is not None:
+                            ext_sess.on_target_commit([tok])
                         _save_mtp_state()
                         raise
                     n += 1
@@ -770,10 +783,6 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
                         keep_m = max(0, int(limit) - n)
                         acc_drafts = acc_drafts[:keep_m]
                         path = path[: 1 + keep_m]
-                    _tree_mod.commit_tree(model, cache, t_cap, path)
-                    mtp_sess.on_mtp_tree_commit(acc_drafts, h_ver, path)
-                    if ext_sess is not None:
-                        ext_sess.on_target_commit([tok] + acc_drafts)
                     m = len(acc_drafts)
                     STATS["verify"] += 1
                     STATS["drafted"] += len(n_ids) - 1
@@ -781,15 +790,33 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
                     STATS["mtp_verify"] += 1
                     STATS["mtp_drafted"] += len(n_ids) - 1
                     STATS["mtp_accepted"] += m
-                    for j in range(m):
-                        yield acc_drafts[j], rows_t[j]
-                        n += 1
-                        look.append(acc_drafts[j])
+                    emitted = 0
+                    try:
+                        for j in range(m):
+                            yield acc_drafts[j], rows_t[j]
+                            emitted += 1
+                            n += 1
+                            look.append(acc_drafts[j])
+                    except GeneratorExit:
+                        # Commit ONLY delivered tokens (`tok` + emitted accepted drafts + the
+                        # yielded-but-interrupted draft that caused break/close):
+                        keep_m = min(m, emitted + 1)
+                        keep_path = path[: 1 + keep_m]
+                        _tree_mod.commit_tree(model, cache, t_cap, keep_path)
+                        mtp_sess.on_mtp_tree_commit(acc_drafts[:keep_m], h_ver, keep_path)
+                        if ext_sess is not None:
+                            ext_sess.on_target_commit([tok] + acc_drafts[:keep_m])
+                        _save_mtp_state()
+                        raise
+                    _tree_mod.commit_tree(model, cache, t_cap, path)
+                    mtp_sess.on_mtp_tree_commit(acc_drafts, h_ver, path)
+                    if ext_sess is not None:
+                        ext_sess.on_target_commit([tok] + acc_drafts)
                     del t_cap
                     if n >= limit:
                         break
                     y = final
-                    lp = rows_t[min(m, len(rows_t) - 1)]
+                    lp = rows_t[m]
                     continue
 
                 # Zero-sync GPU-chained MTP drafting + single-pass target verification.
@@ -818,6 +845,8 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
                 except GeneratorExit:
                     rollback(model, cache, cap, S, 1)
                     mtp_sess.on_mtp_verify_commit([], h_ver, 0)
+                    if ext_sess is not None:
+                        ext_sess.on_target_commit([tok])
                     _save_mtp_state()
                     raise
                 n += 1
@@ -845,10 +874,14 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
                     keep_n = min(1 + m, emitted + 2)
                     rollback(model, cache, cap, 1 + m, keep_n)
                     mtp_sess.on_mtp_verify_commit(drafts, h_ver, keep_n - 1)
+                    if ext_sess is not None:
+                        ext_sess.on_target_commit([tok] + drafts[: keep_n - 1])
                     _save_mtp_state()
                     raise
 
                 mtp_sess.on_mtp_verify_commit(drafts, h_ver, m)
+                if ext_sess is not None:
+                    ext_sess.on_target_commit([tok] + drafts[:m])
                 mtp_ema1 = 0.80 * mtp_ema1 + 0.20 * (1.0 if m >= 1 else 0.0)
                 if m == k_mtp:
                     mtp_streak += 1
@@ -866,13 +899,13 @@ def _spec_loop(prompt, model, stream, max_tokens, sampler, params, cache, step_s
                 else:
                     mtp_streak = 0
                     mtp_k = min(mtp_k_min, mtp_k_max)
-                    if mtp_ema1 < 0.78 or mtp_probe_left > 0:
-                        # Sparse-MoE break-even gate (~78% step-1 acceptance): in high-entropy
+                    if mtp_gate > 0.0 and (mtp_ema1 < mtp_gate or mtp_probe_left > 0):
+                        # Sparse-MoE break-even gate (default ~78% step-1 acceptance): in high-entropy
                         # prose or high-temperature sampling, yield cleanly to 127 tok/s S=1
                         # DecodeRunner for 16 steps, then re-probe 2 steps.
                         mtp_backoff = 16
                         mtp_probe_left = 2
-                        mtp_ema1 = 0.80
+                        mtp_ema1 = max(mtp_gate + 0.02, 0.80)
 
                 if n // 256 > last_clear:
                     last_clear = n // 256

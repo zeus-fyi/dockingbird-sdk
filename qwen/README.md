@@ -1,8 +1,8 @@
-# Qwen4-35B-A3B — Optimized Lossless MLX + Metal + C++20/NEON Stack for Apple Silicon
+# Qwen4-35B-A3B — Optimized MLX + Metal + C++20/NEON Stack for Apple Silicon
 
-A self-contained, strictly **lossless** Apple Silicon (`M1` / `M2` / `M3` / `M4`) inference stack for **Qwen4-35B-A3B** on MLX, pairing custom **Metal 3 GPU kernels** with a compiled **C++20 + CPython C-API + ARMv8.2-FP16 NEON + Apple GCD** native extension (`_qwen4_native`).
+A self-contained Apple Silicon (`M1` / `M2` / `M3` / `M4`) inference stack for **Qwen4-35B-A3B** on MLX, pairing custom **Metal 3 GPU kernels** with a compiled **C++20 + CPython C-API + ARMv8.2-FP16 NEON + Apple GCD** native extension (`_qwen4_native`).
 
-On an Apple M2 Ultra (76 GPU cores, 192 GB unified RAM), this `v11` stack lifts single-stream decode from **40.7 → 126.7–130.5 tok/s (up to 3.21×, ~99% of hardware DRAM + barrier ceiling)**, lifts **8K / 16K pipelined decode to 116.9 / 118.5 tok/s** and **256K pipelined decode to 109.4 tok/s (`93.9` sync, 3.04× vs `bf16`)**, lifts **multi-agent continuous batching (`B=2 / 4 / 8`) to 180.3 / 262.7 / 356.8 aggregate tok/s (`2.8×` vs single stream)**, lifts **4K prefill to 2,273.7–2,279.7 tok/s** and **32K / 131K / 262K prefill to 2,048 / 2,095 / 1,475 tok/s (`1,728` cum. 0→256K)** while holding **256K peak RAM at `49.88 GiB`** (fitting full 256K context even on 64 GB Macs), lifts lossless speculative code-editing throughput to **501–532 tok/s greedy (`600/600` bit-identical, 12.3–13.1×)** and **547.8 tok/s sampled (`t=1.0`, ~14.8×)**, adds **native 1-layer MTP (`q4_lm_head_top2` + opt-in hybrid DeltaNet/QSA/PLE tree verification + pluggable dense draft model)**, **zero-copy native `SharedPageArena` paged KV directly in Metal + C++20 `DecodeRunner`** (`0.16 ms` fetch @ 20K = `102×` faster than materialize, `2–3×` less multi-turn RAM), **DeltaNet-only branch checkpoints** (`64 MB`, `0.23 ms` snapshot, `0.06 ms` unaligned rollback), and **automatic ARM64 NEON `vuzpq_u8` + Apple `LZFSE`/`LZ4` NVMe warm-resume** (`168.6 ms` 16K reload, `23.3 GB/s` decompress) — with **`99.33%` `vs_fp32` prefill top-1 (`0.00270` KLD)**, **`99.11–99.56%` `vs_fp32` decode top-1** (`100.0%` at 32K/131K/256K), and **zero quality loss**.
+On an Apple M2 Ultra (76 GPU cores, 192 GB unified RAM), this `v12` stack lifts single-stream decode from **40.7 → 128.2 tok/s** in `bench.py` (`129.3–130.5 tok/s` in standalone free-text greedy runs; **3.15–3.21×**), lifts **8K / 16K decode to 114.5 `bench.py` / 116.9–118.5 pipelined tok/s**, lifts **256K prefill to 2,036.9 tok/s segment (`2,064.3` cum., `+38.1%` vs `v11`) at `49.49 GiB` peak**, extends verified native FP16 inference to **512K (`524,288` tokens: `1,537.7 tok/s` steady prefill, `89.9 tok/s` sync decode, `54.76 GiB` peak; `0.237 ms` zero-copy 128-page clone & `86.7 tok/s` paged decode at `50.65 GiB` peak)**, adds **opt-in inline-scale fused Metal `Q8KVCache` (`FASTQWEN4_KV_Q8=1`, 260 B/row = 1.97× smaller KV)** running **512K in `49.69 GiB` peak (`1,802.3 tok/s` steady prefill, `91.0 tok/s` decode, `128/128` 100.0% top-1 across 32K–512K)** and **full 1M (`1,048,576`) context in `55.58 GiB` peak (`1,069.1 tok/s` prefill, `77.4 tok/s` decode)**, lifts **zero-CoW multi-agent continuous batching (`B=2..16`, `BatchCompactIdxCache` + `_BatchKVTail`) to `348.9 agg tok/s` at `B=8 @ 8.4K` (`1.52×` vs `v11`, `-2.18 GiB` CoW RAM) and `459.2–495.9 agg tok/s` at `B=16` (`134K` total tokens in `45.62 GiB` peak)**, lifts greedy speculative code-editing throughput to **494–532 tok/s (`600/600` bit-identical to `S=1`, 12.1–13.1×)** and sampled speculative code-editing to **543–548 tok/s (`t=1.0`, ~14.8×)**, and keeps native `float16` precision by default (**`0.00339` `vs_fp32` decode KLD** in `bench.py`, and **`32/32` (`100.0%`) top-1 vs `fp32`** at 32K/131K/262K).
 
 > **Note:** No model weights are stored in this repository. Download the weights directly from Hugging Face (links below).
 
@@ -12,24 +12,25 @@ On an Apple M2 Ultra (76 GPU cores, 192 GB unified RAM), this `v11` stack lifts 
 
 Measured against the unmodified downloaded `bfloat16` 43 GB checkpoint on stock `mlx-lm` (`mlx==0.32.5`):
 
-| Workload / Metric | Original `bf16` (Stock `mlx-lm`) | Optimized `v11` (Custom Metal + C++20/NEON/GCD + MTP + Zero-Copy Paged KV) | Improvement |
+| Workload / Metric | Original `bf16` (Stock `mlx-lm`) | Optimized `v12` (Custom Metal + C++20/NEON/GCD + Zero-CoW Batch + 512K/1M Long-Ctx) | Improvement |
 |---|---:|---:|---:|
-| **Decode, 512 ctx** (`bench.py`) | 40.7 tok/s | **126.7–130.5 tok/s** (`129.3` free-text; bit-exact `attn_pre_v11` + `q6_lm_head_argmax`) | **3.11–3.21×** |
-| **Decode, 8K / 16K ctx** (pipelined / `bench.py`) | 38.7 tok/s | **116.9 / 118.5 tok/s** pipelined (`113.9–114.8` `bench.py` 8K) | **3.02–3.06×** |
-| **Decode, 256K ctx** (pipelined `async_eval` / sync) | ~36.0 tok/s | **109.4 tok/s pipelined** (`93.9` sync; `100%` top-1 vs `fp32`) | **3.04×** (`+5.4%` sync vs `v9`) |
-| **Multi-Agent Continuous Batching (`B=2 / 4 / 8`)** | — | **180.3 / 262.7 / 356.8 agg tok/s** (`1.57× / 1.43× / 1.23×` vs eager batched, `16/16` bit-exact @ 4K sparse) | **`2.8×`** vs single stream |
+| **Decode, 512 ctx** (`bench.py` / free-text) | 40.7 tok/s | **128.2 tok/s** `bench.py` (`129.3–130.5` free-text; `ROWS_TG=4` HCMIX + 3-disp DN + `attn_pre_v11`) | **3.15–3.21×** |
+| **Decode, 8K / 16K ctx** (`bench.py` / pipelined) | 38.7 tok/s (8K) | **114.5 tok/s** `bench.py` 8K; **116.9 / 118.5 tok/s** pipelined 8K / 16K | **2.96–3.02×** (8K) |
+| **Decode, 256K ctx** (pipelined / sync) | ~36.0 tok/s | **109.4 tok/s pipelined** (`90.5–93.9` sync; `32/32` top-1 vs `fp32`) | **3.04×** |
+| **Decode & Prefill, 512K (`524,288`) FP16** | — | **`89.9 tok/s` sync decode**, **`1,537.7 tok/s` steady prefill** (`1,556.6` cum. `0→512K`, **`54.76 GiB` peak**); **`86.7 tok/s`** zero-copy 128-page paged decode (`0.237 ms` clone, `50.65 GiB`) | Full 512K native `fp16` |
+| **512K & 1M (`1,048,576`) Opt-In `Q8KVCache`** | — | **512K: `91.0 tok/s` dec, `1,802.3 tok/s` steady pf, `49.69 GiB` peak** (`128/128` 100% top-1); **1M: `77.4 tok/s` dec, `1,069.1 tok/s` pf, `55.58 GiB` peak** (`FASTQWEN4_KV_Q8=1`) | **-5.07 GiB @ 512K; 1M < 56 GiB** |
+| **Multi-Agent Zero-CoW Batch (`B=2..16`)** | — | **`B=8 @ 8.4K`: `348.9 agg tok/s`** (`1.52×` vs `v11`, `-2.18 GiB` CoW RAM, `8×` smaller `BatchCompactIdxCache`); **`B=16 @ 512 / 8.4K`: `495.9 / 459.2 agg tok/s`** (`134K` toks in `45.62 GiB`) | **`3.6–3.9×`** vs single stream |
 | **Decode under heavy host load** | 52.0 tok/s (default QoS) | **117.8+ tok/s** (`QOS_CLASS_USER_INTERACTIVE`) | **2.26×** |
-| **Prefill, 4K prompt** (`bench.py`) | 782.5 tok/s | **2,273.7–2,279.7 tok/s** (`44.69 GiB` peak, fused counting-sort `moe_prefill_q6`) | **2.91×** (`+100 tok/s` vs `v10`) |
-| **Prefill, 32K / 131K / 262K segment** (`longctx.py`) | ~800–1,040 tok/s | **2,048 / 2,095 / 1,475 tok/s** (`2,084` cum. @ 131K, `1,728` cum. @ 262K; **`49.88 GiB`** peak, no `reserve_kv` needed!) | **1.77×** @ 131K vs stock `fp16` (`-15.6 GiB`) |
-| **Speculative verify `S=16 / 32 / 48 / 64`** | — | **34.20 / 50.11 / 69.69 / 79.14 ms** (`41.36–41.72 GiB`) | **Up to `808.7 tok/s` ceiling** |
-| **Speculative code-edit (greedy, `PL` / `PL+MTP`)** | 40.7 tok/s | **501.4 / 531.9 tok/s** (`600/600` bit-identical) | **12.3–13.1×** |
-| **Speculative code-edit (`t=1.0, p=0.95, k=20`)** | ~37 tok/s | **547.8 tok/s** (`4.78×` over `v11` base) | **~14.8×** |
-| **Native 1-layer MTP (`<think>` math reasoning)** | 40.7 tok/s | **136.4–143.4 tok/s** greedy (`+12–20%`, `q4_lm_head_top2` `0.677 ms`); **125.4** sampled (`+9%`) | **3.4–3.5×** vs `bf16` |
-| **Multi-turn & multi-session server cache** | — | **Zero-Copy `SharedPageArena` Paged KV** (`0.16 ms` fetch @ 20K = **`102×`** vs materialize, `0.000e+00` C++ `DecodeRunner` diff) + **Auto `.q4kv` NVMe warm-resume** (`168.6 ms` @ 16K, `23.3 GB/s` dec) | **4.97×+** less RAM, instant zero-copy resume |
-| **256K QSA Indexer cache / Total 256K peak RAM** | 1,280 MiB / — | **162.8 MiB (`CompactIdxCache`) / `49.88 GiB` peak (`45.41` active)** | **8.0× smaller indexer, `<50 GiB` peak** |
-| **Accuracy vs. `fp32` (prefill / decode top-1)** | 98.08% decode | **`99.33%` prefill (`0.00270` KLD) / `99.11–99.56%` decode** (`32K/131K/262K`: **`100.0%` top-1**) | **100% lossless** |
+| **Prefill, 4K prompt** (`bench.py`) | 782.5 tok/s | **2,267.9–2,273.7 tok/s** (`44.69 GiB` peak, fused counting-sort `moe_prefill_q6`) | **2.90–2.91×** |
+| **Prefill, 32K / 131K / 262K segment** (`longctx.py`) | ~800–1,040 tok/s (`fp16`: 1,485 / 1,278 / 1,039) | **1,996 / 2,125 / 2,037 tok/s** (`2,064.3` cum. @ 262K = **`+19.5%` vs `v11`**, **`49.49 GiB`** peak without `--reserve-kv`) | **1.96×** @ 262K vs stock `fp16` |
+| **Speculative verify `S=16 / 32 / 48 / 64`** | — | **34.20 / 50.11 / 69.69 / 79.14 ms** (`attn_pre_verify_v12` 120→10 dispatches, `S<=3` P5 threshold `-240 MB @ S=4`) | **Up to `808.7 tok/s` ceiling** |
+| **Speculative code-edit (greedy, `PL` / `PL+MTP`)** | 40.7 tok/s | **494–532 tok/s** (`600/600` bit-identical to `v12` `S=1`) | **12.1–13.1×** |
+| **Speculative code-edit (`t=1.0, p=0.95, k=20`)** | ~37 tok/s | **543.3–547.8 tok/s** (`4.73–4.78×` over base) | **~14.7–14.8×** |
+| **Native 1-layer MTP (`<think>` math reasoning)** | 40.7 tok/s | **136.4–143.4 tok/s** greedy (`q4_lm_head_argmax` `0.737 ms` / `top2` `0.677 ms`); **125.4** sampled | **3.35–3.52×** vs `bf16` |
+| **Multi-turn & multi-session server cache** | — | **Zero-Copy `SharedPageArena` Paged KV** (`0.16 ms` @ 20K = `101×`, `0.237 ms` @ 512K clone, `0.000e+00` diff) + **Auto `.q4kv` NVMe warm-resume** (`168.6 ms` @ 16K, `23.3 GB/s` decompress) | **4.97×+** less RAM, O(1) clone |
+| **Parity vs. `fp32` (`bench.py` + `longctx.py`)** | 98.08% decode (`0.00820` KLD) | **`0.00339` decode KLD (`98.67%` top-1)** in `bench.py`; **`32/32` (`100.0%`) top-1** at 32K/131K/262K (both native `fp16` and opt-in `Q8KVCache`) | **`fp16`-exact** (beats `bf16`) |
 
-Full chronological progression (`bf16 → v1 → v11`), mathematical proofs (SVD, activation-weighted eigenvectors, Shannon entropy, sparse-MoE MTP/tree bandwidth physics, GPU↔CPU sync wall), rejected prototypes, and adversarial audit findings are documented in **[`OPTIMIZATION_REPORT.md`](OPTIMIZATION_REPORT.md)**.
+Full chronological progression (`bf16 → v1 → v12`), mathematical proofs (SVD, activation-weighted eigenvectors, Shannon entropy, sparse-MoE MTP/tree bandwidth physics, GPU↔CPU sync wall), rejected prototypes, and adversarial audit findings are documented in **[`OPTIMIZATION_REPORT.md`](OPTIMIZATION_REPORT.md)**.
 
 ---
 
@@ -47,9 +48,9 @@ This stack targets the **Qwen4-35B-A3B** MLX architecture (`qwen4_exp` — 30 Ga
 
 | Mac Unified Memory | Supported Context | Notes |
 |---|---|---|
-| **64 GB** | Up to **256K** | Fits 40.1 GiB weights + full 256K context (`49.88 GiB` peak with `v9` 4-layer prefill boundary + `FASTQWEN4_CACHE_LIMIT_GB=4`) |
-| **96 GB – 128 GB** | Full 256K + multi-turn cache | Full 256K context (`50.17 GiB` peak) + optional 0.68 GiB MTP head + multi-turn checkpoints |
-| **192 GB** (M2/M3 Ultra) | Full 256K+ & 32 GB server LRU cache | Room for 8-entry / 32 GB server prompt cache alongside 256K context + MTP |
+| **64 GB** | Up to **256K FP16** / **512K Q8KV** *(projected)* | Projected from `49.49 GiB` (256K FP16) / `49.69 GiB` (512K `FASTQWEN4_KV_Q8=1`) `mx.get_peak_memory()` measured on 192 GB hardware (`FASTQWEN4_CACHE_LIMIT_GB=4`; not yet verified on a physical 64 GB unit) |
+| **96 GB – 128 GB** | Full **512K FP16** / **1M Q8KV** | Full 512K native `fp16` (`54.76 GiB` peak) or 1M `FASTQWEN4_KV_Q8=1` (`55.58 GiB` peak) + optional 0.68 GiB MTP head + multi-turn checkpoints |
+| **192 GB** (M2/M3 Ultra) | Full **512K–1M** & 32 GB server LRU cache | Room for 8-entry / 32 GB server prompt cache + `B=16` multi-agent batching (`45.62 GiB` @ 8.4K) alongside 512K–1M context + MTP |
 
 Requires **macOS >= 14.0 (Sonoma) on Apple Silicon (`arm64`)**, **Xcode Command Line Tools** (`xcode-select --install`), and **Python >= 3.11** (3.12 recommended; required by `mlx-lm` and `transformers>=5.7.0`).
 
@@ -145,16 +146,19 @@ Qwen4-35B-A3B streams ~3.27 GB of active weights per decoded token (`~5.64 ms` D
   - Decode `indexed_flash_decode` & `indexed_flash_decode_paged` (**v10–v11**): unified **8-GQA-head TG** (`256` threads, `NSPLIT=64` = `128` TGs) with zero-barrier L1 broadcast across all 8 Q heads (`1.14×` @ 512, `1.27×` @ 8K, **`1.52×` cold 256K**), directly over contiguous base+tail or zero-copy `SharedPageArena` slabs + tail with fused output sigmoid gate.
   - Prefill & verify `qsa_prefill_topk` / `qsa_flash_prefill` (**v9–v11**): `6 KB` 4-head-fused `_k_qsa_smm_4h` (skipping dead causal-triangle zero writes in **v11**) + deterministic `_k_radix_rows` with TG-SRAM `eq_id[1024]/eq_sc[1024]` tie buffer (`10.36 → 9.59 ms/L` @ 256K) + `4 KB` TG-`Qs` register-direct `qsa_flash_prefill` + automatic **geometric `KVCache` growth** up to `32K` (`128 → 11` concatenations across 256K) → **`2,048 / 2,095 / 1,475 tok/s`** at 32K / 131K / 262K (`49.88 GiB` peak, **`100.0%` top-1 vs `fp32`**).
 - **Zero-Copy `SharedPageArena` Paged KV + Auto `.q4kv` NVMe Warm-Resume + DeltaNet Branch Checkpoints ([`qwen4_mlx/fastqwen4.py`](qwen4_mlx/fastqwen4.py), [`qwen4_mlx/prompt_checkpoints.py`](qwen4_mlx/prompt_checkpoints.py)):**
-  - **Zero-Copy Native Paged KV (`SharedPageArena` + `LivePagedCacheList`, v11)**: eliminates `materialize_paged_cache()` completely by passing `[n_pages]` int32 page tables straight into Metal (`qsa_topk_paged`, `indexed_flash_decode_paged`, `qsa_prefill_topk_paged`, `qsa_flash_prefill_paged`) AND C++20 `DecodeRunner.forward` — **`0.16 ms`** fetch @ 20K (**`102×`** faster than `16.14 ms` materialize), **`0.000e+00`** logit diff vs contiguous across 16 steps, `2–3×` less multi-turn RAM, `0` leaked arena slots even with `gc.disable()`.
-  - **Auto `.q4kv` NVMe Warm-Resume (`DiskKVCacheStore`, v11)**: wires ARM64 NEON `vuzpq_u8` + Apple `LZFSE`/`LZ4` (`23.3 GB/s` decompress) into `LRUPromptCache` with async background persistence, 128-bit `blake2b` prefix matching, and LRU disk-quota eviction — **`168.6 ms`** bit-exact 16K warm resume across `opencode-qwen` restarts/reboots (enabled by default in `scripts/opencode-qwen`).
+  - **Zero-Copy Native Paged KV (`SharedPageArena` + `LivePagedCacheList`, v11)**: eliminates `materialize_paged_cache()` on the lookup & inference path by passing `[n_pages]` int32 page tables straight into Metal (`qsa_topk_paged`, `indexed_flash_decode_paged`, `qsa_prefill_topk_paged`, `qsa_flash_prefill_paged`) AND C++20 `DecodeRunner.forward` — **`0.25 ms`** fetch @ 16K (`16×`), **`0.16 ms`** fetch @ 20K (**`101×`** vs `16.14 ms` materialize), **`0.000e+00`** logit diff vs contiguous across 16 steps, `2–3×` less multi-turn RAM, `0` leaked arena slots even with `gc.disable()`. (When `FASTQWEN4_KV_PERSIST=1`, async NVMe save snapshots materialize on write in the background queue.)
+  - **Auto `.q4kv` NVMe Warm-Resume (`DiskKVCacheStore`, v11)**: wires ARM64 NEON `vuzpq_u8` + Apple `LZFSE`/`LZ4` (`23.3 GB/s` decompress kernel) into `LRUPromptCache` with async background persistence, 128-bit `blake2b` prefix matching, path-traversal guards, and LRU disk-quota eviction — **`168.6 ms`** bit-exact end-to-end 16K warm resume (~`2.4 GB/s` incl. NVMe I/O; ~`2.3 s` projected at 256K) across `opencode-qwen` restarts/reboots (enabled by default in `scripts/opencode-qwen`).
   - **DeltaNet-Only Branch Checkpoints (`snapshot_branch`/`restore_branch`, v10)**: copies ONLY the constant `64 MB` DeltaNet states + `<= 3` partial-block indexer keys (`0.23 ms` snapshot, `0.06 ms` arbitrary >10K unaligned rollback, `0` attention-KV bytes copied).
 - **Hybrid `PromptLookup` (`S=16 → 64`), Native MTP (`q4_lm_head_top2` + Opt-In Tree MTP), & Pluggable External Draft Model ([`qwen4_mlx/mtp.py`](qwen4_mlx/mtp.py), [`qwen4_mlx/tree_spec.py`](qwen4_mlx/tree_spec.py), [`qwen4_mlx/draft_model.py`](qwen4_mlx/draft_model.py), [`qwen4_mlx/speculative.py`](qwen4_mlx/speculative.py)):**
   - **Super-Streaks (`S=16 → 32 → 48 → 64`, v9)**: consecutive 100%-accepted 5-gram streaks escalate up to `S=64` (`79.14 ms`, `808.7 tok/s` ceiling), lifting `code-edit` to **`501.4–531.9 tok/s` greedy (`600/600` bit-identical) and `547.8 tok/s` sampled (`t=1.0`)**.
   - **Native 1-Layer MTP + `q4_lm_head_top2` + Opt-In Tree MTP (`v9–v11`)**: fuses a 4-bit nibble-unpacked `q4_lm_head_argmax`/`q4_lm_head_top2` Metal kernel (`0.677 ms`, `1.35×` vs eager top-2, bit-exact) for the draft head while target verification stays 100% lossless (`136.4–143.4 tok/s` on `<think>` math). Includes full hybrid DeltaNet+QSA+PLE single-pass tree verification (`tree_spec.py`, verified `100%` exact at dense and 4K sparse ctx, `+8–18%` top-2 rescue; kept opt-in via `FASTQWEN4_MTP_TREE` because sparse MoE verify scaling makes linear `K=1..2` faster on M2 Ultra) and a pluggable `ExternalDraftSession` (`draft_model.py`, `FASTQWEN4_DRAFT_MODEL`, tokenizer-verified `248,044/248,044` with `Qwen3.5-0.8B`) ready for future native Qwen4 tiny draft models.
-- **Multi-Agent Continuous Batching (`B=2..8`, [`qwen4_mlx/batch_decode.py`](qwen4_mlx/batch_decode.py)):**
-  - Enabled via `FASTQWEN4_BATCH=1`, sharing dense weights once across `B=2..8` concurrent streams via `hc_mix_batch`, `dn_decode_mb_v11`, `moe_small_s` (`S <= 8`), `CompactIdxCache.merge`, zero-sync Python offset tracking, and lazy `BatchGenerator` logprobs — **`180.3 / 262.7 / 356.8 agg tok/s` at `B=2/4/8`** (`1.57× / 1.43× / 1.23×` vs eager batched, `16/16` bit-exact @ 4K sparse ctx).
+- **Multi-Agent Zero-CoW Continuous Batching (`B=2..16`, [`qwen4_mlx/batch_decode.py`](qwen4_mlx/batch_decode.py), [`qwen4_mlx/fastqwen4.py`](qwen4_mlx/fastqwen4.py)):**
+  - Enabled via `FASTQWEN4_BATCH=1`, sharing dense weights once across `B=2..16` concurrent streams with 8× smaller **`BatchCompactIdxCache`** (implementing full `BatchGenerator` `prepare`/`finalize`/`filter`/`extend`/`extract`/`trim`), cycle-free **`_BatchKVTail`** (zero CoW on immutable base caches), fused **`dn_decode_mb_v11`** (`5 → 4` dispatches via `_k_prep_f4_mb_v12`), fused **`attn_pre_mb_v12` + `idx_step_mb_v12` + `qsa_topk_mb_v12` + `indexed_flash_decode_mb_v12`**, and `moe_small_s`/`moe_batch_q6` — **`348.9 agg tok/s` at `B=8 @ 8.4K`** (`1.52×` vs `v11`, `-2.18 GiB` CoW RAM) and **`495.9 / 459.2 agg tok/s` at `B=16 @ 512 / 8.4K`** (`134K` total tokens in `45.62 GiB` peak).
+- **512K–1M Long-Context Optimizations & Opt-In Inline-Scale `Q8KVCache` ([`qwen4_mlx/kernels/attn_kernel.py`](qwen4_mlx/kernels/attn_kernel.py), [`qwen4_mlx/fastqwen4.py`](qwen4_mlx/fastqwen4.py)):**
+  - Register-hoisted 2× dual-issue `qsa_rk1_v12`/`qsa_rk1_paged_v12` + `ushort` histograms + 64-bin mantissa sub-histogram `qsa_rk234_v12` (`1.19–1.22×` faster across `131K–1M`, 100.00% bit-exact), `wn=2` `qsa_flash_prefill` at `kv_len >= 65536` (`1.08–1.09×`), exact-boundary geometric `KVCache` growth up to `131,072` (zero overshoot at `32K..1M`, `15 → 6` copies), `_batch_folded_forward` async-sync + raw-array eval (eliminating 512K `slice_update` CoW copies), and `BIG_STEP = 2048` (`+15.4%` vs `4096`).
+  - **Opt-In Inline-Scale Fused Metal `Q8KVCache` (`FASTQWEN4_KV_Q8=1` / `kv_q8=True`)**: Packs `[int8 × 256 | half scale | 2B pad]` = `260 B/row` (4B-aligned, `1.97×` smaller KV: `5.08 GiB` @ 512K, `10.16 GiB` @ 1M) with zero separate scale buffer, zero C++ `DecodeRunner` changes (auto-dispatched inside `indexed_flash_decode` and `qsa_flash_prefill`, keeping `_KVTail` native `fp16`), and zero per-element dequant multiplies inside QK/PV hot loops — **512K in `49.69 GiB` peak (`1,802.3 tok/s` steady prefill, `91.0 tok/s` decode, `128/128` 100.0% top-1 across 32K–512K)** and **1M (`1,048,576`) in `55.58 GiB` peak (`1,069.1 tok/s` prefill, `77.4 tok/s` decode)**.
 - **Overlapped Layer-1 `PLELayer` ([`qwen4_mlx/kernels/ple_kernel.py`](qwen4_mlx/kernels/ple_kernel.py)):** Packs 16 5-bit `NGramEmbedding` tables + fused `[10240, 2048]` `kv_proj` and enqueues them **before Layer 0** so Metal overlaps them behind Layer 0, followed by a single 4-TG `ple_tail_v1` dispatch.
-- **Fused `q6_lm_head_argmax` & Pure-GPU Exact `S=1` Sampler ([`qwen4_mlx/kernels/sample_kernel.py`](qwen4_mlx/kernels/sample_kernel.py)):** For greedy `S=1` (**v10**), `q6_lm_head_argmax` maps 1 quantization group of 64 per lane (`2048 / 32`) with register-cached `x` and precomputed `sx`, eliminating the `496 KB` logits write + `mx.argmax` (`0.812 → 0.767 ms`). For sampled `S=1`, a 1-TG/GPU-core 2-level IEEE-754 half-bit histogram (`atomic_outputs=True`) + 32-bit `Exp(1)` Gumbel-Max eliminates 3 full `248,320`-element GPU sorts per token with zero CPU sync (`+8.8%` on live sampled decode, `0 / 200,000` pure-temp tail errors).
+- **Fused `q6_lm_head_argmax`, `q4_lm_head_argmax`/`top2`, & Pure-GPU Exact `S=1` Sampler ([`qwen4_mlx/kernels/sample_kernel.py`](qwen4_mlx/kernels/sample_kernel.py)):** For greedy `S=1`, `q6_lm_head_argmax` (`0.767 ms`) and dedicated single-best `q4_lm_head_argmax` (`0.737 ms`, `1.064×`) eliminate logits writes; for sampled `S=1`, a 1-TG/GPU-core 2-level IEEE-754 half-bit histogram (`atomic_outputs=True`) + 32-bit `Exp(1)` Gumbel-Max eliminates 3 full `248,320`-element GPU sorts per token with zero CPU sync (`+8.8%` on live sampled decode, `0 / 200,000` pure-temp tail errors).
 
 ### CPU P-Core & Native C++20 Optimizations ([`qwen4_mlx/native/qwen4_native.cpp`](qwen4_mlx/native/qwen4_native.cpp), [`qwen4_mlx/pcore_opt.py`](qwen4_mlx/pcore_opt.py))
 - **`pin_pcores()` (`QOS_CLASS_USER_INTERACTIVE`):** Applies the interactive QoS scheduling hint to main and HTTP worker threads (macOS does not inherit QoS across threads), biasing scheduling onto Performance cores and lifting loaded-host decode from `52.0 → 117.8 tok/s` (`2.26×`).
@@ -173,10 +177,11 @@ Qwen4-35B-A3B streams ~3.27 GB of active weights per decoded token (`~5.64 ms` D
 | `FASTQWEN4_SPEC` | `1` | Set `0` to disable lossless speculative decoding (PromptLookup + optional MTP) |
 | `FASTQWEN4_MTP` | `1` | Set `0` to disable native 1-layer MTP even when `mtp_head.safetensors` is present |
 | `FASTQWEN4_MTP_PATH` | *(auto)* | Explicit path to `mtp_head.safetensors` (auto-detected inside model directory) |
-| `FASTQWEN4_MTP_K_MIN` / `_MAX` | `1` / `2` | Adaptive MTP draft horizon bounds (`K=1..2`) |
+| `FASTQWEN4_MTP_K` / `_K_MIN` / `_K_MAX` | `1` / `1` / `2` | Adaptive MTP draft horizon bounds (`K=1..2`; `_K` sets fixed cap) |
 | `FASTQWEN4_MTP_TREE` | *(unset)* | Opt-in tree MTP topology (`tree3`, `tree4`, `tree5`, `tree5_d3`, `tree6_d3`) |
 | `FASTQWEN4_MTP_GATE` | `0.78` | EMA acceptance break-even gate (below threshold yields cleanly to `DecodeRunner`; `0` disables backoff) |
-| `FASTQWEN4_DRAFT_MODEL` | *(unset)* | Optional local path / HF repo for a same-vocab tiny dense draft model (`ExternalDraftSession`) |
+| `FASTQWEN4_DRAFT_MODEL` / `FASTQWEN4_DRAFT` / `_K` | *(unset)* / `4` | Optional local path / HF repo and draft horizon `K` for a same-vocab tiny dense draft model (`ExternalDraftSession`) |
+| `FASTQWEN4_KV_Q8` | `0` | Set `1` to enable opt-in inline-scale per-head Int8 `Q8KVCache` (`260 B/row`; 512K in `<50 GiB`, 1M in `~55.6 GiB`, `100%` top-1 across 32K–512K) |
 | `FASTQWEN4_CHECKPOINTS` | `1` | Set `0` to disable multi-turn server prompt-cache checkpoints & smart prefix eviction |
 | `FASTQWEN4_PAGED_CACHE` | `1` | Set `0` to disable 4K shared-prefix paged KV deduplication in `LRUPromptCache` |
 | `FASTQWEN4_ZERO_COPY_PAGED` | `1` | Set `0` to fall back to `materialize_paged_cache()` instead of zero-copy `SharedPageArena` Metal kernels |
@@ -185,7 +190,7 @@ Qwen4-35B-A3B streams ~3.27 GB of active weights per decoded token (`~5.64 ms` D
 | `FASTQWEN4_COMPACT_IDX` | `1` | Set `0` to revert QSA indexer storage to legacy `KVCache` instead of 8× smaller `CompactIdxCache` |
 | `FASTQWEN4_CACHE_LIMIT_GB` | `8` | MLX freed-buffer cache ceiling in GiB (lower to `4` on 64 GB Macs) |
 | `FASTQWEN4_GPU_CORES` | *(auto)* | Grid TG count for 1-TG/core radix & sampler kernels (`16..256`; auto-detected via `ioreg`, fallback `76`) |
-| `FASTQWEN4_BATCH` | `0` | Set `1` to enable `v11` multi-agent `B=2..8` continuous batching Metal kernels (`180–357 agg tok/s`) |
+| `FASTQWEN4_BATCH` | `0` | Set `1` to enable `v12` zero-CoW multi-agent `B=2..16` continuous batching Metal kernels (`349–496 agg tok/s`) |
 | `FASTQWEN4_GPU_LOCK` | *(unset)* | Optional lockfile path for exclusive GPU scheduling on shared Macs |
 | `MLX_MAX_OPS_PER_BUFFER` | `100` | Metal command-buffer op cap (set before MLX initializes) |
 | `MLX_MAX_MB_PER_BUFFER` | `4000` | Metal command-buffer byte cap (avoids fragmenting expert matmuls) |
@@ -205,9 +210,9 @@ Qwen4-35B-A3B streams ~3.27 GB of active weights per decoded token (`~5.64 ms` D
 # Speculative decoding 600/600 greedy bit-exactness + sampled speed
 .venv/bin/python benchmarks/test_spec.py --model ./Qwen4-35B-A3B-abliterated-MLX-43GB
 
-# Long-context 32K / 128K / 256K prefill + decode + memory with reserve_kv
+# Long-context 32K / 128K / 256K prefill + decode + memory (geometric KV growth automatic; optional --reserve-kv)
 .venv/bin/python benchmarks/longctx.py opt \
-  --model ./Qwen4-35B-A3B-abliterated-MLX-43GB --reserve-kv
+  --model ./Qwen4-35B-A3B-abliterated-MLX-43GB
 ```
 
 ---
@@ -224,7 +229,7 @@ All documentation, benchmark summaries, license/notices, and dependency manifest
 | [`qwen4_mlx/`](qwen4_mlx/) | Core Python runtime package: [`fastqwen4.py`](qwen4_mlx/fastqwen4.py), [`mtp.py`](qwen4_mlx/mtp.py), [`tree_spec.py`](qwen4_mlx/tree_spec.py), [`draft_model.py`](qwen4_mlx/draft_model.py), [`batch_decode.py`](qwen4_mlx/batch_decode.py), [`pcore_opt.py`](qwen4_mlx/pcore_opt.py), [`speculative.py`](qwen4_mlx/speculative.py), [`prompt_checkpoints.py`](qwen4_mlx/prompt_checkpoints.py), [`qwen4_chat.py`](qwen4_mlx/qwen4_chat.py) |
 | [`qwen4_mlx/kernels/`](qwen4_mlx/kernels/) | Custom Metal 3 GPU kernels (`moe_kernel.py`, `hcmix_kernel.py`, `dn_kernel.py`, `attn_kernel.py`, `ple_kernel.py`, `sample_kernel.py`) |
 | [`qwen4_mlx/native/`](qwen4_mlx/native/) | C++20 + CPython C-API + ARMv8.2-FP16 NEON + Apple GCD native extension (`qwen4_native.cpp`, `build.py`) |
-| [`benchmarks/`](benchmarks/) | Standalone unit tests, short/long-context benchmarks, HTTP server test, and M2 Ultra [`results_m2_ultra.jsonl`](benchmarks/results_m2_ultra.jsonl) |
+| [`benchmarks/`](benchmarks/) | Standalone unit tests ([`test_native_and_kernels.py`](benchmarks/test_native_and_kernels.py)), short/long-context benchmarks ([`bench.py`](benchmarks/bench.py), [`longctx.py`](benchmarks/longctx.py), [`test_spec.py`](benchmarks/test_spec.py), [`test_server.py`](benchmarks/test_server.py)), and M2 Ultra [`results_m2_ultra.jsonl`](benchmarks/results_m2_ultra.jsonl) |
 
 ---
 
