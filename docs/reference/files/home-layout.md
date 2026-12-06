@@ -14,7 +14,7 @@ commands:
 
 # The home folder layout
 
-A Dockingbird home is one folder on your computer, `~/.local/share/dockingbird` by default, plus six fixed Docker volumes (and per-agent cache, temp and browser-socket volumes) that never appear in Finder or in your file listings.
+A Dockingbird home is one folder on your computer, `~/.local/share/dockingbird` by default, plus seven fixed Docker volumes (and per-agent cache, temp and browser-socket volumes) that never appear in Finder or in your file listings.
 Dockingbird never writes into a folder that lacks the marker file, and `dockingbird clean --all` removes nothing from such a folder.
 The folder itself has mode 0700.
 
@@ -27,7 +27,7 @@ The folder itself has mode 0700.
 | `egress.toml` | optional; what new agents may reach, written by `dockingbird egress` | 0600 |
 | `browser.toml` | optional, yours, in the default home's folder and read for every home of the computer; its one key is `local_network_access`, a list of up to 32 Chrome URL patterns of at most 512 characters, such as `["[*.]example.com"]`, whose pages may reach the local network without Chrome's question; every agent with a browser started afterwards gets them as Chrome's managed policy `LocalNetworkAccessAllowedForUrls`; Dockingbird never writes it, and a file it cannot read or that holds anything else refuses every start of an agent with a browser (`BROWSER_SETTINGS_INVALID`) | |
 | `versions.toml` | optional; which version each tool runs, written by `dockingbird pin` or by you | |
-| `instructions/claude.md`, `instructions/codex.md`, `instructions/antigravity.md` | optional, yours; rules for every agent of that tool in this home | |
+| `instructions/claude.md`, `instructions/codex.md`, `instructions/antigravity.md`, `instructions/opencode.md` | optional, yours; rules for every agent of that tool in this home | |
 | `repos.toml` | each checkout: its display name, path, repo name, branches and their root commits | |
 | `hosts.toml` | the other computers you reach; see [hosts-file.md](hosts-file.md) | 0600 when Dockingbird writes it |
 | `fleet.toml` | optional, yours; the older form of the fleet database login, see [org-file.md](org-file.md) | 0600 |
@@ -70,19 +70,20 @@ The folder itself has mode 0700.
 |---|---|---|
 | `config.toml` | `trust = "untrusted"` or `trust = "trusted"` | what a checkout with no mark is; no line means `"trusted"`; any other value is refused by every command that reads trust, and Dockingbird changes no byte of the file but its `last_build_seconds` line |
 | `egress.toml` | `egress = "MODE"`, `allow = [...]` | `MODE` is `allowlist`, `models`, `none` or `full`; `allow` appears only with `allowlist` |
-| `versions.toml` | `claude = "2.1.285"`, `codex = "0.162.1"`, `antigravity = "VERSION"` | a version Dockingbird downloads if it lacks it (for Antigravity, holds the installed copy); `"latest"` or no line follows the latest release; `"stable"` is Claude Code's slower channel and works for Claude only; any other line, an unknown key or a file that is not plain TOML of yours stops the command and names the line |
-| `instructions/claude.md`, `instructions/codex.md`, `instructions/antigravity.md` | Markdown | Dockingbird copies a changed file into Docker the way it copies a key, read-only to agents, and never mounts it |
+| `versions.toml` | `claude = "2.1.285"`, `codex = "0.162.1"`, `antigravity = "VERSION"`, `opencode = "VERSION"` | a version Dockingbird downloads if it lacks it (for Antigravity, holds the installed copy); `"latest"` or no line follows the latest release; `"stable"` is Claude Code's slower channel and works for Claude only; any other line, an unknown key or a file that is not plain TOML of yours stops the command and names the line |
+| `instructions/claude.md`, `instructions/codex.md`, `instructions/antigravity.md`, `instructions/opencode.md` | Markdown | Dockingbird copies a changed file into Docker the way it copies a key, read-only to agents, and never mounts it |
 
 ## Docker volumes, kept by Docker and named with a `-ID` suffix in a second installation
 
 | Volume | What it holds |
 |---|---|
 | `dockingbird-state` | the database, the tokens, the agents' protected copies of each linked branch and every agent's own copy |
-| `dockingbird-tools` | the program store: each downloaded version of Claude Code, Codex and Antigravity |
+| `dockingbird-tools` | the program store: each downloaded version of Claude Code, Codex, Antigravity and OpenCode |
 | `dockingbird-toolchains` | the toolchain store: language versions installed by mise for your repos' agents |
 | `dockingbird-home-claude` | Claude's credentials store, its saved API key and your rules' copy |
 | `dockingbird-home-codex` | Codex's credentials store, its saved API key and your rules' copy |
 | `dockingbird-home-antigravity` | Antigravity's credentials store (OAuth token, saved Gemini API key or Google Cloud ADC) and your rules' copy |
+| `dockingbird-home-opencode` | OpenCode's per-provider saved API keys and your rules' copy |
 | `dockingbird-browser-sock-NAME` | per-agent volume (one per agent whose config asks for a browser); removed once the agent's container is gone (or kept for up to 72 hours across unasked exits and `--for-pickup` continuations) |
 
 ## In your checkout

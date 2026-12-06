@@ -179,7 +179,7 @@ To sign out, `dockingbird logout opencode --provider <id>` removes that one prov
 
 ## Where the sign-in lives
 
-Each tool has a Docker volume — `dockingbird-home-claude`, `dockingbird-home-codex` and `dockingbird-home-antigravity` — that holds its credentials store and saved key (or ADC). Dockingbird itself mounts them. No agent does: an agent asks for its sign-in at its start and runs with a private home folder. An agent that works without a terminal takes a changed sign-in within about 20 seconds. Claude restarts between two tasks to use it and resumes its conversation. An agent at a terminal gets the new copy within the same time. Dockingbird writes nothing into your own Claude, Codex or Antigravity folders. See [data and privacy](data-and-privacy.md).
+Each tool has a Docker volume — `dockingbird-home-claude`, `dockingbird-home-codex`, `dockingbird-home-antigravity` and `dockingbird-home-opencode` — that holds its credentials store and saved key (or ADC). Dockingbird itself mounts them. No agent does: an agent asks for its sign-in at its start and runs with a private home folder. An agent that works without a terminal takes a changed sign-in within about 20 seconds. Claude restarts between two tasks to use it and resumes its conversation. An agent at a terminal gets the new copy within the same time. Dockingbird writes nothing into your own Claude, Codex, Antigravity or OpenCode folders. See [data and privacy](data-and-privacy.md).
 
 ## When it fails
 

@@ -80,7 +80,7 @@ Message id `CLEAN_NAME_DELETED`. A working agent is refused: `codex-1 is running
 dockingbird clean --all
 ```
 
-This removes this installation's containers, its six fixed volumes, every agent's dependency cache, its images, every link in your checkouts' `.git/config`, the refs `refs/remotes/dockingbird/*` in each linked checkout and its files in `DOCKINGBIRD_HOME`. Harbor's install and jobs go with them. It gives this computer's seat back first. It lists what is lost, every item named, before it asks.
+This removes this installation's containers, its seven fixed volumes, every agent's dependency cache, its images, every link in your checkouts' `.git/config`, the refs `refs/remotes/dockingbird/*` in each linked checkout and its files in `DOCKINGBIRD_HOME`. Harbor's install and jobs go with them. It gives this computer's seat back first. It lists what is lost, every item named, before it asks.
 
 ```text
 claude-1 is working now: it will be stopped and its copy removed.

@@ -57,7 +57,7 @@ Removed everything Dockingbird made ({freed}). Your code is untouched.
 To remove the command too: uv tool uninstall dockingbird
 ```
 
-Message id `CLEAN_ALL_DONE`. `{freed}` is the size. `clean --all` removes this installation's containers, its six fixed volumes, every agent's dependency cache, its images, the links in your checkouts' `.git/config` and its files in the home. It keeps your code, your `config.toml` when it holds anything of yours, your `vaults/` folder when anything is in it, and one empty `logs/` folder so a later start works while Docker Desktop still shares it.
+Message id `CLEAN_ALL_DONE`. `{freed}` is the size. `clean --all` removes this installation's containers, its seven fixed volumes, every agent's dependency cache, its images, the links in your checkouts' `.git/config` and its files in the home. It keeps your code, your `config.toml` when it holds anything of yours, your `vaults/` folder when anything is in it, and one empty `logs/` folder so a later start works while Docker Desktop still shares it.
 
 ## 3. Check that the seat is back
 
