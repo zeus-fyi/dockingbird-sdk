@@ -348,6 +348,7 @@ def _attn_call(self, x, mask=None, cache=None):
         # [base_pages, tail] K/V + block keys so attention NEVER attends over tail-only!
         if cache.arena.arena_k.dtype == mx.int8:
             from .kernels import attn_kernel as _AK_FB
+
             k_parts = [_AK_FB.kv_dequant_q8(cache.arena.arena_k[s : s + 1]) for s in cache.page_ids]
             v_parts = [_AK_FB.kv_dequant_q8(cache.arena.arena_v[s : s + 1]) for s in cache.page_ids]
         else:
@@ -517,9 +518,13 @@ _ORIG_INDEXER_CALL = L.QSAIndexer.__call__
 
 def _patch_fused_calls():
     from .kernels import attn_kernel as AK
+
     from .kernels import dn_kernel as DK
+
     from .kernels import hcmix_kernel as HK
+
     from .kernels import moe_kernel as MK
+
     global _MK_BATCH, _HK_BATCH, _DK_BATCH, _AK_BATCH
     _MK_BATCH = MK
     _HK_BATCH = HK
@@ -798,6 +803,7 @@ def _make_fast_layer(layer, use_kernel=False):
     hc_a, hc_m, moe = layer.attn_hyper_connection, layer.mlp_hyper_connection, layer.mlp
     if use_kernel:
         from .kernels import hcmix_kernel as K
+
         _a, _m = hc_a, hc_m
         hc_a = lambda h: K.hc_mix(_a, h)  # noqa: E731
         hc_m = lambda h: K.hc_mix(_m, h)  # noqa: E731
@@ -1288,6 +1294,7 @@ class Q8KVCache(_mlx_cache.KVCache):
 
     def update_q8(self, keys: mx.array, values: mx.array) -> None:
         from .kernels import attn_kernel as AK
+
         qk, qv = AK.kv_quant_q8_pair(keys, values)
         prev = self.offset
         S = int(qk.shape[2])
@@ -1311,6 +1318,7 @@ class Q8KVCache(_mlx_cache.KVCache):
 
     def dequant_slice(self, start: int, end: int) -> tuple[mx.array, mx.array]:
         from .kernels import attn_kernel as AK
+
         return (
             AK.kv_dequant_q8(self.keys[..., start:end, :]),
             AK.kv_dequant_q8(self.values[..., start:end, :]),
@@ -1339,6 +1347,7 @@ class BatchQ8KVCache(_mlx_cache.BatchKVCache):
 
     def update_q8(self, keys: mx.array, values: mx.array) -> None:
         from .kernels import attn_kernel as AK
+
         qk, qv = AK.kv_quant_q8_pair(keys, values)
         prev = self._idx
         S = int(qk.shape[2])
@@ -1363,6 +1372,7 @@ class BatchQ8KVCache(_mlx_cache.BatchKVCache):
 
     def dequant_slice(self, start: int = 0, end: int | None = None) -> tuple[mx.array, mx.array]:
         from .kernels import attn_kernel as AK
+
         e = self._idx if end is None else int(end)
         return (
             AK.kv_dequant_q8(self.keys[..., start:e, :]),
@@ -1389,6 +1399,7 @@ class BatchQ8KVCache(_mlx_cache.BatchKVCache):
     @classmethod
     def merge(cls, caches):
         from .kernels import attn_kernel as AK
+
         lengths = [int(c.size()) for c in caches]
         max_length = max(lengths) if lengths else 0
         if max_length == 0:
@@ -1630,10 +1641,14 @@ def _install_kv_tail_hooks() -> None:
     def cl_state_set(self, v):
         self._kv_tail = None
         self._mb_tail = None
+        if self.caches:
+            object.__setattr__(self.caches[0], "_mb_py_meta", None)
         return orig_cl_set(self, v)
 
     def cl_trim(self, n):
         _flush_now(self)
+        if self.caches:
+            object.__setattr__(self.caches[0], "_mb_py_meta", None)
         return orig_cl_trim(self, n)
 
     def cl_filter(self, batch_indices):
@@ -1647,6 +1662,10 @@ def _install_kv_tail_hooks() -> None:
         _flush_now(other)
         if self.caches:
             object.__setattr__(self.caches[0], "_mb_py_meta", None)
+        if getattr(other, "_is_live_paged", False):
+            other = orig_cl_merge.__func__(CacheList, [other.materialize()])
+        elif getattr(other, "_is_batch_paged", False):
+            other = orig_cl_merge.__func__(CacheList, [other.extract(bi).materialize() for bi in range(int(other.batch_size))])
         return orig_cl_extend(self, other)
 
     def cl_extract(self, idx):
@@ -1665,6 +1684,21 @@ def _install_kv_tail_hooks() -> None:
     def cl_merge(cls, caches):
         for c in caches:
             _flush_now(c)
+        if any(getattr(c, "_is_live_paged", False) or getattr(c, "_is_batch_paged", False) for c in caches):
+            from . import prompt_checkpoints as _pc
+
+            if os.environ.get("FASTQWEN4_BATCH_PAGED", "0") == "1" and hasattr(_pc, "BatchPagedCacheList"):
+                return _pc.BatchPagedCacheList.merge(caches)
+            mat = []
+            for c in caches:
+                if getattr(c, "_is_live_paged", False):
+                    mat.append(c.materialize())
+                elif getattr(c, "_is_batch_paged", False):
+                    for bi in range(int(c.batch_size)):
+                        mat.append(c.extract(bi).materialize())
+                else:
+                    mat.append(c)
+            caches = mat
         return orig_cl_merge.__func__(cls, caches)
 
     CacheList.state = property(cl_state_get, cl_state_set)
@@ -1737,10 +1771,15 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False, kv_q8: bool = False
     from mlx.utils import tree_flatten
     from mlx_lm.models.qwen4_exp.model import Model as Qwen4Model, Qwen4ExpModel
     from .kernels import attn_kernel as AK
+
     from .kernels import dn_kernel as DK
+
     from .kernels import hcmix_kernel as HK
+
     from .kernels import moe_kernel as MK
+
     from .kernels import ple_kernel as PK
+
     global _MK_BATCH, _HK_BATCH, _DK_BATCH, _AK_BATCH
     _MK_BATCH = MK
     _HK_BATCH = HK
@@ -1774,6 +1813,17 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False, kv_q8: bool = False
                     caches.append(CacheList(kv_cls(), CompactIdxCache(layer.self_attn.indexer.compress_ratio)))
                 else:
                     caches.append(ArraysCache(2 if layer.ple is None else 4))
+            ad = getattr(self, "_loop_adapter", None) or getattr(self.model, "_loop_adapter", None)
+            if ad is not None and ad.enabled and ad.num_passes > 1:
+                for _p in range(1, ad.num_passes):
+                    for li in range(ad.core_start, ad.core_end):
+                        layer = self.layers[li]
+                        if layer.layer_type == "full_attention":
+                            caches.append(
+                                CacheList(kv_cls(), CompactIdxCache(layer.self_attn.indexer.compress_ratio))
+                            )
+                        else:
+                            caches.append(ArraysCache(2))
             return caches
 
         Qwen4Model.make_cache = _make_compact_cache
@@ -2135,9 +2185,11 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False, kv_q8: bool = False
 
     def _batch_folded_forward(self, ids, cache):
         h = self.embed_tokens(ids)
+        ad = _active_loop_adapter(self)
         n_layers = len(self.layers)
+        want_n = ad.total_cache_slots(n_layers) if ad is not None else n_layers
         if cache is None:
-            cache = [None] * n_layers
+            cache = [None] * want_n
         attn_cache = cache[self.first_attention]
         is_paged_run = bool(attn_cache is not None and getattr(attn_cache, "_is_live_paged", False))
         mask = create_attention_mask(
@@ -2173,13 +2225,106 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False, kv_q8: bool = False
                 return [a for a in c_item.cache if a is not None]
             return c_item.state
 
-        for li in range(n_layers):
-            h, px, pinj = _run_batch_layer(
-                self, li, self.layers[li], cache[li], h, px, pinj, ids, mask, conv_mask, use_cb, off_arr, S, True
-            )
-            if S >= 512 and (li + 1) % 4 == 0 and (li + 1) < n_layers:
-                st_arrs = [_raw_eval_arrs(cache[j]) for j in range(li - 3, li + 1)]
-                mx.eval(h, px, pinj, st_arrs)
+        if ad is None:
+            for li in range(n_layers):
+                h, px, pinj = _run_batch_layer(
+                    self, li, self.layers[li], cache[li], h, px, pinj, ids, mask, conv_mask, use_cb, off_arr, S, True
+                )
+                if S >= 512 and (li + 1) % 4 == 0 and (li + 1) < n_layers:
+                    st_arrs = [_raw_eval_arrs(cache[j]) for j in range(li - 3, li + 1)]
+                    mx.eval(h, px, pinj, st_arrs)
+        else:
+            cs, ce, T = ad.core_start, ad.core_end, ad.num_passes
+            core_len = ce - cs
+            mx_set = ad.mixer_layer_set
+            is_post = (ad.mixer_position == "post")
+            use_taps = (ad.mixer_source == "layer_tap")
+
+            # 1. Prelude L0 .. cs-1
+            for li in range(cs):
+                h, px, pinj = _run_batch_layer(
+                    self, li, self.layers[li], cache[li], h, px, pinj, ids, mask, conv_mask, use_cb, off_arr, S, True
+                )
+                if S >= 512 and (li + 1) % 4 == 0:
+                    st_arrs = [cache[j].state for j in range(li - 3, li + 1) if cache[j] is not None]
+                    mx.eval(h, px, pinj, st_arrs)
+            if px is not None:
+                h = L._inject(h, px, pinj)
+                px = pinj = None
+            anchor = h
+
+            # 2. Core Pass 0: L[cs .. ce-1]
+            taps_prev = {}
+            for li in range(cs, ce):
+                if use_taps and not is_post and li in mx_set:
+                    if px is not None:
+                        h = L._inject(h, px, pinj)
+                        px = pinj = None
+                    taps_prev[li] = h
+                h, px, pinj = _run_batch_layer(
+                    self, li, self.layers[li], cache[li], h, px, pinj, ids, mask, conv_mask, use_cb, off_arr, S, False
+                )
+                if use_taps and is_post and li in mx_set:
+                    if px is not None:
+                        h = L._inject(h, px, pinj)
+                        px = pinj = None
+                    taps_prev[li] = h
+                if S >= 512 and (li + 1) % 4 == 0:
+                    st_arrs = [cache[j].state for j in range(li - 3, li + 1) if cache[j] is not None]
+                    mx.eval(h, px, pinj, st_arrs)
+            if px is not None:
+                h = L._inject(h, px, pinj)
+                px = pinj = None
+            s_first = s_prev = s_penult = h
+
+            # 3. Extra Core Passes p = 1 .. T-1
+            for p in range(1, T):
+                h = ad.apply_workspace_entry(p, anchor, s_prev)
+                px = pinj = None
+                taps_cur = {}
+                base_slot = n_layers + (p - 1) * core_len
+                for li in range(cs, ce):
+                    if not is_post and li in mx_set:
+                        if px is not None:
+                            h = L._inject(h, px, pinj)
+                            px = pinj = None
+                        if use_taps:
+                            taps_cur[li] = h
+                        h = ad.apply_mixer(p, li, h, taps_prev[li] if use_taps else s_prev)
+                    slot_i = base_slot + (li - cs)
+                    h, px, pinj = _run_batch_layer(
+                        self, li, self.layers[li], cache[slot_i], h, px, pinj, ids, mask, conv_mask, use_cb, off_arr, S, False
+                    )
+                    if is_post and li in mx_set:
+                        if px is not None:
+                            h = L._inject(h, px, pinj)
+                            px = pinj = None
+                        if use_taps:
+                            taps_cur[li] = h
+                        h = ad.apply_mixer(p, li, h, taps_prev[li] if use_taps else s_prev)
+                    if S >= 512 and (li + 1) % 4 == 0:
+                        st_arrs = [cache[j].state for j in range(slot_i - 3, slot_i + 1) if cache[j] is not None]
+                        mx.eval(h, px, pinj, st_arrs)
+                if px is not None:
+                    h = L._inject(h, px, pinj)
+                    px = pinj = None
+                s_penult = s_prev
+                s_prev = h
+                if use_taps:
+                    taps_prev = taps_cur
+
+            # 4. Exit postprocess (LoopCD-Hidden or halofx exit lerp)
+            h = ad.apply_exit_postprocess(s_prev, s_first, s_penult)
+            px = pinj = None
+
+            # 5. Coda L[ce .. n_layers-1]
+            for li in range(ce, n_layers):
+                h, px, pinj = _run_batch_layer(
+                    self, li, self.layers[li], cache[li], h, px, pinj, ids, mask, conv_mask, use_cb, off_arr, S, False
+                )
+                if S >= 512 and (li + 1) % 4 == 0 and (li + 1) < n_layers:
+                    st_arrs = [cache[j].state for j in range(li - 3, li + 1) if cache[j] is not None]
+                    mx.eval(h, px, pinj, st_arrs)
 
         if px is not None:
             h = L._inject(h, px, pinj)
@@ -2188,23 +2333,101 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False, kv_q8: bool = False
             LAST_MULTI_HIDDEN = h
         return self.hyper_connection_mixer(h)
 
+    def _orig_loop_call(self, ids, cache, input_embeddings, ad):
+        """Unfused reference looped forward (for FASTQWEN4_DISABLE_FAST_DECODE=1 & Gate L2 parity)."""
+        h = self.embed_tokens(ids) if input_embeddings is None else input_embeddings
+        n_layers = len(self.layers)
+        want_n = ad.total_cache_slots(n_layers)
+        if cache is None:
+            cache = [None] * want_n
+        attn_cache = cache[self.first_attention]
+        mask = create_attention_mask(h, cache=attn_cache[0] if attn_cache is not None else None)
+        conv_mask = create_ssm_mask(h, cache=cache[self.first_linear])
+        h = mx.tile(h, (1, 1, self.hc))
+        cs, ce, T = ad.core_start, ad.core_end, ad.num_passes
+        core_len = ce - cs
+        mx_set = ad.mixer_layer_set
+        is_post = (ad.mixer_position == "post")
+        use_taps = (ad.mixer_source == "layer_tap")
+
+        for li in range(cs):
+            h = self.layers[li](h, mask=mask, conv_mask=conv_mask, cache=cache[li], ids=ids)
+        anchor = h
+
+        taps_prev = {}
+        for li in range(cs, ce):
+            if use_taps and not is_post and li in mx_set:
+                taps_prev[li] = h
+            h = self.layers[li](h, mask=mask, conv_mask=conv_mask, cache=cache[li], ids=None)
+            if use_taps and is_post and li in mx_set:
+                taps_prev[li] = h
+        s_first = s_prev = s_penult = h
+
+        for p in range(1, T):
+            h = ad.apply_workspace_entry(p, anchor, s_prev)
+            taps_cur = {}
+            base_slot = n_layers + (p - 1) * core_len
+            for li in range(cs, ce):
+                if not is_post and li in mx_set:
+                    if use_taps:
+                        taps_cur[li] = h
+                    h = ad.apply_mixer(p, li, h, taps_prev[li] if use_taps else s_prev)
+                h = self.layers[li](
+                    h, mask=mask, conv_mask=conv_mask, cache=cache[base_slot + (li - cs)], ids=None
+                )
+                if is_post and li in mx_set:
+                    if use_taps:
+                        taps_cur[li] = h
+                    h = ad.apply_mixer(p, li, h, taps_prev[li] if use_taps else s_prev)
+            s_penult = s_prev
+            s_prev = h
+            if use_taps:
+                taps_prev = taps_cur
+
+        h = ad.apply_exit_postprocess(s_prev, s_first, s_penult)
+        for li in range(ce, n_layers):
+            h = self.layers[li](h, mask=mask, conv_mask=conv_mask, cache=cache[li], ids=None)
+        if CAPTURE_HIDDEN:
+            global LAST_MULTI_HIDDEN
+            LAST_MULTI_HIDDEN = h
+        return self.hyper_connection_mixer(h)
+
     def call(self, ids, cache=None, input_embeddings=None):
         global LAST_MULTI_HIDDEN
+        ad = _active_loop_adapter(self)
+        want_slots = ad.total_cache_slots(len(self.layers)) if ad is not None else len(self.layers)
+        if cache is not None and len(cache) > want_slots:
+            # Monotonic downshift (T=3 -> T=2 or T=1 after </think>, or Prompt-Split T_prompt=1):
+            # pass a shallow view of the exact active cache slots so native C++, batched, and
+            # folded prefill/decode paths stay active at full speed without mutating/copying slots.
+            cache = cache[:want_slots]
+        lspec = ad.runner_spec() if ad is not None else None
         if (not DISABLE_FAST_DECODE and input_embeddings is None and cache is not None
                 and ids.shape[1] == 1 and ids.shape[0] == 1 and hasattr(self, "_zx")):
             nr = getattr(self, "_native_runner", None)
             if nr is not None:
-                if nr.decode_ready(cache):
+                ready = (
+                    nr.decode_ready_looped(cache, ad.core_start, ad.core_end, ad.num_passes)
+                    if ad is not None
+                    else nr.decode_ready(cache)
+                )
+                if ready:
                     if CAPTURE_HIDDEN:
-                        out, h_m = nr.forward(ids, cache, CAPTURE is None, getattr(self, "_use_kv_tail", False), True)
+                        if lspec is not None:
+                            out, h_m = nr.forward(ids, cache, CAPTURE is None, getattr(self, "_use_kv_tail", False), True, lspec)
+                        else:
+                            out, h_m = nr.forward(ids, cache, CAPTURE is None, getattr(self, "_use_kv_tail", False), True)
                         LAST_MULTI_HIDDEN = h_m
                         return out
+                    if lspec is not None:
+                        return nr.forward(ids, cache, CAPTURE is None, getattr(self, "_use_kv_tail", False), False, lspec)
                     return nr.forward(ids, cache, CAPTURE is None, getattr(self, "_use_kv_tail", False))
-            elif _decode_ready(self, cache):
+            elif ad is None and _decode_ready(self, cache):
                 return _fast2_forward(self, ids, cache)
         if (v4 and not DISABLE_FAST_DECODE and input_embeddings is None
                 and ids.ndim == 2 and 2 <= ids.shape[0] <= 16 and ids.shape[1] == 1):
             from . import batch_decode as _BD
+
             if _BD.supported_mb(self, ids, cache):
                 return _BD.batched_decode_forward(self, ids, cache)
         _flush_all_tails(cache)
@@ -2216,14 +2439,26 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False, kv_q8: bool = False
             is_live_paged = getattr(fa_c0, "_is_live_paged", False)
             if (not is_live_paged and S in _CANON_VERIFY_S and cache is not None and nr is not None
                     and getattr(self, "_has_cb_verify", False)):
-                if nr.decode_ready(cache):
+                ready = (
+                    nr.decode_ready_looped(cache, ad.core_start, ad.core_end, ad.num_passes)
+                    if ad is not None
+                    else nr.decode_ready(cache)
+                )
+                if ready:
                     if CAPTURE_HIDDEN:
-                        out, h_m = nr.verify_forward(ids, cache, S, CAPTURE, True)
+                        if lspec is not None:
+                            out, h_m = nr.verify_forward(ids, cache, S, CAPTURE, True, lspec)
+                        else:
+                            out, h_m = nr.verify_forward(ids, cache, S, CAPTURE, True)
                         LAST_MULTI_HIDDEN = h_m
                         return out
+                    if lspec is not None:
+                        return nr.verify_forward(ids, cache, S, CAPTURE, False, lspec)
                     return nr.verify_forward(ids, cache, S, CAPTURE, False)
             if HK.supported_batch(self.layers[0].attn_hyper_connection):
                 return _batch_folded_forward(self, ids, cache)
+        if ad is not None:
+            return _orig_loop_call(self, ids, cache, input_embeddings, ad)
         return orig_call(self, ids, cache, input_embeddings)
 
     Qwen4ExpModel.__call__ = call
@@ -2234,15 +2469,36 @@ def compile_decode_v2(model: nn.Module, *, v4: bool = False, kv_q8: bool = False
             return self.model.embed_tokens.as_linear(out)
         lh = self.lm_head
         if (out.ndim == 3 and out.shape[0] == 1 and out.shape[1] in (2, 3)
-                and isinstance(lh, nn.QuantizedLinear) and lh.bits == 6):
-            # MLX 6-bit quantized_matmul uses per-row qmv for M=2..3 (1.30/1.82 ms) vs
-            # batched qmm at M=4 (0.85 ms -> -0.98 ms at S=3, -0.45 ms at S=2).
+                and isinstance(lh, nn.QuantizedLinear) and lh.bits in (6, 8)):
+            # MLX 6-bit/8-bit quantized_matmul uses per-row qmv for M=2..3 vs
+            # batched qmm at M=4 (6-bit: -0.45/-0.98 ms; 8-bit: -0.71/-1.44 ms).
             S_ = out.shape[1]
             pad = mx.zeros((1, 4 - S_, out.shape[2]), out.dtype)
             return lh(mx.concatenate([out, pad], axis=1))[:, :S_, :]
         return lh(out)
 
     Qwen4Model.__call__ = _model_call_fast
+
+
+def _active_loop_adapter(inner):
+    ad = getattr(inner, "_loop_adapter", None)
+    if ad is not None and ad.enabled and ad.num_passes > 1:
+        return ad
+    return None
+
+
+def attach_loop_adapter(model, adapter) -> None:
+    """Attach a ``LoopAdapterRuntime`` onto an optimized (or stock) Qwen4 model."""
+    inner = model.model if hasattr(model, "model") else model
+    object.__setattr__(model, "_loop_adapter", adapter)
+    object.__setattr__(inner, "_loop_adapter", adapter)
+
+
+def detach_loop_adapter(model) -> None:
+    """Detach any active ``LoopAdapterRuntime`` so model reverts to exact Stock T=1."""
+    inner = model.model if hasattr(model, "model") else model
+    object.__setattr__(model, "_loop_adapter", None)
+    object.__setattr__(inner, "_loop_adapter", None)
 
 
 def _slot_decode_ready(layer, c) -> bool:
@@ -2261,11 +2517,21 @@ def _slot_decode_ready(layer, c) -> bool:
 
 
 def _decode_ready(inner, cache) -> bool:
-    if len(cache) != len(inner.layers):
+    ad = _active_loop_adapter(inner)
+    n_layers = len(inner.layers)
+    want_n = ad.total_cache_slots(n_layers) if ad is not None else n_layers
+    if len(cache) != want_n:
         return False
-    for layer, c in zip(inner.layers, cache):
+    for layer, c in zip(inner.layers, cache[:n_layers]):
         if not _slot_decode_ready(layer, c):
             return False
+    if ad is not None:
+        core_len = ad.core_end - ad.core_start
+        for p in range(1, ad.num_passes):
+            base = n_layers + (p - 1) * core_len
+            for j in range(core_len):
+                if not _slot_decode_ready(inner.layers[ad.core_start + j], cache[base + j]):
+                    return False
     return True
 
 

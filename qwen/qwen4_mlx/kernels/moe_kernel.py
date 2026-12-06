@@ -111,6 +111,32 @@ inline float q8_dot16_u4_dev(const device uint4* w4, const device half4* x4, thr
          + dot(float4(as_type<uchar4>(w.z)), f2)
          + dot(float4(as_type<uchar4>(w.w)), f3);
 }
+inline float q4_dot8_f4(uint32_t w, float4 f0, float4 f1) {
+    float4 q0 = float4(float(w & 15u), float((w >> 4) & 15u), float((w >> 8) & 15u), float((w >> 12) & 15u));
+    float4 q1 = float4(float((w >> 16) & 15u), float((w >> 20) & 15u), float((w >> 24) & 15u), float((w >> 28) & 15u));
+    return dot(q0, f0) + dot(q1, f1);
+}
+inline void q4_dot32_dual(
+    const device uint4* wg4, const device uint4* wu4,
+    const device half4* x4, thread float& qg_out, thread float& qu_out, thread float& sx_out
+) {
+    uint4 wg = *wg4, wu = *wu4;
+    float4 f0 = float4(x4[0]), f1 = float4(x4[1]);
+    float4 fs = f0 + f1;
+    float qg = q4_dot8_f4(wg.x, f0, f1);
+    float qu = q4_dot8_f4(wu.x, f0, f1);
+    f0 = float4(x4[2]); f1 = float4(x4[3]); fs += f0 + f1;
+    qg += q4_dot8_f4(wg.y, f0, f1);
+    qu += q4_dot8_f4(wu.y, f0, f1);
+    f0 = float4(x4[4]); f1 = float4(x4[5]); fs += f0 + f1;
+    qg += q4_dot8_f4(wg.z, f0, f1);
+    qu += q4_dot8_f4(wu.z, f0, f1);
+    f0 = float4(x4[6]); f1 = float4(x4[7]); fs += f0 + f1;
+    qg += q4_dot8_f4(wg.w, f0, f1);
+    qu += q4_dot8_f4(wu.w, f0, f1);
+    sx_out = (fs.x + fs.y) + (fs.z + fs.w);
+    qg_out = qg; qu_out = qu;
+}
 """
 
 _SRC_R_FP16 = """
@@ -151,27 +177,61 @@ _SRC_G = """
     if (sg == 0) {
         constexpr int PER = E / 32;
         float v[PER];
-        for (int j = 0; j < PER; j++) v[j] = logits[lane * PER + j];
+        for (int j = 0; j < PER; j++) {
+            float lv = logits[lane * PER + j];
+            v[j] = isnan(lv) ? -INFINITY : lv;
+        }
+        uint32_t used = 0u;
         float top_v[TOPK];
         int top_i[TOPK];
         for (int r = 0; r < TOPK; r++) {
-            float bv = -INFINITY; int bi = lane * PER;
+            bool has_unused = false;
+            float bv = -INFINITY;
+            int bi = E;
             for (int j = 0; j < PER; j++) {
-                if (v[j] > bv) { bv = v[j]; bi = lane * PER + j; }
+                if (!(used & (1u << j))) {
+                    if (!has_unused || v[j] > bv) {
+                        has_unused = true;
+                        bv = v[j];
+                        bi = (int)(lane * PER) + j;
+                    }
+                }
             }
             float m = simd_max(bv);
-            int cand = (bv == m) ? bi : (E - 1);
+            int cand = (has_unused && bv == m) ? bi : E;
             int mi = simd_min(cand);
             top_v[r] = m; top_i[r] = mi;
-            if (mi / PER == (int)lane) v[mi % PER] = -INFINITY;
+            if (mi / PER == (int)lane) used |= (1u << (mi % PER));
         }
         if (lane == 0) {
             float mx_ = top_v[0];
-            float den = 0.0f;
-            for (int r = 0; r < TOPK; r++) den += metal::exp(top_v[r] - mx_);
-            for (int r = 0; r < TOPK; r++) { sel_s[r] = top_i[r]; w_s[r] = metal::exp(top_v[r] - mx_) / den; }
+            float ws[TOPK];
+            if (mx_ == INFINITY) {
+                int n_posinf = 0;
+                for (int r = 0; r < TOPK; r++) if (top_v[r] == INFINITY) n_posinf++;
+                float w_inf = 1.0f / float(n_posinf);
+                for (int r = 0; r < TOPK; r++) ws[r] = (top_v[r] == INFINITY) ? w_inf : 0.0f;
+            } else if (!metal::isfinite(mx_)) {
+                float u = 1.0f / float(TOPK);
+                for (int r = 0; r < TOPK; r++) ws[r] = u;
+            } else {
+                float den = 0.0f;
+                for (int r = 0; r < TOPK; r++) {
+                    ws[r] = (top_v[r] > -INFINITY) ? metal::exp(top_v[r] - mx_) : 0.0f;
+                    den += ws[r];
+                }
+                if (!metal::isfinite(den) || den <= 0.0f) {
+                    float u = 1.0f / float(TOPK);
+                    for (int r = 0; r < TOPK; r++) ws[r] = u;
+                } else {
+                    float inv = 1.0f / den;
+                    for (int r = 0; r < TOPK; r++) ws[r] *= inv;
+                }
+            }
+            for (int r = 0; r < TOPK; r++) { sel_s[r] = top_i[r]; w_s[r] = ws[r]; }
             sel_s[TOPK] = E;   // shared expert slot
-            w_s[TOPK] = 1.0f / (1.0f + metal::exp(-logits[E]));
+            float sh_l = logits[E];
+            w_s[TOPK] = isnan(sh_l) ? 0.0f : (1.0f / (1.0f + metal::exp(-sh_l)));
         }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -474,14 +534,131 @@ _kR16 = mx.fast.metal_kernel(name="moe_router_f16", input_names=["x", "w"], outp
                              source=_SRC_R_FP16)
 _kGQ6 = mx.fast.metal_kernel(name="moe_topk_gateup_q6",
                              input_names=["logits", "x", "w6", "s6", "b6", "sw8", "ss8", "sb8"],
-                             output_names=["act", "sel_out", "w_out"], source=_SRC_G_Q6, header=_HDR_Q6)
+                             output_names=["act", "sel_out", "w_out"], source=_SRC_G_Q6, header=_HDR_Q6,
+                             ensure_row_contiguous=False)
 _kDQ6 = mx.fast.metal_kernel(name="moe_down_wsum_q6_pf",
                              input_names=["act", "sel", "wts", "w6", "s6", "b6", "sw8", "ss8", "sb8"],
-                             output_names=["out"], source=_SRC_D_Q6_PF, header=_HDR_Q6)
+                             output_names=["out"], source=_SRC_D_Q6_PF, header=_HDR_Q6,
+                             ensure_row_contiguous=False)
+
+# ---------------- v4 Native 8-bit MoE kernels + fp16/fp32 router + Dn prefetch ----------------
+_SRC_G_Q8 = _SRC_G.split("    constexpr int TG_PER_SLOT")[0] + """
+    constexpr int TG_PER_SLOT = H / 8;
+    int slot = threadgroup_position_in_grid.x / TG_PER_SLOT;
+    int j = (threadgroup_position_in_grid.x % TG_PER_SLOT) * 8 + sg;
+    float tg = 0.0f, tu = 0.0f;
+    const device half4* x4 = (const device half4*)x;
+    const device uint4* wg4;
+    const device uint4* wu4;
+    const device half* sgp;
+    const device half* sup;
+    const device half* bgp;
+    const device half* bup;
+    if (slot < TOPK) {
+        int e = sel_s[slot];
+        size_t row_g = (size_t)e * (2 * H) + j;
+        size_t row_u = row_g + H;
+        wg4 = (const device uint4*)(w8 + row_g * (K / 4));
+        wu4 = (const device uint4*)(w8 + row_u * (K / 4));
+        sgp = s8 + row_g * (K / GS);
+        sup = s8 + row_u * (K / GS);
+        bgp = b8 + row_g * (K / GS);
+        bup = b8 + row_u * (K / GS);
+    } else {
+        // Shared expert (8-bit, gate|up stacked [2*H, K/4])
+        size_t row_g = (size_t)j;
+        size_t row_u = (size_t)(H + j);
+        wg4 = (const device uint4*)(sw8 + row_g * (K / 4));
+        wu4 = (const device uint4*)(sw8 + row_u * (K / 4));
+        sgp = ss8 + row_g * (K / GS);
+        sup = ss8 + row_u * (K / GS);
+        bgp = sb8 + row_g * (K / GS);
+        bup = sb8 + row_u * (K / GS);
+    }
+    for (int base = (int)lane * 16; base < K; base += 512) {
+        int g = base / GS;
+        float qg, qu, sx;
+        q8_dot16_dual(wg4 + base / 16, wu4 + base / 16, x4 + base / 4, qg, qu, sx);
+        tg += float(sgp[g]) * qg + float(bgp[g]) * sx;
+        tu += float(sup[g]) * qu + float(bup[g]) * sx;
+    }
+    tg = simd_sum(tg); tu = simd_sum(tu);
+    if (lane == 0) {
+        half gh = half(tg), uh = half(tu);
+        float gf = float(gh);
+        half sgh = half(gf / (1.0f + metal::fast::exp2(metal::clamp(-gf * 1.4426950408889634f, -43.0f, 43.0f))));
+        act[(size_t)slot * H + j] = sgh * uh;
+    }
+"""
+
+# Native 8-bit routed + 8-bit shared down_proj with 1-expert uint4 lookahead prefetch (H == 512).
+# 2 rows/TG (64 threads -> 1024 TGs) matching _kDQ6.
+_SRC_D_Q8_PF = """
+    uint lane = thread_index_in_simdgroup;
+    uint sg = simdgroup_index_in_threadgroup;
+    int d = (int)threadgroup_position_in_grid.x * 2 + (int)sg;
+    float acc = 0.0f;
+    int base = (int)lane * 16;
+    int g = base / GS;
+    int e0 = sel[0];
+    size_t row0 = (size_t)e0 * D + d;
+    uint4 w = *(const device uint4*)(w8 + row0 * (H / 4) + base / 4);
+    half sc = s8[row0 * (H / GS) + g];
+    half bi = b8[row0 * (H / GS) + g];
+    for (int s = 0; s < TOPK; ++s) {
+        uint4 nw;
+        half nsc, nbi;
+        if (s + 1 < TOPK) {
+            int en = sel[s + 1];
+            size_t rown = (size_t)en * D + d;
+            nw = *(const device uint4*)(w8 + rown * (H / 4) + base / 4);
+            nsc = s8[rown * (H / GS) + g];
+            nbi = b8[rown * (H / GS) + g];
+        } else {
+            nw = *(const device uint4*)(sw8 + (size_t)d * (H / 4) + base / 4);
+            nsc = ss8[(size_t)d * (H / GS) + g];
+            nbi = sb8[(size_t)d * (H / GS) + g];
+        }
+        const device half4* x4 = (const device half4*)(act + (size_t)s * H + base);
+        float4 f0 = float4(x4[0]), f1 = float4(x4[1]), f2 = float4(x4[2]), f3 = float4(x4[3]);
+        float4 fs = f0 + f1 + f2 + f3;
+        float sx = fs.x + fs.y + fs.z + fs.w;
+        float qx = dot(float4(as_type<uchar4>(w.x)), f0)
+                 + dot(float4(as_type<uchar4>(w.y)), f1)
+                 + dot(float4(as_type<uchar4>(w.z)), f2)
+                 + dot(float4(as_type<uchar4>(w.w)), f3);
+        float t = simd_sum(float(sc) * qx + float(bi) * sx);
+        acc += float(half(t)) * wts[s];
+        w = nw; sc = nsc; bi = nbi;
+    }
+    // Shared expert (slot TOPK, 8-bit — prefetched on last routed iter)
+    {
+        const device half4* x4 = (const device half4*)(act + (size_t)TOPK * H + base);
+        float4 f0 = float4(x4[0]), f1 = float4(x4[1]), f2 = float4(x4[2]), f3 = float4(x4[3]);
+        float4 fs = f0 + f1 + f2 + f3;
+        float sx = fs.x + fs.y + fs.z + fs.w;
+        float qx = dot(float4(as_type<uchar4>(w.x)), f0)
+                 + dot(float4(as_type<uchar4>(w.y)), f1)
+                 + dot(float4(as_type<uchar4>(w.z)), f2)
+                 + dot(float4(as_type<uchar4>(w.w)), f3);
+        float t = simd_sum(float(sc) * qx + float(bi) * sx);
+        acc += float(half(t)) * wts[TOPK];
+    }
+    if (lane == 0) out[d] = half(acc);
+"""
+
+_kGQ8 = mx.fast.metal_kernel(name="moe_topk_gateup_q8_v4",
+                             input_names=["logits", "x", "w8", "s8", "b8", "sw8", "ss8", "sb8"],
+                             output_names=["act", "sel_out", "w_out"], source=_SRC_G_Q8, header=_HDR_Q6,
+                             ensure_row_contiguous=False)
+_kDQ8 = mx.fast.metal_kernel(name="moe_down_wsum_q8_pf_v4",
+                             input_names=["act", "sel", "wts", "w8", "s8", "b8", "sw8", "ss8", "sb8"],
+                             output_names=["out"], source=_SRC_D_Q8_PF, header=_HDR_Q6,
+                             ensure_row_contiguous=False)
 
 
 def moe_decode_q6(moe, x: mx.array) -> mx.array:
-    """v4 decode (B = S = 1) directly on native 6-bit routed experts + 8-bit shared + fp16 router."""
+    """v4 decode (B = S = 1) directly on native 6-bit or 8-bit routed experts + 8-bit shared + fp16/fp32 router."""
     sw, se = moe.switch_mlp, moe.shared_expert
     gu, dn = sw.gate_proj, sw.down_proj
     sgu, sdn = se.gate_up_proj, se.down_proj
@@ -490,7 +667,7 @@ def moe_decode_q6(moe, x: mx.array) -> mx.array:
     D = rw.shape[1]
     H = sw._hidden
     k = moe.top_k
-    xf = x.reshape(-1)
+    xf = mx.contiguous(x.reshape(-1))
     if rw.dtype == mx.float16:
         (logits,) = _kR16(inputs=[xf, rw], template=[("ROWS", E + 1), ("K", D)],
                           grid=(((E + 1 + 3) // 4) * 128, 1, 1), threadgroup=(128, 1, 1),
@@ -499,13 +676,15 @@ def moe_decode_q6(moe, x: mx.array) -> mx.array:
         (logits,) = _kR(inputs=[xf, rw], template=[("ROWS", E + 1), ("K", D)],
                         grid=(((E + 1 + 7) // 8) * 256, 1, 1), threadgroup=(256, 1, 1),
                         output_shapes=[(E + 1,)], output_dtypes=[mx.float32])
-    act, sel, wts = _kGQ6(
+    kg = _kGQ8 if gu.bits == 8 else _kGQ6
+    kd = _kDQ8 if dn.bits == 8 else _kDQ6
+    act, sel, wts = kg(
         inputs=[logits, xf, gu.weight, gu.scales, gu.biases, sgu.weight, sgu.scales, sgu.biases],
         template=[("E", E), ("TOPK", k), ("H", H), ("K", D), ("GS", gu.group_size)],
         grid=((k + 1) * (H // 8) * 256, 1, 1), threadgroup=(256, 1, 1),
         output_shapes=[((k + 1) * H,), (k + 1,), (k + 1,)],
         output_dtypes=[mx.float16, mx.int32, mx.float32])
-    (out,) = _kDQ6(
+    (out,) = kd(
         inputs=[act, sel, wts, dn.weight, dn.scales, dn.biases, sdn.weight, sdn.scales, sdn.biases],
         template=[("TOPK", k), ("H", H), ("D", D), ("GS", dn.group_size)],
         grid=((D // 2) * 64, 1, 1), threadgroup=(64, 1, 1),
@@ -518,7 +697,7 @@ def supported_q6(moe) -> bool:
         sw, se = moe.switch_mlp, moe.shared_expert
         gu, dn = sw.gate_proj, sw.down_proj
         sgu, sdn = se.gate_up_proj, se.down_proj
-        return (gu.bits == 6 and dn.bits == 6 and sgu.bits == 8 and sdn.bits == 8
+        return (gu.bits in (6, 8) and dn.bits == gu.bits and sgu.bits == 8 and sdn.bits == 8
                 and gu.group_size == 64 and dn.group_size == 64
                 and sgu.group_size == 64 and sdn.group_size == 64
                 and hasattr(sw, "_hidden") and sw._hidden == 512
@@ -526,6 +705,183 @@ def supported_q6(moe) -> bool:
                 and (moe.router_fused.weight.shape[0] - 1) % 32 == 0)
     except AttributeError:
         return False
+
+
+def supported_q8_v4(moe) -> bool:
+    return supported_q6(moe) and moe.switch_mlp.gate_proj.bits == 8
+
+
+# ---------------- v15 Native 4-bit Draft-MTP MoE kernels (4-bit routed + 8-bit shared) ----------------
+_SRC_G_Q4 = _SRC_G.split("    constexpr int TG_PER_SLOT")[0] + """
+    constexpr int TG_PER_SLOT = H / 8;
+    int slot = threadgroup_position_in_grid.x / TG_PER_SLOT;
+    int j = (threadgroup_position_in_grid.x % TG_PER_SLOT) * 8 + sg;
+    float tg = 0.0f, tu = 0.0f;
+    const device half4* x4 = (const device half4*)x;
+    if (slot < TOPK) {
+        int e = sel_s[slot];
+        size_t row_g = (size_t)e * (2 * H) + j;
+        size_t row_u = row_g + H;
+        const device uint4* wg4 = (const device uint4*)(w4 + row_g * (K / 8));
+        const device uint4* wu4 = (const device uint4*)(w4 + row_u * (K / 8));
+        const device half* sgp = s4 + row_g * (K / GS);
+        const device half* sup = s4 + row_u * (K / GS);
+        const device half* bgp = b4 + row_g * (K / GS);
+        const device half* bup = b4 + row_u * (K / GS);
+        for (int base = (int)lane * 32; base < K; base += 1024) {
+            int g = base / GS;
+            float qg, qu, sx;
+            q4_dot32_dual(wg4 + base / 32, wu4 + base / 32, x4 + base / 4, qg, qu, sx);
+            tg += float(sgp[g]) * qg + float(bgp[g]) * sx;
+            tu += float(sup[g]) * qu + float(bup[g]) * sx;
+        }
+    } else {
+        size_t row_g = (size_t)j;
+        size_t row_u = (size_t)(H + j);
+        const device uint4* wg4 = (const device uint4*)(sw8 + row_g * (K / 4));
+        const device uint4* wu4 = (const device uint4*)(sw8 + row_u * (K / 4));
+        const device half* sgp = ss8 + row_g * (K / GS);
+        const device half* sup = ss8 + row_u * (K / GS);
+        const device half* bgp = sb8 + row_g * (K / GS);
+        const device half* bup = sb8 + row_u * (K / GS);
+        for (int base = (int)lane * 16; base < K; base += 512) {
+            int g = base / GS;
+            float qg, qu, sx;
+            q8_dot16_dual(wg4 + base / 16, wu4 + base / 16, x4 + base / 4, qg, qu, sx);
+            tg += float(sgp[g]) * qg + float(bgp[g]) * sx;
+            tu += float(sup[g]) * qu + float(bup[g]) * sx;
+        }
+    }
+    tg = simd_sum(tg); tu = simd_sum(tu);
+    if (lane == 0) {
+        half gh = half(tg), uh = half(tu);
+        float gf = float(gh);
+        half sgh = half(gf / (1.0f + metal::fast::exp2(metal::clamp(-gf * 1.4426950408889634f, -43.0f, 43.0f))));
+        act[(size_t)slot * H + j] = sgh * uh;
+    }
+"""
+
+# Native 4-bit routed + 8-bit shared down_proj with 1-expert uint2 lookahead prefetch (H == 512).
+# 2 rows/TG (64 threads -> 1024 TGs), matching _kDQ6 / _kDQ8.
+_SRC_D_Q4_PF = """
+    uint lane = thread_index_in_simdgroup;
+    uint sg = simdgroup_index_in_threadgroup;
+    int d = (int)threadgroup_position_in_grid.x * 2 + (int)sg;
+    float acc = 0.0f;
+    int base = (int)lane * 16;
+    int g = base / GS;
+    int e0 = sel[0];
+    size_t row0 = (size_t)e0 * D + d;
+    uint2 w = *(const device uint2*)(w4 + row0 * (H / 8) + base / 8);
+    half sc = s4[row0 * (H / GS) + g];
+    half bi = b4[row0 * (H / GS) + g];
+    for (int s = 0; s < TOPK; ++s) {
+        uint2 nw = uint2(0u);
+        half nsc = 0, nbi = 0;
+        if (s + 1 < TOPK) {
+            int en = sel[s + 1];
+            size_t rown = (size_t)en * D + d;
+            nw = *(const device uint2*)(w4 + rown * (H / 8) + base / 8);
+            nsc = s4[rown * (H / GS) + g];
+            nbi = b4[rown * (H / GS) + g];
+        }
+        const device half4* x4 = (const device half4*)(act + (size_t)s * H + base);
+        float4 f0 = float4(x4[0]), f1 = float4(x4[1]), f2 = float4(x4[2]), f3 = float4(x4[3]);
+        float4 fs = f0 + f1 + f2 + f3;
+        float sx = (fs.x + fs.y) + (fs.z + fs.w);
+        float qx = q4_dot8_f4(w.x, f0, f1) + q4_dot8_f4(w.y, f2, f3);
+        float t = simd_sum(float(sc) * qx + float(bi) * sx);
+        acc += float(half(t)) * wts[s];
+        w = nw; sc = nsc; bi = nbi;
+    }
+    // Shared expert (slot TOPK, 8-bit)
+    {
+        const device uint4* wr4 = (const device uint4*)(sw8 + (size_t)d * (H / 4) + base / 4);
+        const device half4* x4 = (const device half4*)(act + (size_t)TOPK * H + base);
+        float sx;
+        float qx = q8_dot16_u4_dev(wr4, x4, sx);
+        float t = simd_sum(float(ss8[(size_t)d * (H / GS) + g]) * qx + float(sb8[(size_t)d * (H / GS) + g]) * sx);
+        acc += float(half(t)) * wts[TOPK];
+    }
+    if (lane == 0) out[d] = half(acc);
+"""
+
+_kGQ4 = mx.fast.metal_kernel(name="moe_topk_gateup_q4_v15",
+                             input_names=["logits", "x", "w4", "s4", "b4", "sw8", "ss8", "sb8"],
+                             output_names=["act", "sel_out", "w_out"], source=_SRC_G_Q4, header=_HDR_Q6,
+                             ensure_row_contiguous=False)
+_kDQ4 = mx.fast.metal_kernel(name="moe_down_wsum_q4_pf_v15",
+                             input_names=["act", "sel", "wts", "w4", "s4", "b4", "sw8", "ss8", "sb8"],
+                             output_names=["out"], source=_SRC_D_Q4_PF, header=_HDR_Q6,
+                             ensure_row_contiguous=False)
+
+
+def supported_q4(moe) -> bool:
+    """Draft-only 1-layer MTP MoE: 4-bit g64 affine routed experts + 8-bit g64 shared + fp16/fp32 router."""
+    try:
+        sw, se = moe.switch_mlp, moe.shared_expert
+        gu, dn = sw.gate_proj, sw.down_proj
+        sgu, sdn = se.gate_up_proj, se.down_proj
+        rw = moe.router_fused.weight
+        E = int(rw.shape[0]) - 1
+        D = int(rw.shape[1])
+        k = int(moe.top_k)
+        return (
+            gu.bits == 4 and dn.bits == 4
+            and sgu.bits == 8 and sdn.bits == 8
+            and gu.group_size == 64 and dn.group_size == 64
+            and sgu.group_size == 64 and sdn.group_size == 64
+            and getattr(gu, "mode", "affine") == "affine"
+            and getattr(dn, "mode", "affine") == "affine"
+            and getattr(sgu, "mode", "affine") == "affine"
+            and getattr(sdn, "mode", "affine") == "affine"
+            and gu.scales.dtype == mx.float16 and gu.biases.dtype == mx.float16
+            and dn.scales.dtype == mx.float16 and dn.biases.dtype == mx.float16
+            and sgu.scales.dtype == mx.float16 and sgu.biases.dtype == mx.float16
+            and sdn.scales.dtype == mx.float16 and sdn.biases.dtype == mx.float16
+            and hasattr(sw, "_hidden") and sw._hidden == 512
+            and not hasattr(sw, "up_proj")
+            and int(gu.weight.shape[1]) == 2 * sw._hidden
+            and rw.dtype in (mx.float16, mx.float32)
+            and 32 <= E <= 1024 and E % 32 == 0
+            and D >= 1024 and D % 1024 == 0
+            and 1 <= k <= E
+        )
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def moe_decode_q4(moe, x: mx.array) -> mx.array:
+    """v15 S=1 decode for draft-only 4-bit g64 affine routed experts + 8-bit shared + fp16/fp32 router."""
+    sw, se = moe.switch_mlp, moe.shared_expert
+    gu, dn = sw.gate_proj, sw.down_proj
+    sgu, sdn = se.gate_up_proj, se.down_proj
+    rw = moe.router_fused.weight          # [E+1, D] fp16 (or fp32)
+    E = rw.shape[0] - 1
+    D = rw.shape[1]
+    H = sw._hidden
+    k = moe.top_k
+    xf = mx.contiguous(x.reshape(-1))
+    if rw.dtype == mx.float16:
+        (logits,) = _kR16(inputs=[xf, rw], template=[("ROWS", E + 1), ("K", D)],
+                          grid=(((E + 1 + 3) // 4) * 128, 1, 1), threadgroup=(128, 1, 1),
+                          output_shapes=[(E + 1,)], output_dtypes=[mx.float32])
+    else:
+        (logits,) = _kR(inputs=[xf, rw], template=[("ROWS", E + 1), ("K", D)],
+                        grid=(((E + 1 + 7) // 8) * 256, 1, 1), threadgroup=(256, 1, 1),
+                        output_shapes=[(E + 1,)], output_dtypes=[mx.float32])
+    act, sel, wts = _kGQ4(
+        inputs=[logits, xf, gu.weight, gu.scales, gu.biases, sgu.weight, sgu.scales, sgu.biases],
+        template=[("E", E), ("TOPK", k), ("H", H), ("K", D), ("GS", gu.group_size)],
+        grid=((k + 1) * (H // 8) * 256, 1, 1), threadgroup=(256, 1, 1),
+        output_shapes=[((k + 1) * H,), (k + 1,), (k + 1,)],
+        output_dtypes=[mx.float16, mx.int32, mx.float32])
+    (out,) = _kDQ4(
+        inputs=[act, sel, wts, dn.weight, dn.scales, dn.biases, sdn.weight, sdn.scales, sdn.biases],
+        template=[("TOPK", k), ("H", H), ("D", D), ("GS", dn.group_size)],
+        grid=((D // 2) * 64, 1, 1), threadgroup=(64, 1, 1),
+        output_shapes=[(D,)], output_dtypes=[mx.float16])
+    return out.reshape(1, 1, D)
 
 
 # ---------------- v9 Hot-Expert simdgroup_matrix + Unpack-Once 6-bit Batched MoE (2 <= S <= 64) ----------------
@@ -587,32 +943,65 @@ _SRC_RG_WORK = r"""
     for (int t = (int)sg; t < S; t += 8) {
         const device float* rrow = logits + (size_t)t * (E + 1);
         float lv[PER];
-        for (int i = 0; i < PER; ++i) lv[i] = rrow[lane * PER + i];
-        if (lane == 0) sh_wt[t] = 1.0f / (1.0f + metal::exp(-rrow[E]));
+        for (int i = 0; i < PER; ++i) {
+            float v = rrow[lane * PER + i];
+            lv[i] = isnan(v) ? -INFINITY : v;
+        }
+        if (lane == 0) {
+            float sh_l = rrow[E];
+            sh_wt[t] = isnan(sh_l) ? 0.0f : (1.0f / (1.0f + metal::exp(-sh_l)));
+        }
+        uint32_t used = 0u;
         float topv[TOPK];
         int topi[TOPK];
         for (int k = 0; k < TOPK; ++k) {
+            bool has_unused = false;
             float bv = -INFINITY;
-            int bi = (int)(lane * PER);
+            int bi = E;
             for (int i = 0; i < PER; ++i) {
-                if (lv[i] > bv) { bv = lv[i]; bi = (int)(lane * PER) + i; }
+                if (!(used & (1u << i))) {
+                    if (!has_unused || lv[i] > bv) {
+                        has_unused = true;
+                        bv = lv[i];
+                        bi = (int)(lane * PER) + i;
+                    }
+                }
             }
             float m = simd_max(bv);
-            int wi = simd_min((bv == m) ? bi : (E - 1));
+            int wi = simd_min((has_unused && bv == m) ? bi : E);
             topv[k] = m;
             topi[k] = wi;
-            if (wi >= (int)(lane * PER) && wi < (int)(lane * PER) + PER) {
-                lv[wi - (int)(lane * PER)] = -INFINITY;
-            }
+            if (wi / PER == (int)lane) used |= (1u << (wi % PER));
         }
         if (lane == 0) {
-            float mx0 = topv[0], denom = 0.0f, exps[TOPK];
-            for (int k = 0; k < TOPK; ++k) { exps[k] = metal::exp(topv[k] - mx0); denom += exps[k]; }
-            float inv = 1.0f / denom;
+            float mx0 = topv[0];
+            float ws[TOPK];
+            if (mx0 == INFINITY) {
+                int n_posinf = 0;
+                for (int k = 0; k < TOPK; ++k) if (topv[k] == INFINITY) n_posinf++;
+                float w_inf = 1.0f / float(n_posinf);
+                for (int k = 0; k < TOPK; ++k) ws[k] = (topv[k] == INFINITY) ? w_inf : 0.0f;
+            } else if (!metal::isfinite(mx0)) {
+                float u = 1.0f / float(TOPK);
+                for (int k = 0; k < TOPK; ++k) ws[k] = u;
+            } else {
+                float denom = 0.0f;
+                for (int k = 0; k < TOPK; ++k) {
+                    ws[k] = (topv[k] > -INFINITY) ? metal::exp(topv[k] - mx0) : 0.0f;
+                    denom += ws[k];
+                }
+                if (!metal::isfinite(denom) || denom <= 0.0f) {
+                    float u = 1.0f / float(TOPK);
+                    for (int k = 0; k < TOPK; ++k) ws[k] = u;
+                } else {
+                    float inv = 1.0f / denom;
+                    for (int k = 0; k < TOPK; ++k) ws[k] *= inv;
+                }
+            }
             for (int k = 0; k < TOPK; ++k) {
                 int p = t * TOPK + k;
                 tok_sel[p] = topi[k];
-                tok_w[p] = exps[k] * inv;
+                tok_w[p] = ws[k];
                 atomic_fetch_add_explicit(&ecnt[topi[k]], 1u, memory_order_relaxed);
             }
         }
@@ -774,9 +1163,9 @@ _SRC_GU_BATCH_Q6 = r"""
             cnt = min(16, S - p0);
         }
 
-        threadgroup half Xs[16 * 64];
-        threadgroup half Wg[16 * 64];
-        threadgroup half Wu[16 * 64];
+        threadgroup half Xs[16 * 72];
+        threadgroup half Wg[16 * 72];
+        threadgroup half Wu[16 * 72];
         threadgroup float OutG[16 * 16];
         threadgroup float OutU[16 * 16];
 
@@ -796,10 +1185,10 @@ _SRC_GU_BATCH_Q6 = r"""
         const device uint4* sw8_base = (const device uint4*)(sw8 + (size_t)((is_up_loader ? H : 0) + j0 + lrow) * (K / 4));
         const device half* ss8_base = ss8 + (size_t)((is_up_loader ? H : 0) + j0 + lrow) * (K / GS);
         const device half* sb8_base = sb8 + (size_t)((is_up_loader ? H : 0) + j0 + lrow) * (K / GS);
-        threadgroup half4* W_dst4 = (threadgroup half4*)((is_up_loader ? Wu : Wg) + lrow * 64 + lblk * 16);
+        threadgroup half4* W_dst4 = (threadgroup half4*)((is_up_loader ? Wu : Wg) + lrow * 72 + lblk * 16);
 
         for (int k0 = 0; k0 < K; k0 += 64) {
-            threadgroup half4* Xd = (threadgroup half4*)(Xs + x_row * 64 + x_col8 * 8);
+            threadgroup half4* Xd = (threadgroup half4*)(Xs + x_row * 72 + x_col8 * 8);
             if (tok_m >= 0) {
                 const device half4* Xp = (const device half4*)(x + (size_t)tok_m * K + k0 + x_col8 * 8);
                 Xd[0] = Xp[0]; Xd[1] = Xp[1];
@@ -810,27 +1199,27 @@ _SRC_GU_BATCH_Q6 = r"""
             if (!is_shared) {
                 int woff = ((k0 + lblk * 16) / 16) * 3;
                 uint32_t a = w6_base[woff], b = w6_base[woff + 1], c = w6_base[woff + 2];
-                half sc = s6_base[g], bi = b6_base[g];
-                W_dst4[0] = half4(half(a&63u), half((a>>6)&63u), half((a>>12)&63u), half((a>>18)&63u)) * sc + bi;
-                W_dst4[1] = half4(half((a>>24)&63u), half(((a>>30)&3u)|((b&15u)<<2)), half((b>>4)&63u), half((b>>10)&63u)) * sc + bi;
-                W_dst4[2] = half4(half((b>>16)&63u), half((b>>22)&63u), half(((b>>28)&15u)|((c&3u)<<4)), half((c>>2)&63u)) * sc + bi;
-                W_dst4[3] = half4(half((c>>8)&63u), half((c>>14)&63u), half((c>>20)&63u), half((c>>26)&63u)) * sc + bi;
+                float4 vsc = float4(float(s6_base[g])), vbi = float4(float(b6_base[g]));
+                W_dst4[0] = half4(fma(float4(float(a&63u), float((a>>6)&63u), float((a>>12)&63u), float((a>>18)&63u)), vsc, vbi));
+                W_dst4[1] = half4(fma(float4(float((a>>24)&63u), float(((a>>30)&3u)|((b&15u)<<2)), float((b>>4)&63u), float((b>>10)&63u)), vsc, vbi));
+                W_dst4[2] = half4(fma(float4(float((b>>16)&63u), float((b>>22)&63u), float(((b>>28)&15u)|((c&3u)<<4)), float((c>>2)&63u)), vsc, vbi));
+                W_dst4[3] = half4(fma(float4(float((c>>8)&63u), float((c>>14)&63u), float((c>>20)&63u), float((c>>26)&63u)), vsc, vbi));
             } else {
                 uint4 w = sw8_base[(k0 + lblk * 16) / 16];
-                half sc = ss8_base[g], bi = sb8_base[g];
-                W_dst4[0] = half4(as_type<uchar4>(w.x)) * sc + bi;
-                W_dst4[1] = half4(as_type<uchar4>(w.y)) * sc + bi;
-                W_dst4[2] = half4(as_type<uchar4>(w.z)) * sc + bi;
-                W_dst4[3] = half4(as_type<uchar4>(w.w)) * sc + bi;
+                float4 vsc = float4(float(ss8_base[g])), vbi = float4(float(sb8_base[g]));
+                W_dst4[0] = half4(fma(float4(as_type<uchar4>(w.x)), vsc, vbi));
+                W_dst4[1] = half4(fma(float4(as_type<uchar4>(w.y)), vsc, vbi));
+                W_dst4[2] = half4(fma(float4(as_type<uchar4>(w.z)), vsc, vbi));
+                W_dst4[3] = half4(fma(float4(as_type<uchar4>(w.w)), vsc, vbi));
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
 
-            const threadgroup half* W_my = (sg < 2) ? (Wg + (sg & 1) * 8 * 64) : (Wu + (sg & 1) * 8 * 64);
+            const threadgroup half* W_my = (sg < 2) ? (Wg + (sg & 1) * 8 * 72) : (Wu + (sg & 1) * 8 * 72);
             for (int kk = 0; kk < 64; kk += 8) {
                 simdgroup_matrix<half, 8, 8> A0, A1, B;
-                simdgroup_load(A0, Xs + kk, 64);
-                simdgroup_load(A1, Xs + 8 * 64 + kk, 64);
-                simdgroup_load(B, W_my + kk, 64, ulong2(0, 0), true);
+                simdgroup_load(A0, Xs + kk, 72);
+                simdgroup_load(A1, Xs + 8 * 72 + kk, 72);
+                simdgroup_load(B, W_my + kk, 72, ulong2(0, 0), true);
                 simdgroup_multiply_accumulate(C0, A0, B, C0);
                 simdgroup_multiply_accumulate(C1, A1, B, C1);
             }
@@ -982,26 +1371,61 @@ _SRC_G_Q6_SMALL_S = r"""
     if (sg == 0) {
         constexpr int PER = E / 32;
         float v[PER];
-        for (int j = 0; j < PER; j++) v[j] = lg[lane * PER + j];
+        for (int j = 0; j < PER; j++) {
+            float lv = lg[lane * PER + j];
+            v[j] = isnan(lv) ? -INFINITY : lv;
+        }
+        uint32_t used = 0u;
         float top_v[TOPK];
         int top_i[TOPK];
         for (int r = 0; r < TOPK; r++) {
-            float bv = -INFINITY; int bi = (int)(lane * PER);
+            bool has_unused = false;
+            float bv = -INFINITY;
+            int bi = E;
             for (int j = 0; j < PER; j++) {
-                if (v[j] > bv) { bv = v[j]; bi = (int)(lane * PER) + j; }
+                if (!(used & (1u << j))) {
+                    if (!has_unused || v[j] > bv) {
+                        has_unused = true;
+                        bv = v[j];
+                        bi = (int)(lane * PER) + j;
+                    }
+                }
             }
             float m = simd_max(bv);
-            int cand = (bv == m) ? bi : (E - 1);
+            int cand = (has_unused && bv == m) ? bi : E;
             int mi = simd_min(cand);
             top_v[r] = m; top_i[r] = mi;
-            if (mi / PER == (int)lane) v[mi % PER] = -INFINITY;
+            if (mi / PER == (int)lane) used |= (1u << (mi % PER));
         }
         if (lane == 0) {
-            float mx_ = top_v[0], den = 0.0f;
-            for (int r = 0; r < TOPK; r++) den += metal::exp(top_v[r] - mx_);
-            for (int r = 0; r < TOPK; r++) { sel_s[r] = top_i[r]; w_s[r] = metal::exp(top_v[r] - mx_) / den; }
+            float mx_ = top_v[0];
+            float ws[TOPK];
+            if (mx_ == INFINITY) {
+                int n_posinf = 0;
+                for (int r = 0; r < TOPK; r++) if (top_v[r] == INFINITY) n_posinf++;
+                float w_inf = 1.0f / float(n_posinf);
+                for (int r = 0; r < TOPK; r++) ws[r] = (top_v[r] == INFINITY) ? w_inf : 0.0f;
+            } else if (!metal::isfinite(mx_)) {
+                float u = 1.0f / float(TOPK);
+                for (int r = 0; r < TOPK; r++) ws[r] = u;
+            } else {
+                float den = 0.0f;
+                for (int r = 0; r < TOPK; r++) {
+                    ws[r] = (top_v[r] > -INFINITY) ? metal::exp(top_v[r] - mx_) : 0.0f;
+                    den += ws[r];
+                }
+                if (!metal::isfinite(den) || den <= 0.0f) {
+                    float u = 1.0f / float(TOPK);
+                    for (int r = 0; r < TOPK; r++) ws[r] = u;
+                } else {
+                    float inv = 1.0f / den;
+                    for (int r = 0; r < TOPK; r++) ws[r] *= inv;
+                }
+            }
+            for (int r = 0; r < TOPK; r++) { sel_s[r] = top_i[r]; w_s[r] = ws[r]; }
             sel_s[TOPK] = E;
-            w_s[TOPK] = 1.0f / (1.0f + metal::exp(-lg[E]));
+            float sh_l = lg[E];
+            w_s[TOPK] = isnan(sh_l) ? 0.0f : (1.0f / (1.0f + metal::exp(-sh_l)));
         }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -1059,8 +1483,8 @@ _SRC_D_Q6_SMALL_S = r"""
     uint sg = simdgroup_index_in_threadgroup;
     int t = (int)threadgroup_position_in_grid.y;
     int d = (int)threadgroup_position_in_grid.x * 2 + (int)sg;
-    const device int* sel_t = sel + (size_t)t * (TOPK + 1);
-    const device float* wts_t = wts + (size_t)t * (TOPK + 1);
+    auto sel_t = sel + (size_t)t * (TOPK + 1);
+    auto wts_t = wts + (size_t)t * (TOPK + 1);
     const device half* act_t = act + (size_t)t * (TOPK + 1) * H;
     float acc = 0.0f;
     constexpr int ROW_W6 = (H * 3) / 16;
@@ -1156,7 +1580,720 @@ _k_dn_batch_q6 = mx.fast.metal_kernel(
     source=_SRC_DN_BATCH_Q6,
 )
 
+# ---------------- v9 Native 8-bit Batched MoE kernels (2 <= S <= 64) ----------------
+_SRC_GU_BATCH_Q8 = r"""
+    uint tid = thread_position_in_threadgroup.x;
+    uint lane = thread_index_in_simdgroup;
+    uint sg = simdgroup_index_in_threadgroup;
+    int S = meta[0];
+    int MAX_C = meta[1];
+    int do_sh_smm = meta[3];
+    int MAX_H = meta[4];
+    constexpr int TG_PER_W = H / 4;
+    constexpr int TG_PER_H = H / 16;
+    int tgid = (int)threadgroup_position_in_grid.x;
+    int cold_tgs = MAX_C * TG_PER_W;
+    int hot_tgs = MAX_H * TG_PER_H;
+
+    if (tgid < cold_tgs) {
+        int wid = tgid / TG_PER_W;
+        int NW = u_meta[1];
+        if (wid >= NW) return;
+        int j = (tgid % TG_PER_W) * 4 + (int)sg;
+        int e = work_e[wid];
+        int p0 = work_p0[wid];
+        int cnt = work_cnt[wid];
+        size_t row_g = (size_t)e * (2 * H) + j;
+        size_t row_u = row_g + H;
+        const device uint4* wg4 = (const device uint4*)(w8 + row_g * (K / 4));
+        const device uint4* wu4 = (const device uint4*)(w8 + row_u * (K / 4));
+        const device half* sgp = s8 + row_g * (K / GS);
+        const device half* sup = s8 + row_u * (K / GS);
+        const device half* bgp = b8 + row_g * (K / GS);
+        const device half* bup = b8 + row_u * (K / GS);
+
+        int t0 = slot_tok[p0];
+        int t1 = (cnt > 1) ? slot_tok[p0 + 1] : t0;
+        int t2 = (cnt > 2) ? slot_tok[p0 + 2] : t0;
+        int t3 = (cnt > 3) ? slot_tok[p0 + 3] : t0;
+        float tg0 = 0.0f, tg1 = 0.0f, tg2 = 0.0f, tg3 = 0.0f;
+        float tu0 = 0.0f, tu1 = 0.0f, tu2 = 0.0f, tu3 = 0.0f;
+
+        if (cnt == 1) {
+            const device half4* x0_4 = (const device half4*)(x + (size_t)t0 * K);
+            for (int base = (int)lane * 16; base < K; base += 512) {
+                int g = base / GS;
+                uint4 gw = wg4[base / 16], uw = wu4[base / 16];
+                const device half4* x4 = x0_4 + base / 4;
+                float4 f0 = float4(x4[0]), f1 = float4(x4[1]), f2 = float4(x4[2]), f3 = float4(x4[3]);
+                float4 fs = f0 + f1 + f2 + f3;
+                float sx = (fs.x + fs.y) + (fs.z + fs.w);
+                float qg = dot(float4(as_type<uchar4>(gw.x)), f0) + dot(float4(as_type<uchar4>(gw.y)), f1)
+                         + dot(float4(as_type<uchar4>(gw.z)), f2) + dot(float4(as_type<uchar4>(gw.w)), f3);
+                float qu = dot(float4(as_type<uchar4>(uw.x)), f0) + dot(float4(as_type<uchar4>(uw.y)), f1)
+                         + dot(float4(as_type<uchar4>(uw.z)), f2) + dot(float4(as_type<uchar4>(uw.w)), f3);
+                tg0 += float(sgp[g]) * qg + float(bgp[g]) * sx;
+                tu0 += float(sup[g]) * qu + float(bup[g]) * sx;
+            }
+        } else {
+            for (int base = (int)lane * 16; base < K; base += 512) {
+                int g = base / GS;
+                uint4 gw = wg4[base / 16], uw = wu4[base / 16];
+                float sgv = float(sgp[g]), bgv = float(bgp[g]);
+                float suv = float(sup[g]), buv = float(bup[g]);
+                float4 gw0 = float4(as_type<uchar4>(gw.x)) * sgv + bgv;
+                float4 gw1 = float4(as_type<uchar4>(gw.y)) * sgv + bgv;
+                float4 gw2 = float4(as_type<uchar4>(gw.z)) * sgv + bgv;
+                float4 gw3 = float4(as_type<uchar4>(gw.w)) * sgv + bgv;
+                float4 uw0 = float4(as_type<uchar4>(uw.x)) * suv + buv;
+                float4 uw1 = float4(as_type<uchar4>(uw.y)) * suv + buv;
+                float4 uw2 = float4(as_type<uchar4>(uw.z)) * suv + buv;
+                float4 uw3 = float4(as_type<uchar4>(uw.w)) * suv + buv;
+                #define DO_T(TIDX, TG, TU) { \
+                    const device half4* x4 = (const device half4*)(x + (size_t)(TIDX) * K + base); \
+                    float4 f0 = float4(x4[0]), f1 = float4(x4[1]), f2 = float4(x4[2]), f3 = float4(x4[3]); \
+                    TG += dot(gw0, f0) + dot(gw1, f1) + dot(gw2, f2) + dot(gw3, f3); \
+                    TU += dot(uw0, f0) + dot(uw1, f1) + dot(uw2, f2) + dot(uw3, f3); \
+                }
+                DO_T(t0, tg0, tu0);
+                DO_T(t1, tg1, tu1);
+                if (cnt > 2) DO_T(t2, tg2, tu2);
+                if (cnt > 3) DO_T(t3, tg3, tu3);
+                #undef DO_T
+            }
+        }
+        float gvs[4] = {simd_sum(tg0), (cnt > 1) ? simd_sum(tg1) : 0.0f, (cnt > 2) ? simd_sum(tg2) : 0.0f, (cnt > 3) ? simd_sum(tg3) : 0.0f};
+        float uvs[4] = {simd_sum(tu0), (cnt > 1) ? simd_sum(tu1) : 0.0f, (cnt > 2) ? simd_sum(tu2) : 0.0f, (cnt > 3) ? simd_sum(tu3) : 0.0f};
+        if (lane == 0) {
+            for (int c = 0; c < cnt; ++c) {
+                half gh = half(gvs[c]), uh = half(uvs[c]);
+                half sgh = half(float(gh) / (1.0f + metal::exp(-float(gh))));
+                act[(size_t)(p0 + c) * H + j] = sgh * uh;
+            }
+        }
+        return;
+    }
+
+    int rem_tg = tgid - cold_tgs;
+    if (rem_tg < hot_tgs || do_sh_smm) {
+        int hid = rem_tg / TG_PER_H;
+        int j0 = (rem_tg % TG_PER_H) * 16;
+        bool is_shared = (rem_tg >= hot_tgs);
+        int e = 0, p0 = 0, cnt = 0;
+        if (!is_shared) {
+            if (hid >= u_meta[2]) return;
+            e = hot_e[hid];
+            p0 = hot_p0[hid];
+            cnt = hot_cnt[hid];
+        } else {
+            int sh_t = (rem_tg - hot_tgs) / TG_PER_H;
+            j0 = ((rem_tg - hot_tgs) % TG_PER_H) * 16;
+            p0 = sh_t * 16;
+            if (p0 >= S) return;
+            cnt = min(16, S - p0);
+        }
+
+        threadgroup half Xs[16 * 72];
+        threadgroup half Wg[16 * 72];
+        threadgroup half Wu[16 * 72];
+        threadgroup float OutG[16 * 16];
+        threadgroup float OutU[16 * 16];
+
+        simdgroup_matrix<float, 8, 8> C0(0.0f), C1(0.0f);
+        int is_up_loader = (tid >= 64) ? 1 : 0;
+        int ltid = (int)(tid & 63);
+        int lrow = ltid >> 2;
+        int lblk = ltid & 3;
+        int x_row = (int)(tid >> 3);
+        int x_col8 = (int)(tid & 7);
+        int tok_m = (x_row < cnt) ? (is_shared ? (p0 + x_row) : slot_tok[p0 + x_row]) : -1;
+
+        size_t wrow = is_shared
+            ? (size_t)((is_up_loader ? H : 0) + j0 + lrow)
+            : ((size_t)e * (2 * H) + (is_up_loader ? H : 0) + j0 + lrow);
+        const device uint4* w8_base = (const device uint4*)((is_shared ? sw8 : w8) + wrow * (K / 4));
+        const device half* s8_base = (is_shared ? ss8 : s8) + wrow * (K / GS);
+        const device half* b8_base = (is_shared ? sb8 : b8) + wrow * (K / GS);
+        threadgroup half4* W_dst4 = (threadgroup half4*)((is_up_loader ? Wu : Wg) + lrow * 72 + lblk * 16);
+
+        bool has_hi = (cnt > 8);
+        for (int k0 = 0; k0 < K; k0 += 64) {
+            if (has_hi || x_row < 8) {
+                threadgroup half4* Xd = (threadgroup half4*)(Xs + x_row * 72 + x_col8 * 8);
+                if (tok_m >= 0) {
+                    const device half4* Xp = (const device half4*)(x + (size_t)tok_m * K + k0 + x_col8 * 8);
+                    Xd[0] = Xp[0]; Xd[1] = Xp[1];
+                } else {
+                    Xd[0] = half4(0.0h); Xd[1] = half4(0.0h);
+                }
+            }
+            int g = k0 / GS;
+            uint4 w = w8_base[(k0 + lblk * 16) / 16];
+            float4 vsc = float4(float(s8_base[g])), vbi = float4(float(b8_base[g]));
+            W_dst4[0] = half4(fma(float4(as_type<uchar4>(w.x)), vsc, vbi));
+            W_dst4[1] = half4(fma(float4(as_type<uchar4>(w.y)), vsc, vbi));
+            W_dst4[2] = half4(fma(float4(as_type<uchar4>(w.z)), vsc, vbi));
+            W_dst4[3] = half4(fma(float4(as_type<uchar4>(w.w)), vsc, vbi));
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+
+            const threadgroup half* W_my = (sg < 2) ? (Wg + (sg & 1) * 8 * 72) : (Wu + (sg & 1) * 8 * 72);
+            if (has_hi) {
+                for (int kk = 0; kk < 64; kk += 8) {
+                    simdgroup_matrix<half, 8, 8> A0, A1, B;
+                    simdgroup_load(A0, Xs + kk, 72);
+                    simdgroup_load(A1, Xs + 8 * 72 + kk, 72);
+                    simdgroup_load(B, W_my + kk, 72, ulong2(0, 0), true);
+                    simdgroup_multiply_accumulate(C0, A0, B, C0);
+                    simdgroup_multiply_accumulate(C1, A1, B, C1);
+                }
+            } else {
+                for (int kk = 0; kk < 64; kk += 8) {
+                    simdgroup_matrix<half, 8, 8> A0, B;
+                    simdgroup_load(A0, Xs + kk, 72);
+                    simdgroup_load(B, W_my + kk, 72, ulong2(0, 0), true);
+                    simdgroup_multiply_accumulate(C0, A0, B, C0);
+                }
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+
+        threadgroup float* O_my = (sg < 2) ? OutG : OutU;
+        int col_off = (int)(sg & 1) * 8;
+        simdgroup_store(C0, O_my + col_off, 16);
+        if (has_hi) simdgroup_store(C1, O_my + 8 * 16 + col_off, 16);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        for (int idx = (int)tid; idx < cnt * 16; idx += 128) {
+            int m = idx >> 4;
+            int n = idx & 15;
+            half gh = half(OutG[m * 16 + n]);
+            half uh = half(OutU[m * 16 + n]);
+            half sgh = half(float(gh) / (1.0f + metal::exp(-float(gh))));
+            if (is_shared) sh_act[(size_t)(p0 + m) * H + j0 + n] = sgh * uh;
+            else act[(size_t)(p0 + m) * H + j0 + n] = sgh * uh;
+        }
+        return;
+    }
+
+    int sh_rem = rem_tg - hot_tgs;
+    int sh_ch = sh_rem / TG_PER_W;
+    int j = (sh_rem % TG_PER_W) * 4 + (int)sg;
+    int ts = sh_ch * 4;
+    if (ts >= S) return;
+    int cnt = min(4, S - ts);
+    const device uint4* wg4 = (const device uint4*)(sw8 + (size_t)j * (K / 4));
+    const device uint4* wu4 = (const device uint4*)(sw8 + (size_t)(H + j) * (K / 4));
+    const device half* sgp = ss8 + (size_t)j * (K / GS);
+    const device half* sup = ss8 + (size_t)(H + j) * (K / GS);
+    const device half* bgp = sb8 + (size_t)j * (K / GS);
+    const device half* bup = sb8 + (size_t)(H + j) * (K / GS);
+    float tg0 = 0.0f, tg1 = 0.0f, tg2 = 0.0f, tg3 = 0.0f;
+    float tu0 = 0.0f, tu1 = 0.0f, tu2 = 0.0f, tu3 = 0.0f;
+    for (int base = (int)lane * 16; base < K; base += 512) {
+        int g = base / GS;
+        uint4 gw = wg4[base / 16], uw = wu4[base / 16];
+        float sgv = float(sgp[g]), bgv = float(bgp[g]);
+        float suv = float(sup[g]), buv = float(bup[g]);
+        float4 gw0 = float4(as_type<uchar4>(gw.x)) * sgv + bgv;
+        float4 gw1 = float4(as_type<uchar4>(gw.y)) * sgv + bgv;
+        float4 gw2 = float4(as_type<uchar4>(gw.z)) * sgv + bgv;
+        float4 gw3 = float4(as_type<uchar4>(gw.w)) * sgv + bgv;
+        float4 uw0 = float4(as_type<uchar4>(uw.x)) * suv + buv;
+        float4 uw1 = float4(as_type<uchar4>(uw.y)) * suv + buv;
+        float4 uw2 = float4(as_type<uchar4>(uw.z)) * suv + buv;
+        float4 uw3 = float4(as_type<uchar4>(uw.w)) * suv + buv;
+        #define DO_SH(TIDX, TG, TU) { \
+            const device half4* x4 = (const device half4*)(x + (size_t)(TIDX) * K + base); \
+            float4 f0 = float4(x4[0]), f1 = float4(x4[1]), f2 = float4(x4[2]), f3 = float4(x4[3]); \
+            TG += dot(gw0, f0) + dot(gw1, f1) + dot(gw2, f2) + dot(gw3, f3); \
+            TU += dot(uw0, f0) + dot(uw1, f1) + dot(uw2, f2) + dot(uw3, f3); \
+        }
+        DO_SH(ts, tg0, tu0);
+        if (cnt > 1) DO_SH(ts + 1, tg1, tu1);
+        if (cnt > 2) DO_SH(ts + 2, tg2, tu2);
+        if (cnt > 3) DO_SH(ts + 3, tg3, tu3);
+        #undef DO_SH
+    }
+    float gvs[4] = {simd_sum(tg0), (cnt > 1) ? simd_sum(tg1) : 0.0f, (cnt > 2) ? simd_sum(tg2) : 0.0f, (cnt > 3) ? simd_sum(tg3) : 0.0f};
+    float uvs[4] = {simd_sum(tu0), (cnt > 1) ? simd_sum(tu1) : 0.0f, (cnt > 2) ? simd_sum(tu2) : 0.0f, (cnt > 3) ? simd_sum(tu3) : 0.0f};
+    if (lane == 0) {
+        for (int c = 0; c < cnt; ++c) {
+            half gh = half(gvs[c]), uh = half(uvs[c]);
+            half sgh = half(float(gh) / (1.0f + metal::exp(-float(gh))));
+            sh_act[(size_t)(ts + c) * H + j] = sgh * uh;
+        }
+    }
+"""
+
+# v14 2-row/SG x 2-slot outer-product unpack-once 8-bit batched down_proj (4 rows/TG -> 512 TGs):
+# Halves act/sh_act L2/SLC reads & hides slot load latency with low-reg half4 pair prefetch and
+# 1-expert + shared lookahead prefetch; exact float4 weights (<= 9.8e-4 parity, 1.15-1.32x faster at S=32..64).
+_SRC_DN_BATCH_Q8 = r"""
+    uint lane = thread_index_in_simdgroup;
+    uint sg = simdgroup_index_in_threadgroup;
+    int S = meta[0];
+    int d0 = ((int)threadgroup_position_in_grid.x * 2 + (int)sg) * 2;
+    int d1 = d0 + 1;
+    int U = u_meta[0];
+    int base = (int)lane * 16;
+    int g = base / GS;
+
+    threadgroup float out_acc[4][64];
+    for (int t = (int)lane; t < S; t += 32) {
+        out_acc[sg * 2 + 0][t] = 0.0f;
+        out_acc[sg * 2 + 1][t] = 0.0f;
+    }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+
+    uint4 wa, wb;
+    float sca, bia, scb, bib;
+    if (U > 0) {
+        int e0 = uniq_e[0];
+        size_t r0 = (size_t)e0 * D + d0;
+        size_t r1 = r0 + 1;
+        wa = *(const device uint4*)(w8 + r0 * (H / 4) + base / 4);
+        wb = *(const device uint4*)(w8 + r1 * (H / 4) + base / 4);
+        sca = float(s8[r0 * (H / GS) + g]); bia = float(b8[r0 * (H / GS) + g]);
+        scb = float(s8[r1 * (H / GS) + g]); bib = float(b8[r1 * (H / GS) + g]);
+
+        for (int u = 0; u < U; ++u) {
+            uint4 nwa, nwb;
+            float nsca, nbia, nscb, nbib;
+            if (u + 1 < U) {
+                int en = uniq_e[u + 1];
+                size_t rn0 = (size_t)en * D + d0;
+                size_t rn1 = rn0 + 1;
+                nwa = *(const device uint4*)(w8 + rn0 * (H / 4) + base / 4);
+                nwb = *(const device uint4*)(w8 + rn1 * (H / 4) + base / 4);
+                nsca = float(s8[rn0 * (H / GS) + g]); nbia = float(b8[rn0 * (H / GS) + g]);
+                nscb = float(s8[rn1 * (H / GS) + g]); nbib = float(b8[rn1 * (H / GS) + g]);
+            } else {
+                nwa = *(const device uint4*)(sw8 + (size_t)d0 * (H / 4) + base / 4);
+                nwb = *(const device uint4*)(sw8 + (size_t)d1 * (H / 4) + base / 4);
+                nsca = float(ss8[(size_t)d0 * (H / GS) + g]); nbia = float(sb8[(size_t)d0 * (H / GS) + g]);
+                nscb = float(ss8[(size_t)d1 * (H / GS) + g]); nbib = float(sb8[(size_t)d1 * (H / GS) + g]);
+            }
+            float4 wa0 = float4(as_type<uchar4>(wa.x)) * sca + bia;
+            float4 wa1 = float4(as_type<uchar4>(wa.y)) * sca + bia;
+            float4 wa2 = float4(as_type<uchar4>(wa.z)) * sca + bia;
+            float4 wa3 = float4(as_type<uchar4>(wa.w)) * sca + bia;
+            float4 wb0 = float4(as_type<uchar4>(wb.x)) * scb + bib;
+            float4 wb1 = float4(as_type<uchar4>(wb.y)) * scb + bib;
+            float4 wb2 = float4(as_type<uchar4>(wb.z)) * scb + bib;
+            float4 wb3 = float4(as_type<uchar4>(wb.w)) * scb + bib;
+
+            int p0 = u_off[u], p1 = u_off[u + 1];
+            int p = p0;
+            for (; p + 1 < p1; p += 2) {
+                const device half4* a0 = (const device half4*)(act + (size_t)p * H + base);
+                const device half4* a1 = (const device half4*)(act + (size_t)(p + 1) * H + base);
+                half4 h00 = a0[0], h01 = a0[1], h02 = a0[2], h03 = a0[3];
+                half4 h10 = a1[0], h11 = a1[1], h12 = a1[2], h13 = a1[3];
+                float4 qa0 = fma(wa3, float4(h03), fma(wa2, float4(h02), fma(wa1, float4(h01), wa0 * float4(h00))));
+                float4 qb0 = fma(wb3, float4(h03), fma(wb2, float4(h02), fma(wb1, float4(h01), wb0 * float4(h00))));
+                float ta0 = simd_sum((qa0.x + qa0.y) + (qa0.z + qa0.w));
+                float tb0 = simd_sum((qb0.x + qb0.y) + (qb0.z + qb0.w));
+                float4 qa1 = fma(wa3, float4(h13), fma(wa2, float4(h12), fma(wa1, float4(h11), wa0 * float4(h10))));
+                float4 qb1 = fma(wb3, float4(h13), fma(wb2, float4(h12), fma(wb1, float4(h11), wb0 * float4(h10))));
+                float ta1 = simd_sum((qa1.x + qa1.y) + (qa1.z + qa1.w));
+                float tb1 = simd_sum((qb1.x + qb1.y) + (qb1.z + qb1.w));
+                if (lane == 0u) {
+                    int tk0 = slot_tok[p], tk1 = slot_tok[p + 1];
+                    float wt0 = slot_wt[p], wt1 = slot_wt[p + 1];
+                    out_acc[sg * 2 + 0][tk0] += float(half(ta0)) * wt0;
+                    out_acc[sg * 2 + 1][tk0] += float(half(tb0)) * wt0;
+                    out_acc[sg * 2 + 0][tk1] += float(half(ta1)) * wt1;
+                    out_acc[sg * 2 + 1][tk1] += float(half(tb1)) * wt1;
+                }
+            }
+            if (p < p1) {
+                const device half4* a0 = (const device half4*)(act + (size_t)p * H + base);
+                float4 f0 = float4(a0[0]), f1 = float4(a0[1]), f2 = float4(a0[2]), f3 = float4(a0[3]);
+                float4 qa = fma(wa3, f3, fma(wa2, f2, fma(wa1, f1, wa0 * f0)));
+                float4 qb = fma(wb3, f3, fma(wb2, f2, fma(wb1, f1, wb0 * f0)));
+                float ta = simd_sum((qa.x + qa.y) + (qa.z + qa.w));
+                float tb = simd_sum((qb.x + qb.y) + (qb.z + qb.w));
+                if (lane == 0u) {
+                    int tk = slot_tok[p]; float wt = slot_wt[p];
+                    out_acc[sg * 2 + 0][tk] += float(half(ta)) * wt;
+                    out_acc[sg * 2 + 1][tk] += float(half(tb)) * wt;
+                }
+            }
+            wa = nwa; wb = nwb; sca = nsca; bia = nbia; scb = nscb; bib = nbib;
+        }
+    } else {
+        wa = *(const device uint4*)(sw8 + (size_t)d0 * (H / 4) + base / 4);
+        wb = *(const device uint4*)(sw8 + (size_t)d1 * (H / 4) + base / 4);
+        sca = float(ss8[(size_t)d0 * (H / GS) + g]); bia = float(sb8[(size_t)d0 * (H / GS) + g]);
+        scb = float(ss8[(size_t)d1 * (H / GS) + g]); bib = float(sb8[(size_t)d1 * (H / GS) + g]);
+    }
+    {
+        float4 wa0 = float4(as_type<uchar4>(wa.x)) * sca + bia;
+        float4 wa1 = float4(as_type<uchar4>(wa.y)) * sca + bia;
+        float4 wa2 = float4(as_type<uchar4>(wa.z)) * sca + bia;
+        float4 wa3 = float4(as_type<uchar4>(wa.w)) * sca + bia;
+        float4 wb0 = float4(as_type<uchar4>(wb.x)) * scb + bib;
+        float4 wb1 = float4(as_type<uchar4>(wb.y)) * scb + bib;
+        float4 wb2 = float4(as_type<uchar4>(wb.z)) * scb + bib;
+        float4 wb3 = float4(as_type<uchar4>(wb.w)) * scb + bib;
+        int tok = 0;
+        for (; tok + 1 < S; tok += 2) {
+            const device half4* a0 = (const device half4*)(sh_act + (size_t)tok * H + base);
+            const device half4* a1 = (const device half4*)(sh_act + (size_t)(tok + 1) * H + base);
+            half4 h00 = a0[0], h01 = a0[1], h02 = a0[2], h03 = a0[3];
+            half4 h10 = a1[0], h11 = a1[1], h12 = a1[2], h13 = a1[3];
+            float4 qa0 = fma(wa3, float4(h03), fma(wa2, float4(h02), fma(wa1, float4(h01), wa0 * float4(h00))));
+            float4 qb0 = fma(wb3, float4(h03), fma(wb2, float4(h02), fma(wb1, float4(h01), wb0 * float4(h00))));
+            float ta0 = simd_sum((qa0.x + qa0.y) + (qa0.z + qa0.w));
+            float tb0 = simd_sum((qb0.x + qb0.y) + (qb0.z + qb0.w));
+            float4 qa1 = fma(wa3, float4(h13), fma(wa2, float4(h12), fma(wa1, float4(h11), wa0 * float4(h10))));
+            float4 qb1 = fma(wb3, float4(h13), fma(wb2, float4(h12), fma(wb1, float4(h11), wb0 * float4(h10))));
+            float ta1 = simd_sum((qa1.x + qa1.y) + (qa1.z + qa1.w));
+            float tb1 = simd_sum((qb1.x + qb1.y) + (qb1.z + qb1.w));
+            if (lane == 0u) {
+                float w0 = sh_wt[tok], w1 = sh_wt[tok + 1];
+                out_acc[sg * 2 + 0][tok]     += float(half(ta0)) * w0;
+                out_acc[sg * 2 + 1][tok]     += float(half(tb0)) * w0;
+                out_acc[sg * 2 + 0][tok + 1] += float(half(ta1)) * w1;
+                out_acc[sg * 2 + 1][tok + 1] += float(half(tb1)) * w1;
+            }
+        }
+        if (tok < S) {
+            const device half4* a0 = (const device half4*)(sh_act + (size_t)tok * H + base);
+            float4 f0 = float4(a0[0]), f1 = float4(a0[1]), f2 = float4(a0[2]), f3 = float4(a0[3]);
+            float4 qa = fma(wa3, f3, fma(wa2, f2, fma(wa1, f1, wa0 * f0)));
+            float4 qb = fma(wb3, f3, fma(wb2, f2, fma(wb1, f1, wb0 * f0)));
+            float ta = simd_sum((qa.x + qa.y) + (qa.z + qa.w));
+            float tb = simd_sum((qb.x + qb.y) + (qb.z + qb.w));
+            if (lane == 0u) {
+                float wt = sh_wt[tok];
+                out_acc[sg * 2 + 0][tok] += float(half(ta)) * wt;
+                out_acc[sg * 2 + 1][tok] += float(half(tb)) * wt;
+            }
+        }
+    }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    for (int t = (int)lane; t < S; t += 32) {
+        out[(size_t)t * D + d0] = half(out_acc[sg * 2 + 0][t]);
+        out[(size_t)t * D + d1] = half(out_acc[sg * 2 + 1][t]);
+    }
+"""
+
+_SRC_G_Q8_SMALL_S = r"""
+    uint lane = thread_index_in_simdgroup;
+    uint sg = simdgroup_index_in_threadgroup;
+    int t = (int)threadgroup_position_in_grid.y;
+    const device float* lg = logits + (size_t)t * (E + 1);
+    const device half* xt = x + (size_t)t * K;
+    threadgroup int sel_s[TOPK + 1];
+    threadgroup float w_s[TOPK + 1];
+    if (sg == 0) {
+        constexpr int PER = E / 32;
+        float v[PER];
+        for (int j = 0; j < PER; j++) {
+            float lv = lg[lane * PER + j];
+            v[j] = isnan(lv) ? -INFINITY : lv;
+        }
+        uint32_t used = 0u;
+        float top_v[TOPK];
+        int top_i[TOPK];
+        for (int r = 0; r < TOPK; r++) {
+            bool has_unused = false;
+            float bv = -INFINITY;
+            int bi = E;
+            for (int j = 0; j < PER; j++) {
+                if (!(used & (1u << j))) {
+                    if (!has_unused || v[j] > bv) {
+                        has_unused = true;
+                        bv = v[j];
+                        bi = (int)(lane * PER) + j;
+                    }
+                }
+            }
+            float m = simd_max(bv);
+            int cand = (has_unused && bv == m) ? bi : E;
+            int mi = simd_min(cand);
+            top_v[r] = m; top_i[r] = mi;
+            if (mi / PER == (int)lane) used |= (1u << (mi % PER));
+        }
+        if (lane == 0) {
+            float mx_ = top_v[0];
+            float ws[TOPK];
+            if (mx_ == INFINITY) {
+                int n_posinf = 0;
+                for (int r = 0; r < TOPK; r++) if (top_v[r] == INFINITY) n_posinf++;
+                float w_inf = 1.0f / float(n_posinf);
+                for (int r = 0; r < TOPK; r++) ws[r] = (top_v[r] == INFINITY) ? w_inf : 0.0f;
+            } else if (!metal::isfinite(mx_)) {
+                float u = 1.0f / float(TOPK);
+                for (int r = 0; r < TOPK; r++) ws[r] = u;
+            } else {
+                float den = 0.0f;
+                for (int r = 0; r < TOPK; r++) {
+                    ws[r] = (top_v[r] > -INFINITY) ? metal::exp(top_v[r] - mx_) : 0.0f;
+                    den += ws[r];
+                }
+                if (!metal::isfinite(den) || den <= 0.0f) {
+                    float u = 1.0f / float(TOPK);
+                    for (int r = 0; r < TOPK; r++) ws[r] = u;
+                } else {
+                    float inv = 1.0f / den;
+                    for (int r = 0; r < TOPK; r++) ws[r] *= inv;
+                }
+            }
+            for (int r = 0; r < TOPK; r++) { sel_s[r] = top_i[r]; w_s[r] = ws[r]; }
+            sel_s[TOPK] = E;
+            float sh_l = lg[E];
+            w_s[TOPK] = isnan(sh_l) ? 0.0f : (1.0f / (1.0f + metal::exp(-sh_l)));
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (threadgroup_position_in_grid.x == 0 && sg == 0 && lane <= TOPK) {
+        sel_out[(size_t)t * (TOPK + 1) + lane] = sel_s[lane];
+        w_out[(size_t)t * (TOPK + 1) + lane] = w_s[lane];
+    }
+    constexpr int TG_PER_SLOT = H / 8;
+    int slot = (int)threadgroup_position_in_grid.x / TG_PER_SLOT;
+    int j = ((int)threadgroup_position_in_grid.x % TG_PER_SLOT) * 8 + (int)sg;
+    float tg = 0.0f, tu = 0.0f;
+    const device half4* x4 = (const device half4*)xt;
+    const device uint4* wg4;
+    const device uint4* wu4;
+    const device half* sgp;
+    const device half* sup;
+    const device half* bgp;
+    const device half* bup;
+    if (slot < TOPK) {
+        int e = sel_s[slot];
+        size_t row_g = (size_t)e * (2 * H) + j;
+        size_t row_u = row_g + H;
+        wg4 = (const device uint4*)(w8 + row_g * (K / 4));
+        wu4 = (const device uint4*)(w8 + row_u * (K / 4));
+        sgp = s8 + row_g * (K / GS);
+        sup = s8 + row_u * (K / GS);
+        bgp = b8 + row_g * (K / GS);
+        bup = b8 + row_u * (K / GS);
+    } else {
+        size_t row_g = (size_t)j;
+        size_t row_u = (size_t)(H + j);
+        wg4 = (const device uint4*)(sw8 + row_g * (K / 4));
+        wu4 = (const device uint4*)(sw8 + row_u * (K / 4));
+        sgp = ss8 + row_g * (K / GS);
+        sup = ss8 + row_u * (K / GS);
+        bgp = sb8 + row_g * (K / GS);
+        bup = sb8 + row_u * (K / GS);
+    }
+    for (int base = (int)lane * 16; base < K; base += 512) {
+        int g = base / GS;
+        float qg, qu, sx;
+        q8_dot16_dual(wg4 + base / 16, wu4 + base / 16, x4 + base / 4, qg, qu, sx);
+        tg += float(sgp[g]) * qg + float(bgp[g]) * sx;
+        tu += float(sup[g]) * qu + float(bup[g]) * sx;
+    }
+    tg = simd_sum(tg); tu = simd_sum(tu);
+    if (lane == 0) {
+        half gh = half(tg), uh = half(tu);
+        half sgh = half(float(gh) / (1.0f + metal::exp(-float(gh))));
+        act[((size_t)t * (TOPK + 1) + slot) * H + j] = sgh * uh;
+    }
+"""
+
+_SRC_D_Q8_SMALL_S = r"""
+    uint lane = thread_index_in_simdgroup;
+    uint sg = simdgroup_index_in_threadgroup;
+    int t = (int)threadgroup_position_in_grid.y;
+    int d = (int)threadgroup_position_in_grid.x * 2 + (int)sg;
+    auto sel_t = sel + (size_t)t * (TOPK + 1);
+    auto wts_t = wts + (size_t)t * (TOPK + 1);
+    const device half* act_t = act + (size_t)t * (TOPK + 1) * H;
+    float acc = 0.0f;
+    int base = (int)lane * 16;
+    int g = base / GS;
+    int e0 = sel_t[0];
+    size_t row0 = (size_t)e0 * D + d;
+    uint4 w = *(const device uint4*)(w8 + row0 * (H / 4) + base / 4);
+    half sc = s8[row0 * (H / GS) + g];
+    half bi = b8[row0 * (H / GS) + g];
+    for (int s = 0; s < TOPK; ++s) {
+        uint4 nw;
+        half nsc, nbi;
+        if (s + 1 < TOPK) {
+            int en = sel_t[s + 1];
+            size_t rown = (size_t)en * D + d;
+            nw = *(const device uint4*)(w8 + rown * (H / 4) + base / 4);
+            nsc = s8[rown * (H / GS) + g];
+            nbi = b8[rown * (H / GS) + g];
+        } else {
+            nw = *(const device uint4*)(sw8 + (size_t)d * (H / 4) + base / 4);
+            nsc = ss8[(size_t)d * (H / GS) + g];
+            nbi = sb8[(size_t)d * (H / GS) + g];
+        }
+        const device half4* x4 = (const device half4*)(act_t + (size_t)s * H + base);
+        float4 f0 = float4(x4[0]), f1 = float4(x4[1]), f2 = float4(x4[2]), f3 = float4(x4[3]);
+        float4 fs = f0 + f1 + f2 + f3;
+        float sx = fs.x + fs.y + fs.z + fs.w;
+        float qx = dot(float4(as_type<uchar4>(w.x)), f0)
+                 + dot(float4(as_type<uchar4>(w.y)), f1)
+                 + dot(float4(as_type<uchar4>(w.z)), f2)
+                 + dot(float4(as_type<uchar4>(w.w)), f3);
+        float t_ = simd_sum(float(sc) * qx + float(bi) * sx);
+        acc += float(half(t_)) * wts_t[s];
+        w = nw; sc = nsc; bi = nbi;
+    }
+    {
+        const device half4* x4 = (const device half4*)(act_t + (size_t)TOPK * H + base);
+        float4 f0 = float4(x4[0]), f1 = float4(x4[1]), f2 = float4(x4[2]), f3 = float4(x4[3]);
+        float4 fs = f0 + f1 + f2 + f3;
+        float sx = fs.x + fs.y + fs.z + fs.w;
+        float qx = dot(float4(as_type<uchar4>(w.x)), f0)
+                 + dot(float4(as_type<uchar4>(w.y)), f1)
+                 + dot(float4(as_type<uchar4>(w.z)), f2)
+                 + dot(float4(as_type<uchar4>(w.w)), f3);
+        float t_ = simd_sum(float(sc) * qx + float(bi) * sx);
+        acc += float(half(t_)) * wts_t[TOPK];
+    }
+    if (lane == 0) out[(size_t)t * D + d] = half(acc);
+"""
+
+_SRC_G_Q4_SMALL_S = _SRC_G_Q6_SMALL_S.split("    constexpr int TG_PER_SLOT")[0] + r"""
+    constexpr int TG_PER_SLOT = H / 8;
+    int slot = (int)threadgroup_position_in_grid.x / TG_PER_SLOT;
+    int j = ((int)threadgroup_position_in_grid.x % TG_PER_SLOT) * 8 + (int)sg;
+    float tg = 0.0f, tu = 0.0f;
+    const device half4* x4 = (const device half4*)xt;
+    if (slot < TOPK) {
+        int e = sel_s[slot];
+        size_t row_g = (size_t)e * (2 * H) + j;
+        size_t row_u = row_g + H;
+        const device uint4* wg4 = (const device uint4*)(w4 + row_g * (K / 8));
+        const device uint4* wu4 = (const device uint4*)(w4 + row_u * (K / 8));
+        const device half* sgp = s4 + row_g * (K / GS);
+        const device half* sup = s4 + row_u * (K / GS);
+        const device half* bgp = b4 + row_g * (K / GS);
+        const device half* bup = b4 + row_u * (K / GS);
+        for (int base = (int)lane * 32; base < K; base += 1024) {
+            int g = base / GS;
+            float qg, qu, sx;
+            q4_dot32_dual(wg4 + base / 32, wu4 + base / 32, x4 + base / 4, qg, qu, sx);
+            tg += float(sgp[g]) * qg + float(bgp[g]) * sx;
+            tu += float(sup[g]) * qu + float(bup[g]) * sx;
+        }
+    } else {
+        size_t row_g = (size_t)j;
+        size_t row_u = (size_t)(H + j);
+        const device uint4* wg4 = (const device uint4*)(sw8 + row_g * (K / 4));
+        const device uint4* wu4 = (const device uint4*)(sw8 + row_u * (K / 4));
+        const device half* sgp = ss8 + row_g * (K / GS);
+        const device half* sup = ss8 + row_u * (K / GS);
+        const device half* bgp = sb8 + row_g * (K / GS);
+        const device half* bup = sb8 + row_u * (K / GS);
+        for (int base = (int)lane * 16; base < K; base += 512) {
+            int g = base / GS;
+            float qg, qu, sx;
+            q8_dot16_dual(wg4 + base / 16, wu4 + base / 16, x4 + base / 4, qg, qu, sx);
+            tg += float(sgp[g]) * qg + float(bgp[g]) * sx;
+            tu += float(sup[g]) * qu + float(bup[g]) * sx;
+        }
+    }
+    tg = simd_sum(tg); tu = simd_sum(tu);
+    if (lane == 0) {
+        half gh = half(tg), uh = half(tu);
+        half sgh = half(float(gh) / (1.0f + metal::exp(-float(gh))));
+        act[((size_t)t * (TOPK + 1) + slot) * H + j] = sgh * uh;
+    }
+"""
+
+_SRC_D_Q4_SMALL_S = r"""
+    uint lane = thread_index_in_simdgroup;
+    uint sg = simdgroup_index_in_threadgroup;
+    int t = (int)threadgroup_position_in_grid.y;
+    int d = (int)threadgroup_position_in_grid.x * 2 + (int)sg;
+    auto sel_t = sel + (size_t)t * (TOPK + 1);
+    auto wts_t = wts + (size_t)t * (TOPK + 1);
+    const device half* act_t = act + (size_t)t * (TOPK + 1) * H;
+    float acc = 0.0f;
+    int base = (int)lane * 16;
+    int g = base / GS;
+    int e0 = sel_t[0];
+    size_t row0 = (size_t)e0 * D + d;
+    uint2 w = *(const device uint2*)(w4 + row0 * (H / 8) + base / 8);
+    half sc = s4[row0 * (H / GS) + g];
+    half bi = b4[row0 * (H / GS) + g];
+    for (int s = 0; s < TOPK; ++s) {
+        uint2 nw = uint2(0u);
+        half nsc = 0, nbi = 0;
+        if (s + 1 < TOPK) {
+            int en = sel_t[s + 1];
+            size_t rown = (size_t)en * D + d;
+            nw = *(const device uint2*)(w4 + rown * (H / 8) + base / 8);
+            nsc = s4[rown * (H / GS) + g];
+            nbi = b4[rown * (H / GS) + g];
+        }
+        const device half4* x4 = (const device half4*)(act_t + (size_t)s * H + base);
+        float4 f0 = float4(x4[0]), f1 = float4(x4[1]), f2 = float4(x4[2]), f3 = float4(x4[3]);
+        float4 fs = f0 + f1 + f2 + f3;
+        float sx = (fs.x + fs.y) + (fs.z + fs.w);
+        float qx = q4_dot8_f4(w.x, f0, f1) + q4_dot8_f4(w.y, f2, f3);
+        float t_ = simd_sum(float(sc) * qx + float(bi) * sx);
+        acc += float(half(t_)) * wts_t[s];
+        w = nw; sc = nsc; bi = nbi;
+    }
+    {
+        const device uint4* wr4 = (const device uint4*)(sw8 + (size_t)d * (H / 4) + base / 4);
+        const device half4* x4 = (const device half4*)(act_t + (size_t)TOPK * H + base);
+        float sx;
+        float qx = q8_dot16_u4_dev(wr4, x4, sx);
+        float t_ = simd_sum(float(ss8[(size_t)d * (H / GS) + g]) * qx + float(sb8[(size_t)d * (H / GS) + g]) * sx);
+        acc += float(half(t_)) * wts_t[TOPK];
+    }
+    if (lane == 0) out[(size_t)t * D + d] = half(acc);
+"""
+
+_k_g_q4_small_s = mx.fast.metal_kernel(
+    name="moe_g_q4_small_s_v15",
+    input_names=["logits", "x", "w4", "s4", "b4", "sw8", "ss8", "sb8"],
+    output_names=["act", "sel_out", "w_out"],
+    source=_SRC_G_Q4_SMALL_S,
+    header=_HDR_Q6,
+)
+_k_d_q4_small_s = mx.fast.metal_kernel(
+    name="moe_d_q4_small_s_v15",
+    input_names=["act", "sel", "wts", "w4", "s4", "b4", "sw8", "ss8", "sb8"],
+    output_names=["out"],
+    source=_SRC_D_Q4_SMALL_S,
+    header=_HDR_Q6,
+)
+_k_g_q8_small_s = mx.fast.metal_kernel(
+    name="moe_g_q8_small_s_v9",
+    input_names=["logits", "x", "w8", "s8", "b8", "sw8", "ss8", "sb8"],
+    output_names=["act", "sel_out", "w_out"],
+    source=_SRC_G_Q8_SMALL_S,
+    header=_HDR_Q6,
+)
+_k_d_q8_small_s = mx.fast.metal_kernel(
+    name="moe_d_q8_small_s_v9",
+    input_names=["act", "sel", "wts", "w8", "s8", "b8", "sw8", "ss8", "sb8"],
+    output_names=["out"],
+    source=_SRC_D_Q8_SMALL_S,
+    header=_HDR_Q6,
+)
+_k_gu_batch_q8 = mx.fast.metal_kernel(
+    name="moe_gu_batch_q8_v15",
+    input_names=["x", "work_e", "work_p0", "work_cnt", "hot_e", "hot_p0", "hot_cnt",
+                 "slot_tok", "u_meta", "meta", "w8", "s8", "b8", "sw8", "ss8", "sb8"],
+    output_names=["act", "sh_act"],
+    source=_SRC_GU_BATCH_Q8,
+)
+_k_dn_batch_q8 = mx.fast.metal_kernel(
+    name="moe_dn_batch_q8_v14",
+    input_names=["act", "sh_act", "uniq_e", "u_off", "slot_tok", "slot_wt", "sh_wt", "u_meta", "meta",
+                 "w8", "s8", "b8", "sw8", "ss8", "sb8"],
+    output_names=["out"],
+    source=_SRC_DN_BATCH_Q8,
+)
+
 _BATCH_META_CACHE: dict[tuple[int, int, int, int, int], mx.array] = {}
+_BATCH_META_CACHE_MAX = 256
 
 
 def _batch_meta(S: int, max_c: int, hot_min: int, do_sh_smm: int, max_h: int) -> mx.array:
@@ -1165,12 +2302,20 @@ def _batch_meta(S: int, max_c: int, hot_min: int, do_sh_smm: int, max_h: int) ->
     if m is None:
         m = mx.array(key, mx.int32)
         mx.eval(m)
+        if len(_BATCH_META_CACHE) >= _BATCH_META_CACHE_MAX:
+            _BATCH_META_CACHE.pop(next(iter(_BATCH_META_CACHE)))
         _BATCH_META_CACHE[key] = m
     return m
 
 
 def supported_batch_q6(moe, S: int) -> bool:
-    if not (2 <= S <= 64) or not supported_q6(moe):
+    if supported_q6(moe):
+        if not (2 <= S <= 64):
+            return False
+    elif supported_q4(moe):
+        if not (2 <= S <= 8):
+            return False
+    else:
         return False
     rw = moe.router_fused.weight
     E = rw.shape[0] - 1
@@ -1180,18 +2325,26 @@ def supported_batch_q6(moe, S: int) -> bool:
 
 
 def moe_batch_q6(moe, x: mx.array) -> mx.array:
-    """v9 hot-expert simdgroup_matrix (S >= 48) + unpack-once 6-bit batched MoE for B = 1, 2 <= S <= 64, fp16."""
+    """v15 hot-expert simdgroup_matrix + unpack-once 6-bit/8-bit (2 <= S <= 64) and 4-bit draft (2 <= S <= 8) batched MoE."""
     S, D = x.shape[1], x.shape[2]
     sw, se = moe.switch_mlp, moe.shared_expert
     gu, dn = sw.gate_proj, sw.down_proj
+    if gu.bits == 4 and S > 8:
+        raise ValueError(f"4-bit moe_batch_q6 supports 2 <= S <= 8 only (got S={S})")
     sgu, sdn = se.gate_up_proj, se.down_proj
     rw = moe.router_fused.weight
     E, H, k = rw.shape[0] - 1, sw._hidden, moe.top_k
     max_u = min(E, S * k)
-    hot_min = 8 if S >= 48 else 0
+    if gu.bits == 8:
+        # Cold-DRAM proven v15 policy for Pure 8-bit: S<=8 small_s, 9..15 c1-fast scalar,
+        # S>=16 half-tile SMM (hot_min=6, do_sh_smm=1) + c1-fast cold path.
+        hot_min = 6 if S >= 16 else 0
+        do_sh_smm = 1 if S >= 16 else 0
+    else:
+        hot_min = 8 if S >= 48 else 0
+        do_sh_smm = 1 if hot_min > 0 else 0
     max_c = min(S * k, E + (S * k) // 4) if hot_min > 0 else S * k
     max_h = (S * k) // hot_min if hot_min > 0 else 0
-    do_sh_smm = 1 if hot_min > 0 else 0
     x2 = x.reshape(S, D)
     meta = _batch_meta(S, max_c, hot_min, do_sh_smm, max_h)
     if rw.dtype == mx.float16:
@@ -1208,7 +2361,9 @@ def moe_batch_q6(moe, x: mx.array) -> mx.array:
     if S <= 8:
         # 3-dispatch token-parallel path (S <= 8): eliminates _k_rg_work dispatch barrier while
         # M2 Ultra's 96 MB SLC serves repeated routed/shared experts at full L3/SLC speed.
-        act, sel, wts = _k_g_q6_small_s(
+        kg_s = _k_g_q8_small_s if gu.bits == 8 else (_k_g_q4_small_s if gu.bits == 4 else _k_g_q6_small_s)
+        kd_s = _k_d_q8_small_s if dn.bits == 8 else (_k_d_q4_small_s if dn.bits == 4 else _k_d_q6_small_s)
+        act, sel, wts = kg_s(
             inputs=[logits, x2, gu.weight, gu.scales, gu.biases, sgu.weight, sgu.scales, sgu.biases],
             template=[("E", E), ("TOPK", k), ("H", H), ("K", D), ("GS", gu.group_size)],
             grid=((k + 1) * (H // 8) * 256, S, 1),
@@ -1216,7 +2371,7 @@ def moe_batch_q6(moe, x: mx.array) -> mx.array:
             output_shapes=[(S * (k + 1) * H,), (S * (k + 1),), (S * (k + 1),)],
             output_dtypes=[mx.float16, mx.int32, mx.float32],
         )
-        (out,) = _k_d_q6_small_s(
+        (out,) = kd_s(
             inputs=[act, sel, wts, dn.weight, dn.scales, dn.biases, sdn.weight, sdn.scales, sdn.biases],
             template=[("TOPK", k), ("H", H), ("D", D), ("GS", dn.group_size)],
             grid=((D // 2) * 64, S, 1),
@@ -1236,7 +2391,9 @@ def moe_batch_q6(moe, x: mx.array) -> mx.array:
     )
     sh_tgs = ((S + 15) // 16) * (H // 16) if do_sh_smm else ((S + 3) // 4) * (H // 4)
     total_tgs = max_c * (H // 4) + max_h * (H // 16) + sh_tgs
-    act, sh_act = _k_gu_batch_q6(
+    k_gu = _k_gu_batch_q8 if gu.bits == 8 else _k_gu_batch_q6
+    k_dn = _k_dn_batch_q8 if dn.bits == 8 else _k_dn_batch_q6
+    act, sh_act = k_gu(
         inputs=[x2, we, wp0, wcnt, he, hp0, hcnt, slot_tok, u_meta, meta,
                 gu.weight, gu.scales, gu.biases, sgu.weight, sgu.scales, sgu.biases],
         template=[("H", H), ("K", D), ("GS", gu.group_size)],
@@ -1245,11 +2402,12 @@ def moe_batch_q6(moe, x: mx.array) -> mx.array:
         output_shapes=[(S * k, H), (S, H)],
         output_dtypes=[mx.float16, mx.float16],
     )
-    (out,) = _k_dn_batch_q6(
+    dn_rows_per_tg = 4 if dn.bits == 8 else 2
+    (out,) = k_dn(
         inputs=[act, sh_act, uniq_e, u_off, slot_tok, slot_wt, sh_wt, u_meta, meta,
                 dn.weight, dn.scales, dn.biases, sdn.weight, sdn.scales, sdn.biases],
         template=[("H", H), ("D", D), ("GS", dn.group_size)],
-        grid=((D // 2) * 64, 1, 1), threadgroup=(64, 1, 1),
+        grid=((D // dn_rows_per_tg) * 64, 1, 1), threadgroup=(64, 1, 1),
         output_shapes=[(S, D)],
         output_dtypes=[mx.float16],
     )
@@ -1275,33 +2433,65 @@ _SRC_PREFILL_ROUTE = r"""
     const device float* rrow = logits + (size_t)t * (E + 1);
     constexpr int PER = E / 32;
     float lv[PER];
-    for (int i = 0; i < PER; ++i) lv[i] = rrow[lane * PER + i];
-    if (lane == 0) sg_out[t] = rrow[E];
+    for (int i = 0; i < PER; ++i) {
+        float v = rrow[lane * PER + i];
+        lv[i] = isnan(v) ? -INFINITY : v;
+    }
+    if (lane == 0) {
+        float sh_l = rrow[E];
+        sg_out[t] = isnan(sh_l) ? -INFINITY : sh_l;
+    }
 
+    uint32_t used = 0u;
     float topv[TOPK];
     int topi[TOPK];
     for (int k = 0; k < TOPK; ++k) {
+        bool has_unused = false;
         float bv = -INFINITY;
-        int bi = (int)(lane * PER);
+        int bi = E;
         for (int i = 0; i < PER; ++i) {
-            if (lv[i] > bv) { bv = lv[i]; bi = (int)(lane * PER) + i; }
+            if (!(used & (1u << i))) {
+                if (!has_unused || lv[i] > bv) {
+                    has_unused = true;
+                    bv = lv[i];
+                    bi = (int)(lane * PER) + i;
+                }
+            }
         }
         float m = simd_max(bv);
-        int wi = simd_min((bv == m) ? bi : (E - 1));
+        int wi = simd_min((has_unused && bv == m) ? bi : E);
         topv[k] = m; topi[k] = wi;
-        if (wi >= (int)(lane * PER) && wi < (int)(lane * PER) + PER) {
-            lv[wi - (int)(lane * PER)] = -INFINITY;
-        }
+        if (wi / PER == (int)lane) used |= (1u << (wi % PER));
     }
     if (lane == 0) {
-        float mx0 = topv[0], denom = 0.0f;
-        float exps[TOPK];
-        for (int k = 0; k < TOPK; ++k) { exps[k] = metal::exp(topv[k] - mx0); denom += exps[k]; }
-        float inv = 1.0f / denom;
+        float mx0 = topv[0];
+        float ws[TOPK];
+        if (mx0 == INFINITY) {
+            int n_posinf = 0;
+            for (int k = 0; k < TOPK; ++k) if (topv[k] == INFINITY) n_posinf++;
+            float w_inf = 1.0f / float(n_posinf);
+            for (int k = 0; k < TOPK; ++k) ws[k] = (topv[k] == INFINITY) ? w_inf : 0.0f;
+        } else if (!metal::isfinite(mx0)) {
+            float u = 1.0f / float(TOPK);
+            for (int k = 0; k < TOPK; ++k) ws[k] = u;
+        } else {
+            float denom = 0.0f;
+            for (int k = 0; k < TOPK; ++k) {
+                ws[k] = (topv[k] > -INFINITY) ? metal::exp(topv[k] - mx0) : 0.0f;
+                denom += ws[k];
+            }
+            if (!metal::isfinite(denom) || denom <= 0.0f) {
+                float u = 1.0f / float(TOPK);
+                for (int k = 0; k < TOPK; ++k) ws[k] = u;
+            } else {
+                float inv = 1.0f / denom;
+                for (int k = 0; k < TOPK; ++k) ws[k] *= inv;
+            }
+        }
         for (int k = 0; k < TOPK; ++k) {
             int p = t * TOPK + k;
             idx_out[p] = topi[k];
-            w_out[p] = exps[k] * inv;
+            w_out[p] = ws[k];
             atomic_fetch_add_explicit((device atomic_uint*)(ecnt + topi[k]), 1u, memory_order_relaxed);
         }
     }
@@ -1362,6 +2552,7 @@ _k_prefill_prefix = mx.fast.metal_kernel(
     input_names=["ecnt"],
     output_names=["e_cur"],
     source=_SRC_PREFILL_PREFIX,
+    ensure_row_contiguous=False,
 )
 _k_prefill_scatter = mx.fast.metal_kernel(
     name="moe_prefill_scatter_v11",
@@ -1432,3 +2623,12 @@ def moe_prefill_q6(moe, x: mx.array, fused_swiglu_fn) -> mx.array:
         output_dtypes=[mx.float16],
     )
     return out
+
+
+# Clean bit-agnostic v4/v9/v11 aliases (support both 6-bit and 8-bit routed experts).
+supported_v4 = supported_q6
+supported_batch_v4 = supported_batch_q6
+supported_prefill_v4 = supported_prefill_q6
+moe_decode_v4 = moe_decode_q6
+moe_batch_v4 = moe_batch_q6
+moe_prefill_v4 = moe_prefill_q6

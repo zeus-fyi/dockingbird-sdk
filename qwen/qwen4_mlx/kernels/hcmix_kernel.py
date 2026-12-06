@@ -392,9 +392,15 @@ def reorder_up_weights(gr) -> bool:
 
 def supported(gr) -> bool:
     dn, up = gr.input_mix_weight_down, gr.input_mix_weight_up
-    return (getattr(dn, "bits", None) == 8 and getattr(up, "bits", None) == 8
-            and dn.group_size == 64 and up.group_size == 64 and gr.use_combine
-            and gr.hc_norm.group_size == gr.d and gr.lowrank % 256 == 0 or gr.lowrank == 256)
+    return (
+        getattr(dn, "bits", None) == 8
+        and getattr(up, "bits", None) == 8
+        and dn.group_size == 64
+        and up.group_size == 64
+        and bool(gr.use_combine)
+        and gr.hc_norm.group_size == gr.d
+        and gr.lowrank == 256
+    )
 
 
 def hc_mix(gr, hyper: mx.array, x_inj: mx.array | None = None, inj: mx.array | None = None,
@@ -730,11 +736,14 @@ _kUpSmallS = mx.fast.metal_kernel(
     source=_SRC_HC_UP_SMALL_S,
 )
 _HC_META_CACHE: dict[int, mx.array] = {}
+_HC_META_CACHE_MAX = 256
 
 
 def _hc_meta_s(S: int) -> mx.array:
     m = _HC_META_CACHE.get(S)
     if m is None:
+        if len(_HC_META_CACHE) >= _HC_META_CACHE_MAX:
+            del _HC_META_CACHE[next(iter(_HC_META_CACHE))]
         m = mx.array([S], mx.int32)
         mx.eval(m)
         _HC_META_CACHE[S] = m
@@ -820,8 +829,23 @@ _kInjectFP16 = mx.fast.metal_kernel(
 def inject_fp16(hyper: mx.array, x_inj: mx.array, inj: mx.array) -> mx.array:
     """Bit-exact FMA match to folded INJ=1 inside hc_mix / hc_mix_batch."""
     B, S, D = x_inj.shape
-    hc = hyper.shape[-1] // D
     N = B * S
+    if hyper.shape[-1] % D != 0:
+        raise ValueError(f"hyper last dim {hyper.shape[-1]} not divisible by D={D}")
+    hc = hyper.shape[-1] // D
+    if (
+        D != 2048
+        or hc != 4
+        or hyper.shape[-1] != 8192
+        or inj.shape[-1] != 4
+        or N == 0
+        or hyper.dtype != mx.float16
+        or x_inj.dtype != mx.float16
+        or inj.dtype != mx.float16
+    ):
+        return (
+            hyper.reshape(B, S, hc, D) + x_inj[:, :, None, :] * inj[:, :, :, None]
+        ).reshape(hyper.shape)
     (out,) = _kInjectFP16(
         inputs=[hyper.reshape(-1), x_inj.reshape(-1), inj.reshape(-1)],
         template=[("HC", hc), ("D", D)],

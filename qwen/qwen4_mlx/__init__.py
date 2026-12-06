@@ -13,6 +13,7 @@ from . import (
     tree_spec,
 )
 from .fastqwen4 import BatchCompactIdxCache, BatchQ8KVCache, CompactIdxCache, Q8KVCache, optimize, reserve_kv, to_fp16
+from .mtp import BatchMTPSession
 from .pcore_opt import (
     FastPromptLookup,
     make_rng,
@@ -21,13 +22,20 @@ from .pcore_opt import (
     neon_kv_decompress,
     pin_pcores,
 )
+from .prompt_checkpoints import AsyncSessionOffloader, BatchPagedCacheList, RadixPrefixCache
+from .speculative import BatchSpeculativeEngine
 
 __all__ = [
+    "AsyncSessionOffloader",
     "BatchCompactIdxCache",
+    "BatchMTPSession",
+    "BatchPagedCacheList",
     "BatchQ8KVCache",
+    "BatchSpeculativeEngine",
     "CompactIdxCache",
     "FastPromptLookup",
     "Q8KVCache",
+    "RadixPrefixCache",
     "batch_decode",
     "draft_model",
     "fastqwen4",

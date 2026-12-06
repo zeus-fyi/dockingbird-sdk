@@ -422,6 +422,7 @@ _k_norm_out_v13 = mx.fast.metal_kernel(
     output_names=["out"],
     source=_SRC_NORM_OUT_V13,
     header=_HDR_DN_U4,
+    ensure_row_contiguous=False,
 )
 
 
@@ -782,10 +783,12 @@ _k_norm_gated_batch = mx.fast.metal_kernel(
     input_names=["y", "proj", "nw", "eps"],
     output_names=["yn"],
     source=_SRC_NORM_GATED_BATCH,
+    ensure_row_contiguous=False,
 )
 
 
 _META_S_CACHE: dict[int, mx.array] = {}
+_META_S_CACHE_MAX = 256
 
 
 def _meta_s(S: int) -> mx.array:
@@ -793,6 +796,8 @@ def _meta_s(S: int) -> mx.array:
     if m is None:
         m = mx.array([S], mx.int32)
         mx.eval(m)
+        if len(_META_S_CACHE) >= _META_S_CACHE_MAX:
+            _META_S_CACHE.pop(next(iter(_META_S_CACHE)))
         _META_S_CACHE[S] = m
     return m
 
@@ -1273,7 +1278,7 @@ _SRC_PREP_F4_NORM_MB_V13 = r"""
     threadgroup half4 k_tg[32];
     threadgroup half4 v_tg[32];
     threadgroup float gb_tg[2];
-    threadgroup half y_tg[128];
+    alignas(8) threadgroup half y_tg[128];
     threadgroup float ss_sg[NSG_Y];
 
     const device half4* cw4 = (const device half4*)conv_w;
@@ -1381,6 +1386,170 @@ _SRC_PREP_F4_NORM_MB_V13 = r"""
     }
 """
 
+# v15 Sub-SIMD quad_sum + half4 qv/kv + hoisted state_in loads for 2 <= B <= 4 (64..128 TGs):
+# Processes 32/LPR dv rows in parallel per simdgroup (128B coalesced striped loads + 1-cycle quad_sum)
+# while halving q/k register usage via half4. For B >= 5 (160..512 TGs), v13 keeps minimal state regs.
+_SRC_PREP_F4_NORM_MB_V15 = r"""
+    static_assert(LPR == 4 || LPR == 8, "v15 requires LPR 4 or 8");
+    static_assert(Dk == 128 && Dv == 128 && NSG_Y >= 3 && (Dv % NSG_Y == 0) && ((Dv / NSG_Y) % (32 / LPR) == 0), "invalid v15 geometry");
+    constexpr int KD = Hk * Dk;
+    constexpr int CD = 2 * KD + Hv * Dv;
+    constexpr int CD4 = CD / 4;
+    constexpr int P = CD + Hv * Dv + 2 * Hv;
+    constexpr int P4 = P / 4;
+    constexpr uint ROWS_PER_SG = 32 / LPR;
+    constexpr uint F4_PER_LANE = 32 / LPR;
+
+    uint z = threadgroup_position_in_grid.z;
+    uint b = z / (uint)Hv;
+    uint hv = z % (uint)Hv;
+    uint hk = hv / (uint)(Hv / Hk);
+    uint sg_y = thread_position_in_threadgroup.y;
+    uint lane = thread_index_in_simdgroup;
+
+    threadgroup half4 q_tg[32];
+    threadgroup half4 k_tg[32];
+    threadgroup half4 v_tg[32];
+    threadgroup float gb_tg[2];
+    alignas(8) threadgroup half y_tg[128];
+    threadgroup float ss_sg[NSG_Y];
+
+    const device half4* cw4 = (const device half4*)conv_w;
+    const device half4* cs4 = (const device half4*)conv_state + (size_t)b * 3 * CD4;
+    const device half4* p4  = (const device half4*)proj + (size_t)b * P4;
+    device half4* co4 = (device half4*)conv_out + (size_t)b * 3 * CD4;
+
+    if (sg_y == 0) {
+        int c4 = (int)(hk * (Dk / 4) + lane);
+        half4 s0 = cs4[0 * CD4 + c4], s1 = cs4[1 * CD4 + c4], s2 = cs4[2 * CD4 + c4], pcur = p4[c4];
+        if ((hv & 1u) == 0u) {
+            co4[0 * CD4 + c4] = s1; co4[1 * CD4 + c4] = s2; co4[2 * CD4 + c4] = pcur;
+        }
+        float4 acc = float4(cw4[0 * CD4 + c4]) * float4(s0)
+                   + float4(cw4[1 * CD4 + c4]) * float4(s1)
+                   + float4(cw4[2 * CD4 + c4]) * float4(s2)
+                   + float4(cw4[3 * CD4 + c4]) * float4(pcur);
+        float4 hf = float4(half4(acc));
+        half4 sv = half4(hf / (1.0f + metal::fast::exp2(metal::clamp(-hf * 1.4426950408889634f, -43.0f, 43.0f))));
+        float4 sf = float4(sv);
+        float tot = simd_sum(dot(sf, sf));
+        float inv = metal::precise::rsqrt(tot / float(Dk) + rms_eps[0]);
+        q_tg[lane] = scale_q[0] * half4(sf * inv);
+    } else if (sg_y == 1) {
+        int c4 = (int)(KD / 4 + hk * (Dk / 4) + lane);
+        half4 s0 = cs4[0 * CD4 + c4], s1 = cs4[1 * CD4 + c4], s2 = cs4[2 * CD4 + c4], pcur = p4[c4];
+        if ((hv & 1u) == 0u) {
+            co4[0 * CD4 + c4] = s1; co4[1 * CD4 + c4] = s2; co4[2 * CD4 + c4] = pcur;
+        }
+        float4 acc = float4(cw4[0 * CD4 + c4]) * float4(s0)
+                   + float4(cw4[1 * CD4 + c4]) * float4(s1)
+                   + float4(cw4[2 * CD4 + c4]) * float4(s2)
+                   + float4(cw4[3 * CD4 + c4]) * float4(pcur);
+        float4 hf = float4(half4(acc));
+        half4 sv = half4(hf / (1.0f + metal::fast::exp2(metal::clamp(-hf * 1.4426950408889634f, -43.0f, 43.0f))));
+        float4 sf = float4(sv);
+        float tot = simd_sum(dot(sf, sf));
+        float inv = metal::precise::rsqrt(tot / float(Dk) + rms_eps[0]);
+        k_tg[lane] = scale_k[0] * half4(sf * inv);
+    } else if (sg_y == 2) {
+        int c4 = (int)(2 * KD / 4 + hv * (Dv / 4) + lane);
+        half4 s0 = cs4[0 * CD4 + c4], s1 = cs4[1 * CD4 + c4], s2 = cs4[2 * CD4 + c4], pcur = p4[c4];
+        co4[0 * CD4 + c4] = s1; co4[1 * CD4 + c4] = s2; co4[2 * CD4 + c4] = pcur;
+        float4 acc = float4(cw4[0 * CD4 + c4]) * float4(s0)
+                   + float4(cw4[1 * CD4 + c4]) * float4(s1)
+                   + float4(cw4[2 * CD4 + c4]) * float4(s2)
+                   + float4(cw4[3 * CD4 + c4]) * float4(pcur);
+        float4 hf = float4(half4(acc));
+        v_tg[lane] = half4(hf / (1.0f + metal::fast::exp2(metal::clamp(-hf * 1.4426950408889634f, -43.0f, 43.0f))));
+        if (lane == 0) {
+            size_t row_off = (size_t)b * P + CD + Hv * Dv;
+            float b_ = float(proj[row_off + hv]);
+            float a_ = float(proj[row_off + Hv + hv]);
+            float x_ = a_ + dt_bias[hv];
+            float e_ = metal::exp(-metal::abs(x_));
+            float sp = metal::max(x_, 0.0f) + ((e_ < 1e-4f) ? e_ * (1.0f - 0.5f * e_) : metal::log(1.0f + e_));
+            gb_tg[0] = metal::exp(-metal::exp(A_log[hv]) * sp);
+            gb_tg[1] = float(half(1.0f / (1.0f + metal::exp(-b_))));
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    uint row_in_sg = lane / LPR;
+    uint lir = lane & (LPR - 1);
+    half4 qv[F4_PER_LANE];
+    half4 kv[F4_PER_LANE];
+    #pragma clang loop unroll(full)
+    for (uint j = 0; j < F4_PER_LANE; ++j) {
+        uint c = lir + j * LPR;
+        qv[j] = q_tg[c];
+        kv[j] = k_tg[c];
+    }
+    float gt = gb_tg[0];
+    float bt = gb_tg[1];
+    const threadgroup half* v_h = (const threadgroup half*)v_tg;
+
+    constexpr uint R_SG = Dv / NSG_Y;
+    uint dv_base = sg_y * R_SG;
+    const device float4* st_in_hd = (const device float4*)state_in + ((size_t)b * Hv + hv) * Dv * 32;
+    device float4* st_out_hd = (device float4*)state_out + ((size_t)b * Hv + hv) * Dv * 32;
+
+    float my_ss = 0.0f;
+    #pragma clang loop unroll(full)
+    for (uint r = 0; r < R_SG; r += ROWS_PER_SG) {
+        uint dv = dv_base + r + row_in_sg;
+        const device float4* si = st_in_hd + dv * 32;
+        device float4* so = st_out_hd + dv * 32;
+        float4 sv[F4_PER_LANE];
+        #pragma clang loop unroll(full)
+        for (uint j = 0; j < F4_PER_LANE; ++j) {
+            sv[j] = si[lir + j * LPR];
+        }
+        float kv_acc = 0.0f;
+        #pragma clang loop unroll(full)
+        for (uint j = 0; j < F4_PER_LANE; ++j) {
+            sv[j] *= gt;
+            kv_acc += dot(sv[j], float4(kv[j]));
+        }
+        kv_acc = quad_sum(kv_acc);
+        if (LPR >= 8) kv_acc += simd_shuffle_xor(kv_acc, 4);
+        float delta = (float(v_h[dv]) - kv_acc) * bt;
+        float o_acc = 0.0f;
+        #pragma clang loop unroll(full)
+        for (uint j = 0; j < F4_PER_LANE; ++j) {
+            uint c = lir + j * LPR;
+            sv[j] = fma(float4(kv[j]), delta, sv[j]);
+            so[c] = sv[j];
+            o_acc += dot(sv[j], float4(qv[j]));
+        }
+        o_acc = quad_sum(o_acc);
+        if (LPR >= 8) o_acc += simd_shuffle_xor(o_acc, 4);
+        if (lir == 0) {
+            half yh = half(o_acc);
+            y_tg[dv] = yh;
+            float yf = float(yh);
+            my_ss += yf * yf;
+        }
+    }
+    my_ss = simd_sum(my_ss);
+    if (lane == 0) ss_sg[sg_y] = my_ss;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (sg_y == 0) {
+        float tot_ss = 0.0f;
+        #pragma clang loop unroll(full)
+        for (uint i = 0; i < NSG_Y; ++i) tot_ss += ss_sg[i];
+        float inv = metal::precise::rsqrt(tot_ss / float(Dv) + norm_eps[0]);
+        half4 yv = ((const threadgroup half4*)y_tg)[lane];
+        half4 nw = ((const device half4*)norm_w)[lane];
+        half4 zv = ((const device half4*)(proj + (size_t)b * P + CD + hv * Dv))[lane];
+        float4 zf = float4(zv);
+        float4 ez = metal::exp(-zf);
+        float4 gv = ACT_SIG ? (1.0f / (1.0f + ez)) : (zf / (1.0f + ez));
+        half4 out4 = half4(float4(half4(float4(yv) * inv) * nw) * gv);
+        ((device half4*)(yn + ((size_t)b * Hv + hv) * Dv))[lane] = out4;
+    }
+"""
+
 _k_prep_f4_mb_v12 = mx.fast.metal_kernel(
     name="gdn_prep_f4_mb_v12",
     input_names=["proj", "conv_state", "conv_w", "A_log", "dt_bias", "rms_eps", "scale_q", "scale_k", "state_in"],
@@ -1393,10 +1562,16 @@ _k_prep_f4_norm_mb_v13 = mx.fast.metal_kernel(
     output_names=["yn", "state_out", "conv_out"],
     source=_SRC_PREP_F4_NORM_MB_V13,
 )
+_k_prep_f4_norm_mb_v15 = mx.fast.metal_kernel(
+    name="gdn_prep_f4_norm_mb_v15",
+    input_names=["proj", "conv_state", "conv_w", "A_log", "dt_bias", "rms_eps", "scale_q", "scale_k", "state_in", "norm_w", "norm_eps"],
+    output_names=["yn", "state_out", "conv_out"],
+    source=_SRC_PREP_F4_NORM_MB_V15,
+)
 
 
 def dn_decode_mb_v11(d, x: mx.array, conv_state: mx.array, ssm_state: mx.array):
-    """Multi-agent batched DeltaNet decode (2 <= B <= 16, S = 1) in 3 dispatches (v13).
+    """Multi-agent batched DeltaNet decode (2 <= B <= 16, S = 1) in 3 dispatches (v15).
     `x`: [1, B, D] fp16; `conv_state`: [B, 3, CD] fp16; `ssm_state`: [B, Hv, Dv, Dk] fp32.
     Returns `(out [1, B, D], new_conv [B, 3, CD], new_ssm [B, Hv, Dv, Dk])`."""
     if not hasattr(d, "_dn_v4_consts"):
@@ -1408,6 +1583,16 @@ def dn_decode_mb_v11(d, x: mx.array, conv_state: mx.array, ssm_state: mx.array):
     proj = d.in_proj_fused(x)  # [1, B, P] — loads 8-bit in_proj ONCE for all B agents!
     p2 = proj.reshape(B, -1)
     if Dk == 128 and Dv == 128 and (Hv % Hk == 0) and (Hv // Hk == 2):
+        if B <= 4:
+            lpr, nsg_y = (8, 16) if B <= 3 else (4, 8)
+            yn, st, conv_out = _k_prep_f4_norm_mb_v15(
+                inputs=[p2, conv_state.reshape(B, 3, CD), cw_T, d.A_log, d.dt_bias, eps_qk, sq, sk, ssm_state, d.norm.weight, eps_n],
+                template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv), ("NSG_Y", nsg_y), ("ACT_SIG", act_sig), ("LPR", lpr)],
+                grid=(32, nsg_y, B * Hv), threadgroup=(32, nsg_y, 1),
+                output_shapes=[(1, B, Hv * Dv), (B, Hv, Dv, Dk), (B, 3, CD)],
+                output_dtypes=[mx.float16, mx.float32, conv_state.dtype],
+            )
+            return d.out_proj(yn), conv_out, st
         yn, st, conv_out = _k_prep_f4_norm_mb_v13(
             inputs=[p2, conv_state.reshape(B, 3, CD), cw_T, d.A_log, d.dt_bias, eps_qk, sq, sk, ssm_state, d.norm.weight, eps_n],
             template=[("Dk", Dk), ("Dv", Dv), ("Hk", Hk), ("Hv", Hv), ("NSG_Y", 8), ("ACT_SIG", act_sig)],
