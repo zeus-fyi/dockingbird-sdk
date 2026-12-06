@@ -8,9 +8,12 @@ This directory (`qwen/`) is licensed under the Apache License, Version 2.0
 Third-Party Notices
 --------------------------------------------------------------------------------
 
-Portions of `qwen4_mlx/fastqwen4.py` and `qwen4_mlx/speculative.py` adapt
-model-layer glue and the gated-delta recurrence layout from `ml-explore/mlx-lm`
-(https://github.com/ml-explore/mlx-lm), licensed under the MIT License:
+Portions of `qwen4_mlx/fastqwen4.py`, `qwen4_mlx/speculative.py`,
+`qwen4_mlx/mtp.py`, and `qwen4_mlx/kernels/attn_kernel.py` (`qsa_flash_prefill`
+register-direct `simdgroup_matrix` lane-coordinate layout) adapt model-layer
+glue, the gated-delta recurrence layout, and sparse-attention indexing patterns
+from `ml-explore/mlx-lm` (https://github.com/ml-explore/mlx-lm), licensed under
+the MIT License:
 
   MIT License
 

@@ -62,10 +62,11 @@ def main() -> None:
         "--model",
         default=os.environ.get("QWEN_MODEL", str(ROOT / "Qwen4-35B-A3B-abliterated-MLX-43GB")),
     )
-    ap.add_argument("--checkpoints", default="32768,131072,262144")
+    ap.add_argument("--checkpoints", default=os.environ.get("LONGCTX_CPS", "32768,131072,262144"))
     ap.add_argument("--step", type=int, default=2048)
     ap.add_argument("--decode-tokens", type=int, default=32)
     ap.add_argument("--reserve-kv", action="store_true", help="Pre-reserve KV capacity (P1)")
+    ap.add_argument("--kv-q8", action="store_true", help="Enable opt-in inline-scale Int8 KV cache (FASTQWEN4_KV_Q8=1)")
     args = ap.parse_args()
 
     cps = [int(c) for c in args.checkpoints.split(",")]
@@ -87,7 +88,11 @@ def main() -> None:
         from qwen4_mlx import fastqwen4
 
         has_bf16 = any(isinstance(v, mx.array) and v.dtype == mx.bfloat16 for _, v in tree_flatten(model.parameters()))
-        fastqwen4.optimize(model, fp16=has_bf16, fuse_proj=True, compile_step=False, q6_moe=True, kernels_v4=True)
+        use_kv_q8 = args.kv_q8 or (os.environ.get("FASTQWEN4_KV_Q8", "0") == "1")
+        fastqwen4.optimize(
+            model, fp16=has_bf16, fuse_proj=True, compile_step=False,
+            q6_moe=True, kernels_v4=True, kv_q8=use_kv_q8,
+        )
         mx.clear_cache()
         mx.reset_peak_memory()
 

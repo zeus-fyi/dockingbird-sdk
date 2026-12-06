@@ -99,6 +99,31 @@ def make_rng():
     return np.random.default_rng(seeds)
 
 
+def neon_kv_compress(arr) -> bytes:
+    """Zero-copy PEP 3118 ARM64 NEON vuzpq_u8 + Apple LZFSE/LZ4 compression of an mx.array/buffer."""
+    import mlx.core as mx
+    if isinstance(arr, mx.array):
+        arr = mx.contiguous(arr)
+        mx.eval(arr)
+        is_fp16 = (arr.dtype == mx.float16)
+    else:
+        is_fp16 = getattr(arr, "dtype", None) == np.float16
+    if _NATIVE is not None and hasattr(_NATIVE, "neon_kv_compress"):
+        return _NATIVE.neon_kv_compress(arr, is_fp16)
+    import zlib
+    return b"Q4ZL" + zlib.compress(memoryview(np.asarray(arr)).tobytes(), level=1)
+
+
+def neon_kv_decompress(data: bytes) -> bytes:
+    """Decompress a buffer produced by `neon_kv_compress` back to raw C-contiguous bytes."""
+    if data[:4] == b"Q4ZL":
+        import zlib
+        return zlib.decompress(data[4:])
+    if _NATIVE is not None and hasattr(_NATIVE, "neon_kv_decompress"):
+        return _NATIVE.neon_kv_decompress(data)
+    raise RuntimeError("Q4KV decompression requires _qwen4_native C++20 extension")
+
+
 # --------------------------------------------------------------- Native ARM64 C library
 
 _C_SOURCE = r"""
@@ -229,6 +254,25 @@ int32_t pl_draft_pos(const int32_t* __restrict h, int32_t n,
             }
             s = (s + 1) & HT_MASK;
         }
+    }
+    return -1;
+}
+
+int32_t pl_draft_after_5_pos(const int32_t* __restrict h, int32_t n, int32_t tok,
+                             const uint32_t* __restrict tags5, const int32_t* __restrict vals5) {
+    if (n < 4) return -1;
+    int32_t a = h[n - 4], b = h[n - 3], c = h[n - 2], d = h[n - 1], e = tok;
+    uint64_t hv = hash5(a, b, c, d, e);
+    uint32_t tag = (uint32_t)(hv >> 32) | 1u;
+    uint32_t s = (uint32_t)(hv & HT_MASK);
+    while (vals5[s] >= 0) {
+        if (tags5[s] == tag) {
+            int32_t p = vals5[s];
+            if (h[p - 5] == a && h[p - 4] == b && h[p - 3] == c && h[p - 2] == d && h[p - 1] == e) {
+                return p;
+            }
+        }
+        s = (s + 1) & HT_MASK;
     }
     return -1;
 }
@@ -631,6 +675,8 @@ def _load_lib():
         lib.pl_append.argtypes = [vp, i32, vp, vp, vp, vp]
         lib.pl_draft_pos.argtypes = [vp, i32, vp, vp, vp, vp]
         lib.pl_draft_pos.restype = i32
+        lib.pl_draft_after_5_pos.argtypes = [vp, i32, i32, vp, vp]
+        lib.pl_draft_after_5_pos.restype = i32
         lib.neon_greedy_accept.argtypes = [vp, i32, i32, vp, ctypes.POINTER(i32), ctypes.POINTER(i32)]
         lib.neon_greedy_accept.restype = i32
         lib.neon_sampled_accept_batch.argtypes = [
@@ -708,6 +754,18 @@ class _CtypesPromptLookup:
         c = int(self._lib.pl_draft_pos(
             self._buf.ctypes.data, n,
             self._tags3.ctypes.data, self._vals3.ctypes.data,
+            self._tags5.ctypes.data, self._vals5.ctypes.data,
+        ))
+        if c < 0 or c >= n:
+            return []
+        return self._buf[c:min(n, c + k)].tolist()
+
+    def draft_after_5(self, tok: int, k: int) -> list[int]:
+        n = self._n
+        if n < 4 or k <= 0:
+            return []
+        c = int(self._lib.pl_draft_after_5_pos(
+            self._buf.ctypes.data, n, int(tok),
             self._tags5.ctypes.data, self._vals5.ctypes.data,
         ))
         if c < 0 or c >= n:
