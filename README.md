@@ -227,11 +227,12 @@ These commands cover a first day.
 | `dockingbird claude` | Starts Claude Code on the repo you are in, in its own container |
 | `dockingbird codex` | Starts Codex on the same repo, in another terminal |
 | `dockingbird agy` | Starts Antigravity (`agy` / Gemini) on the same repo, in its own container |
+| `dockingbird opencode -- --model PROVIDER/MODEL` | Starts OpenCode on the same repo, in its own container |
 | `dockingbird opencode -- --model PROVIDER/MODEL` | Starts OpenCode on the same repo, in its own container, with a provider key saved by `dockingbird login opencode --provider <id> --api-key` (or a `local_model`) |
 | `dockingbird status` | Shows who is working on what, and what needs you |
 | `dockingbird sync` | Takes the agents' commits and sends them yours |
 | `dockingbird login claude` | Signs in again (`claude`, `codex` or `agy`); `--api-key` uses an API key (Anthropic, OpenAI or Gemini) and `login agy --adc -` imports Google Cloud ADC |
-| `dockingbird update` | Gets the latest Dockingbird, Claude Code, Codex and Antigravity |
+| `dockingbird update` | Gets the latest Dockingbird, Claude Code, Codex, Antigravity and OpenCode |
 | `dockingbird clean` | Frees disk space |
 | `dockingbird stop` | Turns everything off; nothing is lost |
 | `dockingbird egress` | Shows or sets what agents can reach |
@@ -400,7 +401,7 @@ Every command here only reads.
 |---|---|---|
 | `dockingbird update --check` | Says whether a newer release is out | [Updates](docs/guides/updates.md) |
 | `dockingbird update` | Gets the latest release; with agents running, the new one takes over in place (`--wait` waits for the roll) | [Updates](docs/guides/updates.md) |
-| `dockingbird pin claude 2.1.285` | Runs one version of Claude Code, Codex or Antigravity; `pin --clear claude` follows the latest again | [Updates](docs/guides/updates.md) |
+| `dockingbird pin claude 2.1.285` | Runs one version of Claude Code, Codex, Antigravity or OpenCode; `pin --clear claude` follows the latest again | [Updates](docs/guides/updates.md) |
 | `dockingbird clean` | Frees disk space | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
 | `dockingbird clean claude-1` | Deletes that stopped agent, its kept copy, results and history | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
 | `dockingbird clean --all` | Removes everything Dockingbird made (entire home; see [reference safety hook](examples/block-clean-all-hook/README.md) to block agents from calling it) | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |

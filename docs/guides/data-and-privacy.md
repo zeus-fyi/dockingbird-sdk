@@ -22,9 +22,9 @@ This page lists what leaves your computer when you use Dockingbird, where each k
 
 | Traffic | To whom | When |
 |---|---|---|
-| The agent's own tool, Claude Code, Codex or Antigravity, sending its requests | Anthropic, OpenAI or Google (Gemini / Vertex AI), or the gateway you set with `--base-url` (Claude and Codex) | Whenever an agent works, under your sign-in, API key or Google Cloud ADC |
+| The agent's own tool, Claude Code, Codex, Antigravity or OpenCode, sending its requests | Anthropic, OpenAI, Google (Gemini / Vertex AI), the OpenCode provider host (`api.z.ai`, `open.bigmodel.cn`, `dashscope-intl.aliyuncs.com`, `dashscope.aliyuncs.com`, or `openrouter.ai`), a local Docker Model Runner (`local_model`), or the gateway you set with `--base-url` (Claude and Codex) | Whenever an agent works, under your sign-in, API key, per-provider OpenCode key, or Google Cloud ADC |
 | The tool's sign-in | The tool's own sign-in hosts | When you sign in |
-| Downloads of Claude Code, Codex and Antigravity | Their vendors | The first start of each tool, and `dockingbird update` |
+| Downloads of Claude Code, Codex, Antigravity and OpenCode | Their vendors (OpenCode release archives from GitHub `github.com` / `api.github.com`, verified by SHA-256 and GitHub Sigstore artifact attestation offline) | The first start of each tool, and `dockingbird update` |
 | Dockingbird's own releases | Zeusfyi's release index (`https://license.zeus.fyi/simple/`), with this computer's activation download token as the password | `dockingbird update` and `update --check` |
 | The Dockingbird GUI (`dockingbird-gui`) and its pinned legal files | Zeusfyi's release server (`https://license.zeus.fyi/gui/<version>/`), authenticated with this computer's activation download token and SHA-256 verified | `dockingbird ui --install` and, on macOS, `dockingbird update` |
 | License actions and daily check-ins | Zeusfyi's license server (`https://license.zeus.fyi`) | `license activate`, `license status --refresh`, `license activations`, `license deactivate`, `clean --all` (which gives the seat back first), and a new agent start once more than a day has passed since the last check-in |
@@ -56,7 +56,7 @@ Under `full`, a hijacked agent can send out the repo it works on and its own Doc
 | Data | Where | Notes |
 |---|---|---|
 | Your repo's history in each agent's copy | The Docker volume `dockingbird-state` | Never on your computer's disk as a folder you open |
-| Sign-ins, saved API keys and Google Cloud ADC | The Docker volumes `dockingbird-home-claude`, `dockingbird-home-codex` and `dockingbird-home-antigravity` | A key or ADC file is mode 0600, never in an argument list, a container environment, a log or a file on your computer |
+| Sign-ins, saved API keys and Google Cloud ADC | The Docker volumes `dockingbird-home-claude`, `dockingbird-home-codex`, `dockingbird-home-antigravity` and `dockingbird-home-opencode` | A key or ADC file is mode 0600, never in an argument list, a container environment, a log or a file on your computer |
 | Files an agent attached | `DOCKINGBIRD_HOME/results/<agent>/` | Mode 0700, files 0600 |
 | Each agent's log | `logs/agents/<name>-<stamp>.log` | Dockingbird's own events, never the tool's output |
 | Unexpected errors | `logs/dockingbird.log` | Redacted, rotated |

@@ -31,7 +31,7 @@ This page shows how to get disk back from Dockingbird, from a light clean up to 
 
 ## What takes the disk
 
-Each agent's copy holds the repo's history. Dockingbird keeps six fixed Docker volumes: the state volume with every agent's copy and history, one volume each for the Claude, Codex and Antigravity sign-ins, the program store with each downloaded tool version, and the toolchain store. An agent also has a dependency cache, the volume `dockingbird-cache-<agent>`. Docker keeps the build cache of Dockingbird's image, shared with every other project's. A first run downloads about 1 GB. How much a week of use takes is not documented yet. Docker's own summary shows what is used now.
+Each agent's copy holds the repo's history. Dockingbird keeps seven fixed Docker volumes: the state volume with every agent's copy and history, one volume each for the Claude, Codex, Antigravity and OpenCode sign-ins and saved keys, the program store with each downloaded tool version, and the toolchain store. An agent also has a dependency cache, the volume `dockingbird-cache-<agent>`. Docker keeps the build cache of Dockingbird's image, shared with every other project's. A first run downloads about 1 GB. How much a week of use takes is not documented yet. Docker's own summary shows what is used now.
 
 ```bash
 docker system df
@@ -103,7 +103,7 @@ Message id `CLEAN_ALL_DONE`. `{freed}` is the size. If it could not remove every
 
 ### Blocking coding agents from running `clean --all`
 
-`dockingbird clean --all` removes the entire `DOCKINGBIRD_HOME` (never just one checkout; use `dockingbird repo forget PATH` to unlink a single checkout). To make it impossible for a coding agent (Claude Code, Codex, or Antigravity) to invoke `dockingbird clean --all` or delete `~/.local/share/dockingbird`, install the reference `PreToolUse` safety hook and deny rules in [Block agents from running `clean --all`](../../examples/block-clean-all-hook/README.md).
+`dockingbird clean --all` removes the entire `DOCKINGBIRD_HOME` (never just one checkout; use `dockingbird repo forget PATH` to unlink a single checkout). To make it impossible for a coding agent (Claude Code, Codex, Antigravity or OpenCode) to invoke `dockingbird clean --all` or delete `~/.local/share/dockingbird`, install the reference `PreToolUse` safety hook and deny rules in [Block agents from running `clean --all`](../../examples/block-clean-all-hook/README.md).
 
 ### What stays
 
