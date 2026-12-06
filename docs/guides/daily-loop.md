@@ -6,6 +6,7 @@ commands:
   - claude
   - codex
   - agy
+  - opencode
   - claude --as NAME
   - status
   - sync
@@ -36,7 +37,7 @@ cd myapp
 dockingbird claude
 ```
 
-Use `dockingbird codex` for Codex or `dockingbird agy` for Antigravity (Gemini). The first agent is `claude-1` (or `codex-1`, `antigravity-1`), and the numbers climb across the whole installation, so the next one is `claude-2`. `--as NAME` picks a name made of lowercase letters, digits and `-`. `--new` always starts a new agent instead of reconnecting to one.
+Use `dockingbird codex` for Codex, `dockingbird agy` for Antigravity (Gemini) or `dockingbird opencode -- --model PROVIDER/MODEL` for OpenCode, which needs a provider key saved with `dockingbird login opencode --provider <id> --api-key` unless it runs a `local_model`. The first agent is `claude-1` (or `codex-1`, `antigravity-1`, `opencode-1`), and the numbers climb across the whole installation, so the next one is `claude-2`. `--as NAME` picks a name made of lowercase letters, digits and `-`. `--new` always starts a new agent instead of reconnecting to one.
 
 The agent works in its own copy of your branch, in its own container. The last start line is the done line.
 

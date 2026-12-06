@@ -62,7 +62,7 @@ DOMAINS = (
      "init, toolchains, project rules and trust"), ("HOME HOMES REPO REPOS BRANCH DETACHED EMPTY LINK TREE SUBMODULE "
      "WORKTREE INIT TOOL TOOLCHAIN DEPS ENV RULES TRUST TRUSTED NOTHING PROJECT")),
     ("agents", "agents, status, sync and clean", "daily", "starting agents, their status, sync, stop and clean",
-     ("START AGENT AGENTS NAME NAMES CODEX COPY BOTH ENDED SESSION STOP STOPPED STEP STATUS DETAIL NEEDS EGRESS "
+     ("START AGENT AGENTS NAME NAMES CODEX OPENCODE COPY BOTH ENDED SESSION STOP STOPPED STEP STATUS DETAIL NEEDS EGRESS "
       "ACCEPT SYNC CLEAN CHANGE COMMIT SHARE ALSO OTHERS AS MORE SET FALLBACK HOST")),
     ("bus", "the bus", "daily", "tasks on the bus: send, wait, the inbox, read, questions and results",
      ("SEND SENT INBOX READ RESULTS QUESTION QUESTIONS ANSWER ANSWERED SEARCH RELAY WITHDRAWN WAIT WAITING "
@@ -74,7 +74,7 @@ DOMAINS = (
      "swarms and the work queue"), "FLEET CP NODE RPC NATS MODE REMOTE SWARM INSPECT WORK"),
     ("benchmarks", "benchmark jobs", "daily", "Harbor benchmark jobs", "HARBOR"),
     ("sign-ins", "sign-ins and the org store", "daily", "signing in, API keys, signing out and the org login",
-     "SIGNIN LOGIN LOGOUT API KEY DEVICE BASE SIGNED ORG"),
+     "SIGNIN LOGIN LOGOUT API KEY DEVICE BASE SIGNED ORG PROVIDER"),
     ("updates", "updates", "daily", "checking for and installing updates, pins and the switch to a new version",
      "UPDATE VERSION SWITCH STATE PIN"),
     ("gui-and-mcp", "the GUI, the MCP server and shell completion", "integrator",
@@ -120,7 +120,8 @@ PAGE_GROUPS = (
      "agent-tools.md fleet-tools.md third-party-notices.md") + ["docs/search.md"]),
     ("Optional", ("docs/stable-notes/", "docs/release-notes/", "docs/legal/", "docs/"), ["docs/operator-guide.md",
      "docs/stable-notes/README.md", "docs/stable-notes/v0.15.72.md", "docs/stable-notes/v0.15.71.md",
-     "docs/stable-notes/v0.15.60.md", "docs/release-notes/next.md", "docs/release-notes/changes-v0.15.65-to-v0.15.71.md",
+     "docs/stable-notes/v0.15.60.md", "docs/release-notes/next.md", "docs/release-notes/changes-v0.15.72-to-v0.15.75.md",
+     "docs/release-notes/changes-v0.15.65-to-v0.15.71.md",
      "docs/release-notes/changes-v0.15.29-to-v0.15.64.md", "docs/release-notes/changes-v0.7.0-to-v0.15.28.md",
      "docs/release-notes/v0.6.5.md", "docs/legal/eula.md", "docs/legal/privacy.md"]),
 )

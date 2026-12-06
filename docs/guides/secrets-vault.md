@@ -64,7 +64,7 @@ There are two routes, and both use the same store and the same `browser_login` t
 
    The step is done when `gopass ls` lists `alice`.
 
-4. Connect the store. Each `--login` takes three words. The first is a slug such as `alice`, which is both the agent's word for the login and the store entry's name. The second is the site's origin, `https://host` or `https://host:port`. The third is the username. `--totp NAME` marks a login whose entry holds a code. `--store NAME` picks another folder under `vaults`.
+4. Connect the store. Each `--login` takes three words. The first is a slug such as `alice`, which is both the agent's word for the login and the store entry's name. The second is the site's origin, `https://host` or `https://host:port`. The third is the username. `--totp NAME` marks a login whose entry holds a code. `--store NAME` picks another folder under `vaults`. `--identifier-first NAME` marks a login whose page asks for the username first and the password on a second step, such as `--identifier-first alice` beside `--login alice ...`.
 
    ```bash
    dockingbird connect logins --vault gopass --login alice https://site.example alice@site.example --totp alice

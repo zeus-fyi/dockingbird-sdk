@@ -126,7 +126,7 @@ An MCP server connection registers a streamable-HTTP server by URL for the roles
 
 A browser connection lends Chrome, Firefox or Safari of this Mac to one agent at a time, with your logins if you choose your own profile, and only while you serve it. An added config with `browser = "chrome"` instead gets a Chrome of Dockingbird's own in a container, with no connection, none of your logins and nothing on your Mac. Its network follows the agent's egress setting, and a swarm role cannot have one. An agent's own browser in a container: see [agent-browser.md](agent-browser.md).
 
-A vault connection points at a gopass store. Dockingbird types the stored password and one-time code into the browser, and the agent sees neither. The agent can sign in through a Chrome you lend with `serve`, or through the container browser of its own. The page [secrets-vault.md](secrets-vault.md) shows the store.
+A vault connection points at a gopass store. Dockingbird types the stored password and one-time code into the browser, and the agent sees neither. For a site whose sign-in page asks for the username first and the password on a second step, add `--identifier-first ALIAS` for that login to `dockingbird connect NAME --vault gopass` (v0.15.74). The agent can sign in through a Chrome you lend with `serve`, or through the container browser of its own. The page [secrets-vault.md](secrets-vault.md) shows the store.
 
 ## Every connect option
 
@@ -150,6 +150,7 @@ A vault connection points at a gopass store. Dockingbird types the stored passwo
 | `--vault gopass` | at least one `--login` | connects a gopass store under `vaults/` of your home | yes |
 | `--store NAME` | `--vault` | the store's folder under `vaults/`, when it is not the connection's name | in the `--vault` line |
 | `--login ALIAS ORIGIN USERNAME` | `--vault` | one sign-in, as three words; repeat for each login | yes |
+| `--identifier-first ALIAS` | `--vault` | marks a login whose page asks for the username first and shows the password field only on a second step (shipped in v0.15.74); repeat | in the `--login` line |
 | `--totp ALIAS` | `--vault` | marks a login whose entry also holds a time-based code; repeat | in the `--login` line |
 | `--code-origin ALIAS ORIGIN` | `--vault`, a `--totp` login | the origin of the page that asks that login's code, when it is not the login's own site; once per login | no |
 | `--reveal ALIAS TEXT` | `--vault`, a `--totp` login | the visible text of a control the typist clicks to show the code field; repeat in click order, at most 4 per login, 1 to 64 characters each | no |

@@ -18,7 +18,7 @@ A role library holds the settings a swarm role reuses, and a service connection 
 | Key | Type | Meaning |
 |---|---|---|
 | `name` | slug | optional; when given, the file's own name, else `use-name` |
-| `harness` | `claude`, `codex` or `antigravity` | the tool the agents run |
+| `harness` | `claude`, `codex`, `antigravity` or `opencode` | the tool the agents run; a role on `opencode` takes no `fallback`, `compact_at` or `harness_config`, and its model is `<provider>/<model>` |
 | `model`, `effort` | string | the role's model and effort; the shipped roles name neither, so the project file or your organisation's store gives them |
 | `brief` | path | the Markdown file of the first task |
 | `instructions` | path | text added after Dockingbird's rules and the project's, never in place of them |

@@ -130,3 +130,11 @@ dockingbird ask --offline	docs/search.md
 bus_docs	docs/search.md|docs/reference/agent-tools.md
 CLAUDE_CODE_NO_MODEL_FALLBACK	docs/concepts/claude-code-and-codex.md|docs/guides/debugging-agents.md|docs/release-notes/changes-v0.15.65-to-v0.15.71.md
 why did bus_request return CONTENT_TOO_LARGE	docs/reference/agent-tools.md|docs/guides/mcp-and-services.md|docs/release-notes/changes-v0.15.65-to-v0.15.71.md
+
+# OpenCode GA, dockingbird-gui 0.1.27 and v0.15.72-v0.15.75 behaviour
+opencode api key provider	docs/guides/sign-in-and-api-keys.md|docs/concepts/claude-code-and-codex.md
+dockingbird opencode terminal model	docs/reference/commands.md|docs/concepts/claude-code-and-codex.md|docs/guides/daily-loop.md
+opencode local model docker model runner	docs/guides/your-own-commands.md|docs/reference/files/app-config.md
+OPENCODE_LATER	docs/troubleshooting.md#opencode_later
+SET_OPENCODE_PROVIDER	docs/troubleshooting.md#set_opencode_provider
+connect vault identifier first	docs/guides/connections.md|docs/guides/secrets-vault.md|docs/reference/commands.md

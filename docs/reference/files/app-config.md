@@ -31,11 +31,11 @@ Every key is optional, and a key you leave out takes the default in the tables b
 |---|---|---|---|
 | `command` | text | the file's name, `app` | the command's name, as in `dockingbird review`; a name Dockingbird keeps (`status`, `start`, `claude`) refuses the whole config |
 | `summary` | text | none | one line shown by `dockingbird -h`, `config list` and, for your own harness, `dockingbird mcp` |
-| `default` | `true` or `false` | `false` | `dockingbird start` with no `--command` runs this command in this checkout; `claude`, `codex` and `agy` never use it |
+| `default` | `true` or `false` | `false` | `dockingbird start` with no `--command` runs this command in this checkout; `claude`, `codex`, `agy` and `opencode` never use it |
 | `skill` | path to a Markdown file | none | on the bus, the file's text with `$TASK` replaced by the task is the first turn |
 | `[skills]` | table of `path` and `into` | none | skills the agent's tool lists as its own (Claude Code's Skill tool and `/` menu, Codex's `$` mention, Antigravity's skills); [its keys](#keys-of-skills) are below, and [skills.md](../../guides/skills.md) gives them step by step |
 | `instructions` | path | none | role text given to the agent after Dockingbird's own rules |
-| `harness` | `claude`, `codex` or `antigravity` | `claude` | the tool (in TOML use `antigravity` for Antigravity; on the CLI the command is `agy`); once set it is fixed, and `--harness` on a start cannot change it |
+| `harness` | `claude`, `codex`, `antigravity` or `opencode` | `claude` | the tool (in TOML use `antigravity` for Antigravity; on the CLI the command is `agy`; OpenCode is `opencode` in both); once set it is fixed, and `--harness` on a start cannot change it |
 | `workspace` | `repo` or `scratch` | `repo` | a copy of this repo, or an empty folder of its own that needs no git repo |
 | `mode` | `bus` or `terminal` | `bus` | in the background through messages, or at your terminal; once set it is fixed, and `--terminal`, `--bus` or `--no-screen` that disagrees is refused |
 | `context` | `kept` or `fresh` | `kept` | bus only: `kept` is one conversation for every delivery; `fresh` starts a new conversation for each task delivery under the same rules, while a delivery of another kind, such as a status, an answer or a decision, continues the conversation that holds the task; `fresh` with `mode = "terminal"` is refused as a conflict |
@@ -43,8 +43,8 @@ Every key is optional, and a key you leave out takes the default in the tables b
 | `tools` | `bus`, `default` or `full` | `bus` | A config takes `bus` (messages and files, the default), `default` (claims and commits) or `full` (both); a swarm role takes `bus`, `full` or a list that keeps every bus tool. Commits made under `default` or `full` reach you through `dockingbird sync` |
 | `egress` | `allowlist`, `models`, `none` or `full` | `full`, or what `dockingbird egress` set | what the agent may reach on the network |
 | `allow` | list of hosts and presets | the list `dockingbird egress` set, else nothing beyond the tool's own hosts | with `allowlist`, the presets `registries` and `github`, or hosts such as `docs.python.org` and `*.corp.example` |
-| `harness_args` | list of words | none | fixed arguments for the tool: Claude takes `--model`, `--fallback-model`, `--max-turns` and `--effort` (`low`, `medium`, `high`, `xhigh` or `max`); Codex takes `--model`, `-m` and `-c model_reasoning_effort=LEVEL`; Antigravity takes `--model` and `--effort` (`low`, `medium`, `high`, `xhigh` or `max`); anything else is refused |
-| `harness_config` | a path, or a table by tool such as `{ claude = "claude-settings.json", antigravity = "agy-settings.json" }` | none | the tool's own settings file (`settings.json` for Claude or Antigravity, `config.toml` for Codex), a path beside this file, which the agent's tool takes as its base under Dockingbird's own keys (Antigravity strips six reserved keys: `modelProvider`, `customModelsConfig`, `gcp`, `sandboxProxy`, `trustedWorkspaces`, `statusLine`) |
+| `harness_args` | list of words | none | fixed arguments for the tool: Claude takes `--model`, `--fallback-model`, `--max-turns` and `--effort` (`low`, `medium`, `high`, `xhigh` or `max`); Codex takes `--model`, `-m` and `-c model_reasoning_effort=LEVEL`; Antigravity takes `--model` and `--effort` (`low`, `medium`, `high`, `xhigh` or `max`); OpenCode takes `--model <provider>/<model>`, with the effort as a `#low`, `#medium` or `#high` suffix; anything else is refused |
+| `harness_config` | a path, or a table by tool such as `{ claude = "claude-settings.json", antigravity = "agy-settings.json" }` | none | the tool's own settings file (`settings.json` for Claude or Antigravity, `config.toml` for Codex), a path beside this file, which the agent's tool takes as its base under Dockingbird's own keys (Antigravity strips six reserved keys: `modelProvider`, `customModelsConfig`, `gcp`, `sandboxProxy`, `trustedWorkspaces`, `statusLine`); OpenCode takes none, and `harness_config` is refused for it |
 | `mise_env` | text | none | mise's environments for the agent's toolchain, comma separated; `ci` makes mise read `mise.ci.toml` over `mise.toml` |
 | `[folders]` | table of connection name to `read` or `write` | `read` for every name left out | the access a folder connection gives the agent, for the connections an added config names in `connections`: `read` mounts the folder read-only and `write` mounts it read-write, at `/dockingbird/folders/NAME`; [connections.md](../../guides/connections.md) gives the steps |
 | `[subagents.NAME]` | one table | none | one helper the agent's tool may run, with its own `instructions` (required), `model`, `effort`, `max` and `tools`; a config holds one such table at most; [the subagent block](roles-and-connections.md#subagent-block) lists the keys |
@@ -112,7 +112,7 @@ server = "retry"
 
 | Key | Values | Default | What it does |
 |---|---|---|---|
-| `harness` | `claude`, `codex` or `antigravity`, never the config's own tool | none: no move, and the rules still retry and report | the tool the agent moves to (all six directed pairs across `claude`, `codex` and `antigravity` are supported) |
+| `harness` | `claude`, `codex` or `antigravity`, never the config's own tool (`opencode` is refused here, and a config on `opencode` takes no `[fallback]`) | none: no move, and the rules still retry and report | the tool the agent moves to (all six directed pairs across `claude`, `codex` and `antigravity` are supported) |
 | `model` | that tool's model word | that tool's own | the fallback tool's model; given only beside `harness` |
 | `effort` | that tool's effort word | that tool's own | the fallback tool's effort; given only beside `harness` |
 | `placement` | `any` or `require-login` | `any` | `any` starts the agent where the fallback tool is not signed in, with its move off; `require-login` starts it only where that tool is signed in |
@@ -149,7 +149,7 @@ A `usage_limit` retry takes neither `retry_wait` nor `retry_max`. It waits 1, 5 
 | `browser` | `chrome` | a Google Chrome of Dockingbird's own in a container beside the agent, which `dockingbird watch` shows; the browser tools come with it whatever `tools` says |
 | `browser_extensions` | list | with a browser: each entry a Chrome Web Store link, a 32-letter extension id, or an absolute folder (`/` or `~/` first) that holds a `manifest.json` |
 | `[browser_policy]` | table | with a browser: Chrome policies by Google's names; policies that would cut Dockingbird's control of the browser are refused |
-| `local_model` | model tag | a tag as `docker model ls` lists it, run on this Mac by Docker Desktop's Model Runner; used with `egress = "models"` |
+| `local_model` | model tag | a tag as `docker model ls` lists it, run on this Mac by Docker Desktop's Model Runner; used with `egress = "models"`; for OpenCode the model is `dockingbird-local/<tag>` and needs no key, and the Model Runner context must be at least 49152 tokens (see [your-own-commands.md](../../guides/your-own-commands.md#run-opencode-on-a-local-model)) |
 | `version` | a tool version such as `"2.1.285"` | pins this config's tool version, at the top level or in one command |
 
 ## What a checkout you marked untrusted turns off

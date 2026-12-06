@@ -72,7 +72,7 @@ Dockingbird checks no Engine version. Engine 27 refuses the agent's network with
    Agents already running keep theirs.
    ```
 
-3. Change one start. The flag exists on `claude`, `codex`, `agy` and `start`. An agent you pick up again keeps the mode of its last start.
+3. Change one start. The flag exists on `claude`, `codex`, `agy`, `opencode` and `start`. An agent you pick up again keeps the mode of its last start.
 
    ```bash
    dockingbird claude --egress models
@@ -106,6 +106,7 @@ Your Claude or Codex login may go through a gateway, such as a proxy on your Mac
 
 - The gateway must be named by a host name. A gateway named by an IP address, such as `https://10.0.0.5:8443`, cannot be admitted. The start prints [`START_GATEWAY_UNREACHABLE`](../troubleshooting.md#start_gateway_unreachable) and makes nothing. Point the tool at the gateway's host name, or start with `--egress full`, which reaches the gateway directly.
 - A gateway whose host name resolves to a public address is admitted like any other allowed host, on every port.
+- An OpenCode agent does not accept `--base-url`. In `models` and `allowlist` its proxy admits the host of the provider its model names, and the providers' hosts are `api.z.ai`, `open.bigmodel.cn`, `dashscope-intl.aliyuncs.com`, `dashscope.aliyuncs.com` and `openrouter.ai`. An OpenCode agent on a `local_model` has its proxy admit Docker Model Runner on this Mac, as other tools' local-model agents do, and is refused in `none` (`LOCAL_MODEL_NO_NETWORK`).
 - Antigravity does not accept `--base-url`; its default `models` and `allowlist` hosts already include Gemini (`generativelanguage.googleapis.com`), Vertex AI (`aiplatform*.googleapis.com`), Cloud Code, Business AI Code, Discovery Engine, `oauth2.googleapis.com`, `iamcredentials.googleapis.com` and `sts.googleapis.com`.
 - An agent keeps the gateway and the proxy rules it started with. A changed gateway reaches it at its next start. [sign-in-and-api-keys.md](sign-in-and-api-keys.md) says how Dockingbird follows the login.
 

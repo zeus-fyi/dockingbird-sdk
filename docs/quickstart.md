@@ -38,7 +38,7 @@ commands:
 This page takes you from a fresh computer to a running agent, then through the daily loop and a clean uninstall.
 Each step ends with the line Dockingbird prints when it worked, and each step links to its own page for detail.
 
-Dockingbird runs Claude Code, Codex and Antigravity (Gemini) side by side on your git repo, each in its own container.
+Dockingbird runs Claude Code, Codex, Antigravity (Gemini) and OpenCode side by side on your git repo, each in its own container.
 They never overwrite each other or touch your Mac, and their work comes back to you as commits.
 
 ## Before you start
@@ -254,7 +254,7 @@ dockingbird stop
 - `dockingbird login claude` signs in again, `dockingbird update` gets the latest versions, and `dockingbird clean` frees disk space.
 - `dockingbird docs "query"` searches Dockingbird's bundled docs offline, and `dockingbird ask "how do I ..."` answers natural-language questions grounded in those docs (citing paths and anchors). See [search the docs](search.md).
 - A second computer joins with `dockingbird fleet hosts set NAME --ssh DEST`, or with `--gcloud VM --zone ZONE --project PROJECT`. [Choose a topology](getting-started/choose-a-topology.md) compares the options.
-- `dockingbird ui --install` downloads the pinned `dockingbird-gui` (`0.1.26`) and its five legal/checksum files (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `dockingbird-gui-licences.json`, `SHA256SUMS`) over HTTPS from `https://license.zeus.fyi/gui/<version>/` using your activation's download token, SHA-256 verified, into `~/.local/share/dockingbird/bin/dockingbird-gui` and `~/.local/bin/dockingbird-gui` (`dockingbird update` keeps it current on macOS). `dockingbird ui` opens every agent in one window with your inbox beside it. See [the GUI](guides/gui.md).
+- `dockingbird ui --install` downloads the pinned `dockingbird-gui` (`0.1.27`) and its five legal/checksum files (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `dockingbird-gui-licences.json`, `SHA256SUMS`) over HTTPS from `https://license.zeus.fyi/gui/<version>/` using your activation's download token, SHA-256 verified, into `~/.local/share/dockingbird/bin/dockingbird-gui` and `~/.local/bin/dockingbird-gui` (`dockingbird update` keeps it current on macOS). `dockingbird ui` opens every agent in one window with your inbox beside it. See [the GUI](guides/gui.md).
 
 ## 6. Delegate
 
