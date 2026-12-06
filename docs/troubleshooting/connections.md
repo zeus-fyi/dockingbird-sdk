@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting index: configs, connections and host resources"
-summary: "The 217 message ids about your own commands, connections, served resources, browsers and watch, each with when it appears."
+summary: "The 228 message ids about your own commands, connections, served resources, browsers and watch, each with when it appears."
 audience: daily
 commands: []
 ---
@@ -9,7 +9,7 @@ commands: []
 
 # Troubleshooting index: configs, connections and host resources
 
-Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 217 ids about your own commands, connections, served resources, browsers and watch.
+Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 228 ids about your own commands, connections, served resources, browsers and watch.
 
 | Id | When it appears |
 |---|---|
@@ -230,3 +230,14 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`LOCAL_MODEL_BACKEND_MISSING`](../troubleshooting.md#local_model_backend_missing) | You started an agent whose config names a local model, and Docker Model Runner has no vLLM backend installed, which the model runs on, so nothing was started. |
 | [`LOCAL_MODEL_BACKEND_NOT_READY`](../troubleshooting.md#local_model_backend_not_ready) | You started an agent whose config names a local model while Docker Model Runner's vLLM backend was still installing, or was in error (the message shows Docker's words), so nothing was started. |
 | [`LOCAL_MODEL_NOT_PULLED`](../troubleshooting.md#local_model_not_pulled) | You started an agent whose config names a local model that Docker Model Runner hasn't pulled on this Mac, so nothing was started. |
+| [`BROWSER_STARTED`](../troubleshooting.md#browser_started) | You ran `dockingbird browser start`: the standalone Chrome browser sidecar is running and stays up until `dockingbird browser stop`. |
+| [`BROWSER_STOPPED`](../troubleshooting.md#browser_stopped) | You ran `dockingbird browser stop`: the standalone Chrome browser sidecar and its socket volume and egress resources have been removed. |
+| [`BROWSER_NONE`](../troubleshooting.md#browser_none) | You ran `dockingbird browser list` or `dockingbird browser stop --all` when no standalone browsers were recorded. |
+| [`BROWSER_NOT_FOUND`](../troubleshooting.md#browser_not_found) | You ran `dockingbird browser stop NAME` for a name that isn't a recorded standalone browser. |
+| [`BROWSER_NAME_IN_USE`](../troubleshooting.md#browser_name_in_use) | You ran `dockingbird browser start` or `dockingbird browser mcp` with a `--as NAME` already held by an agent, an agent's browser, or a running standalone browser. |
+| [`BROWSER_NAME_INVALID`](../troubleshooting.md#browser_name_invalid) | You passed a browser name that isn't a lowercase slug of letters, digits, and hyphens starting with a letter or digit. |
+| [`BROWSER_EGRESS_INVALID`](../troubleshooting.md#browser_egress_invalid) | You ran `dockingbird browser start` or `dockingbird browser mcp` with an invalid `--egress` or `--allow` combination, or your home default egress is `models` (which requires an agent harness). |
+| [`BROWSER_ATTACH_OPTIONS`](../troubleshooting.md#browser_attach_options) | You passed `--egress` or `--allow` to `dockingbird browser mcp --as NAME` while attaching to an already-running persistent standalone browser. |
+| [`BROWSER_STOP_TARGET_REQUIRED`](../troubleshooting.md#browser_stop_target_required) | You ran `dockingbird browser stop` with neither a browser name nor `--all`. |
+| [`BROWSER_STOP_NAMES_WITH_ALL`](../troubleshooting.md#browser_stop_names_with_all) | You ran `dockingbird browser stop` with both browser names and `--all`. |
+| [`BROWSER_AGENT_NAME_CONFLICT`](../troubleshooting.md#browser_agent_name_conflict) | You tried to start an agent whose name is already held by a standalone browser sidecar. |

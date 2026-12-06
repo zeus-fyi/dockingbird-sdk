@@ -1,6 +1,6 @@
 ---
 title: Frequently asked questions
-summary: Fifteen first-week questions, each answered in three lines with one link to the page that holds the detail.
+summary: Sixteen first-week questions, each answered in three lines with one link to the page that holds the detail.
 audience: first-day
 commands: []
 ---
@@ -9,7 +9,7 @@ commands: []
 
 # Frequently asked questions
 
-Fifteen questions, three lines each. The questions cover the prerequisites and the key, what the agent sees, sync, two agents on one branch, a shared key, the slow first start, a closed lid, Claude Code against Codex and Antigravity, support, a new laptop, personal non-commercial use and sign-up, offline use, the GUI, and searching or asking the docs from the CLI. The last line of each answer is a link.
+Sixteen questions, three lines each. The questions cover the prerequisites and the key, what the agent sees, sync, two agents on one branch, a shared key, the slow first start, a closed lid, Claude Code against Codex and Antigravity, support, a new laptop, personal non-commercial use and sign-up, offline use, the GUI, searching or asking the docs from the CLI, and using the containerized browser from an external host agent. The last line of each answer is a link.
 
 ## What do I need: Mac or Linux, Docker, uv, git, disk?
 You need an Apple silicon Mac or arm64 Linux, Docker Desktop (Docker Engine with buildx on Linux), uv, and git at `/usr/bin/git`.
@@ -85,3 +85,8 @@ See [the GUI](guides/gui.md).
 Run `dockingbird docs "query"` to search Dockingbird's bundled documentation offline, or `dockingbird ask "how do I ..."` to synthesize a concise answer grounded in the bundled docs with path and anchor citations (`--offline` skips synthesis and prints the retrieved sections directly).
 Container agents on the bus get the same bundled index through the `bus_docs` MCP tool.
 See [search the docs](search.md).
+
+## Can an external agent running on my Mac outside Dockingbird use the containerized full browser without an agent container?
+Yes. Configure your host agent (Claude Code, Codex, Antigravity, OpenCode, or any MCP client) with `{"command": "dockingbird", "args": ["browser", "mcp"]}` to get all 11 Chrome `browser_*` tools over stdio with real X11 human-like input and zero agent container.
+By default `browser mcp` lazily starts an ephemeral Chrome sidecar on `browser_open` and tears it down on `browser_release` or stdio EOF; pass `--as NAME` to attach to a persistent browser started with `dockingbird browser start --as NAME` (and watch it live with `dockingbird browser watch NAME`).
+See [use the containerized browser from an external host agent](guides/standalone-browser.md).

@@ -17,6 +17,8 @@ An added config with `browser = "chrome"` gives each of its agents a headed Goog
 
 A browser of your Mac, lent through `connect --browser`, is another route, covered in [the MCP servers, services and browsers guide](mcp-and-services.md). [The connections guide](connections.md) compares the two.
 
+If you want an **external agent running directly on your Mac or Linux host** (such as Claude Code, Codex, Antigravity, OpenCode, or a script) to drive Dockingbird's containerized Chrome sidecar **without launching a Dockingbird agent container**, use `dockingbird browser mcp` instead; see [Use the containerized browser from an external host agent](standalone-browser.md).
+
 ## Before you start
 
 - Docker runs, and Dockingbird is set up. `dockingbird status` must not print "Dockingbird isn't set up yet."

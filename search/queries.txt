@@ -138,3 +138,10 @@ opencode local model docker model runner	docs/guides/your-own-commands.md|docs/r
 OPENCODE_LATER	docs/troubleshooting.md#opencode_later
 SET_OPENCODE_PROVIDER	docs/troubleshooting.md#set_opencode_provider
 connect vault identifier first	docs/guides/connections.md|docs/guides/secrets-vault.md|docs/reference/commands.md
+
+# Standalone host browser sidecar (dockingbird browser, Spec 039)
+how can an external host agent on macOS use the containerized full browser without an agent container	docs/guides/standalone-browser.md|docs/faq.md
+configure dockingbird browser mcp for external host agent	docs/guides/standalone-browser.md|docs/reference/commands.md|docs/reference/integration/mcp.md
+dockingbird browser start stop list watch	docs/guides/standalone-browser.md|docs/reference/commands.md
+BROWSER_ATTACH_OPTIONS	docs/troubleshooting.md#browser_attach_options
+BROWSER_AGENT_NAME_CONFLICT	docs/troubleshooting.md#browser_agent_name_conflict

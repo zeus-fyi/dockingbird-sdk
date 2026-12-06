@@ -30151,3 +30151,145 @@ Pass --model NAME or set {name}, or run: dockingbird ask -h
 Next step: dockingbird ask -h
 
 Exit status: 2 (usage).
+
+### BROWSER_STARTED
+
+When: You ran `dockingbird browser start`: the standalone Chrome browser sidecar is running and stays up until `dockingbird browser stop`.
+
+```text
+Browser {name} is running (egress: {egress}).
+Watch live: dockingbird browser watch {name}
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### BROWSER_STOPPED
+
+When: You ran `dockingbird browser stop`: the standalone Chrome browser sidecar and its socket volume and egress resources have been removed.
+
+```text
+Stopped browser {name}.
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### BROWSER_NONE
+
+When: You ran `dockingbird browser list` or `dockingbird browser stop --all` when no standalone browsers were recorded.
+
+```text
+No standalone browsers are running.
+Start one: dockingbird browser start
+```
+
+Next step: none; it only informs.
+
+Exit status: 0 (done).
+
+### BROWSER_NOT_FOUND
+
+When: You ran `dockingbird browser stop NAME` for a name that isn't a recorded standalone browser. Run `dockingbird browser list` to see standalone browsers.
+
+```text
+No standalone browser named {name} was found.
+List standalone browsers: dockingbird browser list
+```
+
+Next step: dockingbird browser list
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### BROWSER_NAME_IN_USE
+
+When: You ran `dockingbird browser start` or `dockingbird browser mcp` with a `--as NAME` already held by an agent, an agent's browser, or a running standalone browser.
+
+```text
+The name {name} is already in use ({why}).
+Pick another name with --as NAME, or run: dockingbird browser list
+```
+
+Next step: dockingbird browser list
+
+Exit status: 1 (a problem Dockingbird printed).
+
+### BROWSER_NAME_INVALID
+
+When: You passed a browser name that isn't a lowercase slug of letters, digits, and hyphens starting with a letter or digit.
+
+```text
+{name} isn't a valid browser name.
+Use lowercase letters, digits and hyphens, or run: dockingbird browser -h
+```
+
+Next step: dockingbird browser -h
+
+Exit status: 2 (usage).
+
+### BROWSER_EGRESS_INVALID
+
+When: You ran `dockingbird browser start` or `dockingbird browser mcp` with an invalid `--egress` or `--allow` combination, or your home default egress is `models` (which requires an agent harness). Choose `full`, `allowlist` with `--allow HOST`, or `none`.
+
+```text
+Standalone browser egress is invalid: {why}.
+Use full, allowlist --allow HOST, or none (see: dockingbird browser -h).
+```
+
+Next step: dockingbird browser -h
+
+Exit status: 2 (usage).
+
+### BROWSER_ATTACH_OPTIONS
+
+When: You passed `--egress` or `--allow` to `dockingbird browser mcp --as NAME` while attaching to an already-running persistent standalone browser. Omit those flags to attach, or stop and restart the browser with the new egress settings.
+
+```text
+Can't combine --egress or --allow with running browser {name}.
+Omit --egress and --allow, or restart it (see: dockingbird browser -h).
+```
+
+Next step: dockingbird browser -h
+
+Exit status: 2 (usage).
+
+### BROWSER_STOP_TARGET_REQUIRED
+
+When: You ran `dockingbird browser stop` with neither a browser name nor `--all`.
+
+```text
+Name one or more browsers to stop, or pass --all.
+Example: dockingbird browser stop browser-1 (see: dockingbird browser -h).
+```
+
+Next step: dockingbird browser -h
+
+Exit status: 2 (usage).
+
+### BROWSER_STOP_NAMES_WITH_ALL
+
+When: You ran `dockingbird browser stop` with both browser names and `--all`. Pass one or the other.
+
+```text
+Can't combine browser names with --all.
+Pass either browser names or --all (see: dockingbird browser -h).
+```
+
+Next step: dockingbird browser -h
+
+Exit status: 2 (usage).
+
+### BROWSER_AGENT_NAME_CONFLICT
+
+When: You tried to start an agent whose name is already held by a standalone browser sidecar. Stop that browser with `dockingbird browser stop NAME` or start the agent under another name.
+
+```text
+Can't start agent {name}: a standalone browser already uses that name.
+Run dockingbird browser list to inspect it, or choose another name.
+```
+
+Next step: dockingbird browser list
+
+Exit status: 1 (a problem Dockingbird printed).

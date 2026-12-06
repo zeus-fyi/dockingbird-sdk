@@ -47,6 +47,7 @@ The folder itself has mode 0700.
 | `results/AGENT/` | the files `dockingbird results` saved, one folder per agent | 0700, files 0600 |
 | `connections/ID.json` | the catalogue `dockingbird connect` saved for one connection: each repo, branch and key path; a key's copy lives in a Docker volume, never here | 0700 |
 | `agents/NAME/spec.json`, `tmp.json`, `browser.json` | how each agent started (for rolling updates), its kept `/tmp` and `/var/tmp` volumes (`tmp.json`), and its live browser sidecar and egress proxy record (`browser.json`, kept for up to 72 hours across unasked exits and `--for-pickup` continuations); `clean NAME` removes all three and the resources they name | 0700, files 0600 |
+| `browsers/NAME.json`, `browsers/NAME-screenshots/` | standalone browser records created by `dockingbird browser start` (persistent) or `dockingbird browser mcp` (ephemeral, carrying `owner_pid` for orphan sweeping) and host PNG screenshots written by `browser_screenshot`; removed by `dockingbird browser stop`, ephemeral exit, or `clean --all` | 0700, files 0600 |
 | `configs/NAME/` | a config you added: its copy, `config.toml` and the files it names (up to 1,028 registered configs, with inactive copies evicted in least-recently-used order while live and selected configs stay protected) | 0700, files 0600 |
 | `configs/index.json` | the list of the configs you added | 0600 |
 | `vaults/` | the password stores a vault connection reads | 0700 |
@@ -84,7 +85,7 @@ The folder itself has mode 0700.
 | `dockingbird-home-codex` | Codex's credentials store, its saved API key and your rules' copy |
 | `dockingbird-home-antigravity` | Antigravity's credentials store (OAuth token, saved Gemini API key or Google Cloud ADC) and your rules' copy |
 | `dockingbird-home-opencode` | OpenCode's per-provider saved API keys and your rules' copy |
-| `dockingbird-browser-sock-NAME` | per-agent volume (one per agent whose config asks for a browser); removed once the agent's container is gone (or kept for up to 72 hours across unasked exits and `--for-pickup` continuations) |
+| `dockingbird-browser-sock-NAME` | per-browser socket volume (one per agent with a browser or standalone `dockingbird browser` sidecar); removed when the agent or standalone browser stops (or kept for up to 72 hours across unasked agent exits and `--for-pickup` continuations) |
 
 ## In your checkout
 

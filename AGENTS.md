@@ -35,6 +35,7 @@ The first words of each row name the question. Open the first page, then the oth
 | First run and the daily loop: init, the first start, status, sync, stop | [first run](docs/getting-started/first-run.md) | [daily loop](docs/guides/daily-loop.md), [sync model](docs/concepts/sync-model.md) |
 | Delegating a task: start, wait, inbox, read, send, results | [delegating tasks](docs/guides/delegating-tasks.md) | [delegate_and_wait.py](examples/tasks/delegate_and_wait.py) |
 | Connections: a GitHub repo, a folder, a database, an MCP server, a program, a browser | [connections](docs/guides/connections.md) | [databases](docs/guides/databases.md), [GitHub](docs/guides/github.md) |
+| Standalone containerized browser from an external host agent (`dockingbird browser mcp`, `start`, `stop`, `list`, `watch`) | [standalone browser](docs/guides/standalone-browser.md) | [an agent's own browser](docs/guides/agent-browser.md), [commands](docs/reference/commands.md) |
 | Second computer: a host over ssh, or a cloud VM | [hosts](docs/guides/hosts.md) | [two Macs](examples/two-macs-ssh/README.md), [cloud VM](examples/cloud-vm-gcloud/README.md) |
 | Team fleet and the control plane | [team fleet](docs/guides/team-fleet.md) | [fleet scheduler](docs/guides/fleet-scheduler.md), [swarms](docs/guides/swarms.md), [control plane](docs/concepts/control-plane.md) |
 | Metrics | [metrics](docs/guides/metrics.md) | [Prometheus](docs/guides/prometheus.md), [metrics reference](docs/reference/metrics.md) |

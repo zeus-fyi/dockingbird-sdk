@@ -14,7 +14,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [First run](docs/getting-started/first-run.md): Make a repository ready with init, start the first agent, sign it in, and learn what the product prints at each point.
 - [Choose a topology](docs/getting-started/choose-a-topology.md): Pick one computer, two computers over ssh, a cloud VM or a team pool, and see which pages and examples each needs.
 - [Agent set-up prompt](docs/agent-setup-prompt.md): A block of plain text to paste into Claude Code or Codex so that it sets up Dockingbird on this computer with you.
-- [Frequently asked questions](docs/faq.md): Fifteen first-week questions, each answered in three lines with one link to the page that holds the detail.
+- [Frequently asked questions](docs/faq.md): Sixteen first-week questions, each answered in three lines with one link to the page that holds the detail.
 
 ## Concepts
 
@@ -61,6 +61,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Connect agents to GitHub](docs/guides/github.md): Connect a GitHub repository so agents fetch, push to allowed branch patterns, and open, comment on or merge pull requests while your SSH key and GitHub token stay with Dockingbird.
 - [MCP servers, services and browsers for agents](docs/guides/mcp-and-services.md): Give agents an MCP server by URL, a program of yours with typed arguments, or a browser, and serve them as yourself.
 - [An agent's own browser](docs/guides/agent-browser.md): Give an agent a full Google Chrome of its own in a container, turn it on in an added config, watch and take over its screen, hand its captcha pages to a solver of yours, and see how it ends with the agent.
+- [Use the containerized browser from an external host agent](docs/guides/standalone-browser.md): Run Dockingbird's hardened headed Chrome sidecar directly from Claude Code, Codex, Antigravity, OpenCode, or any external host agent on macOS or Linux via dockingbird browser mcp, with zero agent container, real X11 human-like input, egress isolation, and live VNC takeover.
 - [Give agents a database](docs/guides/databases.md): Connect a PostgreSQL database so agents query it, and write to it through a broker, without ever seeing its address or password.
 - [Sign agents in with a password vault](docs/guides/secrets-vault.md): Connect a gopass store so Dockingbird types a login's password and one-time code into an agent's browser, in its own Docker browser or on your Mac's Chrome, and the agent sees neither.
 - [Swarms](docs/guides/swarms.md): Write a swarm definition, choose each role's model and effort, check it, submit it with values, follow it in the queue and change it while it runs.
@@ -113,7 +114,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Troubleshooting index: homes, checkouts and toolchains](docs/troubleshooting/homes.md): The 120 message ids about Dockingbird homes, your checkout and its branches, init, toolchains, project rules and trust, each with when it appears.
 - [Troubleshooting index: agents, status, sync and clean](docs/troubleshooting/agents.md): The 346 message ids about starting agents, their status, sync, stop and clean, each with when it appears.
 - [Troubleshooting index: the bus](docs/troubleshooting/bus.md): The 80 message ids about tasks on the bus: send, wait, the inbox, read, questions and results, each with when it appears.
-- [Troubleshooting index: configs, connections and host resources](docs/troubleshooting/connections.md): The 217 message ids about your own commands, connections, served resources, browsers and watch, each with when it appears.
+- [Troubleshooting index: configs, connections and host resources](docs/troubleshooting/connections.md): The 228 message ids about your own commands, connections, served resources, browsers and watch, each with when it appears.
 - [Troubleshooting index: the fleet, swarms and the work queue](docs/troubleshooting/fleet.md): The 239 message ids about hosts, the fleet scheduler, the control plane, swarms and the work queue, each with when it appears.
 - [Troubleshooting index: benchmark jobs](docs/troubleshooting/benchmarks.md): The 51 message ids about Harbor benchmark jobs, each with when it appears.
 - [Troubleshooting index: sign-ins and the org store](docs/troubleshooting/sign-ins.md): The 93 message ids about signing in, API keys, signing out and the org login, each with when it appears.
