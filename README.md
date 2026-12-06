@@ -1,6 +1,6 @@
 ---
 title: Dockingbird
-summary: Dockingbird runs Claude Code, Codex and Antigravity (Gemini) side by side on your git repo, each agent in its own container.
+summary: Dockingbird runs Claude Code, Codex, Antigravity (Gemini) and OpenCode side by side on your git repo, each agent in its own container.
 audience: first-day
 commands:
   - uv tool install
@@ -66,7 +66,7 @@ commands:
 
 # Dockingbird
 
-Dockingbird runs Claude Code, Codex and Antigravity (Gemini) side by side on your git repo, each in its own container.
+Dockingbird runs Claude Code, Codex, Antigravity (Gemini) and OpenCode, the fourth harness, side by side on your git repo, each in its own container.
 Agents never overwrite each other and never touch your Mac.
 Each agent works on its own copy of your branch, and its work comes back to you as commits through `dockingbird sync`.
 Zeusfyi makes it, and it runs on an Apple silicon Mac or on arm64 Linux.
@@ -227,10 +227,12 @@ These commands cover a first day.
 | `dockingbird claude` | Starts Claude Code on the repo you are in, in its own container |
 | `dockingbird codex` | Starts Codex on the same repo, in another terminal |
 | `dockingbird agy` | Starts Antigravity (`agy` / Gemini) on the same repo, in its own container |
+| `dockingbird opencode -- --model PROVIDER/MODEL` | Starts OpenCode on the same repo, in its own container |
+| `dockingbird opencode -- --model PROVIDER/MODEL` | Starts OpenCode on the same repo, in its own container, with a provider key saved by `dockingbird login opencode --provider <id> --api-key` (or a `local_model`) |
 | `dockingbird status` | Shows who is working on what, and what needs you |
 | `dockingbird sync` | Takes the agents' commits and sends them yours |
 | `dockingbird login claude` | Signs in again (`claude`, `codex` or `agy`); `--api-key` uses an API key (Anthropic, OpenAI or Gemini) and `login agy --adc -` imports Google Cloud ADC |
-| `dockingbird update` | Gets the latest Dockingbird, Claude Code, Codex and Antigravity |
+| `dockingbird update` | Gets the latest Dockingbird, Claude Code, Codex, Antigravity and OpenCode |
 | `dockingbird clean` | Frees disk space |
 | `dockingbird stop` | Turns everything off; nothing is lost |
 | `dockingbird egress` | Shows or sets what agents can reach |
@@ -328,7 +330,7 @@ A connection lets agents use a resource while the secret stays with Dockingbird.
 
 | Command | What it does | Guide |
 |---|---|---|
-| `dockingbird ui --install` | Downloads the pinned `dockingbird-gui` (`0.1.26`) and its five legal/checksum files over HTTPS from `https://license.zeus.fyi/gui/<version>/` (authenticated with your activation's download token, SHA-256 verified) into `~/.local/share/dockingbird/bin/dockingbird-gui` and `~/.local/bin/dockingbird-gui`; needs no terminal | [The GUI](docs/guides/gui.md) |
+| `dockingbird ui --install` | Downloads the pinned `dockingbird-gui` (`0.1.27`) and its five legal/checksum files over HTTPS from `https://license.zeus.fyi/gui/<version>/` (authenticated with your activation's download token, SHA-256 verified) into `~/.local/share/dockingbird/bin/dockingbird-gui` and `~/.local/bin/dockingbird-gui`; needs no terminal | [The GUI](docs/guides/gui.md) |
 | `dockingbird ui` | Opens the GUI over your inbox and every agent, one tab for each terminal agent | [The GUI](docs/guides/gui.md) |
 | `dockingbird ui stop` | Stops the GUI's server; needs no terminal | [The GUI](docs/guides/gui.md) |
 
@@ -399,7 +401,7 @@ Every command here only reads.
 |---|---|---|
 | `dockingbird update --check` | Says whether a newer release is out | [Updates](docs/guides/updates.md) |
 | `dockingbird update` | Gets the latest release; with agents running, the new one takes over in place (`--wait` waits for the roll) | [Updates](docs/guides/updates.md) |
-| `dockingbird pin claude 2.1.285` | Runs one version of Claude Code, Codex or Antigravity; `pin --clear claude` follows the latest again | [Updates](docs/guides/updates.md) |
+| `dockingbird pin claude 2.1.285` | Runs one version of Claude Code, Codex, Antigravity or OpenCode; `pin --clear claude` follows the latest again | [Updates](docs/guides/updates.md) |
 | `dockingbird clean` | Frees disk space | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
 | `dockingbird clean claude-1` | Deletes that stopped agent, its kept copy, results and history | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
 | `dockingbird clean --all` | Removes everything Dockingbird made (entire home; see [reference safety hook](examples/block-clean-all-hook/README.md) to block agents from calling it) | [Clean and uninstall](docs/guides/clean-and-uninstall.md) |
@@ -448,7 +450,7 @@ Exit codes are 0 for done, 1 for a problem with its next step printed, and 2 for
 - [Run your own control plane](docs/guides/control-plane-setup.md) and [install a team fleet](docs/guides/team-fleet.md) cover a team's shared hosts.
 - [Message persistence](docs/concepts/message-persistence.md) and [agent tools](docs/reference/agent-tools.md) explain where messages live and what tools an agent gets.
 - [Search the docs](docs/search.md) covers offline search (`dockingbird docs`), grounded Q&A (`dockingbird ask`), and container `bus_docs`.
-- [Changes from v0.15.65 to v0.15.71](docs/release-notes/changes-v0.15.65-to-v0.15.71.md), [v0.15.29 to v0.15.64](docs/release-notes/changes-v0.15.29-to-v0.15.64.md), and [v0.7.0 to v0.15.28](docs/release-notes/changes-v0.7.0-to-v0.15.28.md) list what each release changed; [Stable releases](docs/stable-notes/README.md) holds promoted release notes.
+- [Changes from v0.15.72 to v0.15.75](docs/release-notes/changes-v0.15.72-to-v0.15.75.md), [v0.15.65 to v0.15.71](docs/release-notes/changes-v0.15.65-to-v0.15.71.md), [v0.15.29 to v0.15.64](docs/release-notes/changes-v0.15.29-to-v0.15.64.md), and [v0.7.0 to v0.15.28](docs/release-notes/changes-v0.7.0-to-v0.15.28.md) list what each release changed; [Stable releases](docs/stable-notes/README.md) holds promoted release notes.
 - [Troubleshooting](docs/troubleshooting.md) lists every message Dockingbird prints, by its id, with the next step.
 - [Third-party notices](docs/reference/third-party-notices.md) lists the licences and notices of the third-party software Dockingbird carries.
 - [Operator guide](docs/operator-guide.md) is the long form, with sign-ins, update, clean, licensing and what lives where.

@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting index: agents, status, sync and clean"
-summary: "The 342 message ids about starting agents, their status, sync, stop and clean, each with when it appears."
+summary: "The 346 message ids about starting agents, their status, sync, stop and clean, each with when it appears."
 audience: daily
 commands: []
 ---
@@ -9,7 +9,7 @@ commands: []
 
 # Troubleshooting index: agents, status, sync and clean
 
-Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 342 ids about starting agents, their status, sync, stop and clean.
+Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 346 ids about starting agents, their status, sync, stop and clean.
 
 | Id | When it appears |
 |---|---|
@@ -147,6 +147,8 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`SHARE_FINISHED`](../troubleshooting.md#share_finished) | An agent's share was interrupted (for example by a restart), and Dockingbird finished it. |
 | [`SHARE_UNPROVEN`](../troubleshooting.md#share_unproven) | An agent's share was interrupted, and Dockingbird can't tell how far it got. |
 | [`SHARE_RESIDUE`](../troubleshooting.md#share_residue) | An update of the agents' copy of a branch was interrupted and left git lock files there that Dockingbird can't tie to a step it finished, so their work on that branch is paused. |
+| [`START_OPENCODE_MODEL`](../troubleshooting.md#start_opencode_model) | You started an OpenCode agent with no model, or with a model that isn't `<provider>/<model>`: a provider id, a `/`, then the model's own name. |
+| [`OPENCODE_LATER`](../troubleshooting.md#opencode_later) | You asked OpenCode for something it does not have: a fallback to it or from it, or a settings file with `--harness-config` on `start` or `set`. |
 | [`STATUS_NOT_SET_UP`](../troubleshooting.md#status_not_set_up) | You ran `status` (or `sync`, `stop`, `clean`, `logout` or `mcp install`) before Dockingbird was set up. |
 | [`STATUS_SETTING_UP`](../troubleshooting.md#status_setting_up) | You ran `status` while another terminal is setting Dockingbird up. |
 | [`STATUS_OFF`](../troubleshooting.md#status_off) | You ran `status` while Docker or Dockingbird is off, and no agent is working. |
@@ -157,6 +159,7 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`STATUS_HOST_LOGIN`](../troubleshooting.md#status_host_login) | A line of `status`: the tools whose login on this computer Dockingbird follows, set by `dockingbird login claude --here` or a first start. |
 | [`STATUS_HOST_LOGIN_NOT_COPIED`](../troubleshooting.md#status_host_login_not_copied) | A line of `status` after the one that says a tool uses this computer's login: the last read of that login, after it changed on this computer or at a command, made no copy for the agents; how long ago and why. |
 | [`STATUS_SIGNIN_ANTIGRAVITY`](../troubleshooting.md#status_signin_antigravity) | A line of `status` after the sign-in lines, shown once this computer has an Antigravity sign-in, saved API key, or agent: whether Antigravity uses this computer's `agy` sign-in, a Dockingbird-only sign-in (login container or ADC), or a saved Gemini API key, or why the last read of this computer's `agy` sign-in made no copy. |
+| [`STATUS_SIGNIN_OPENCODE`](../troubleshooting.md#status_signin_opencode) | A line of `status` after the other sign-in lines, shown once this home has a saved OpenCode API key or an OpenCode agent: the providers it has a key for, or that it has none, with the command that saves one. |
 | [`STATUS_OFF_KEPT`](../troubleshooting.md#status_off_kept) | The heading of the agents' kept work on the screen `status` shows while Dockingbird is off. |
 | [`STATUS_HEADER`](../troubleshooting.md#status_header) | The first line of `status`: Dockingbird's version, signed in to both tools. |
 | [`STATUS_SIGNED_IN_ONE`](../troubleshooting.md#status_signed_in_one) | The first line of `status` when only one tool, or neither, is signed in, with the command for the other. |
@@ -245,6 +248,7 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`SET_SKILLS_REFUSED`](../troubleshooting.md#set_skills_refused) | You ran `dockingbird set NAME --skills`, and Dockingbird couldn't use what it names (an empty path between commas, a path with no skill, a link, a skill named twice, a skill folder named `synced`, or a file it can't read safely), or the agent's skills with those added would be more, or larger, than an agent may have. |
 | [`SET_EFFORT_INVALID`](../troubleshooting.md#set_effort_invalid) | You ran `dockingbird set --effort` for a Claude Code agent with a word that isn't one of its levels. |
 | [`SET_COMPACT_AT_INVALID`](../troubleshooting.md#set_compact_at_invalid) | You ran `dockingbird set NAME --compact-at` with a value in no form Claude Code's own `/autocompact` takes (`auto` for the tool's own window, a token count, `600k`, `1M`, or `600` for 600 thousand), or outside the agent's range: for a Claude Code agent 100K to 1M, the range its docs give (another value it would clamp or ignore without a word); for a Codex agent any count of tokens, since Codex documents no range; for an Antigravity agent 100K to 1M, since agy fails a turn below one message's size and ignores a point above its window. |
+| [`SET_OPENCODE_PROVIDER`](../troubleshooting.md#set_opencode_provider) | You ran `dockingbird set NAME --model` for an OpenCode agent with a model of another provider than the one it runs on, or of a provider Dockingbird doesn't know, or Dockingbird couldn't read the model it runs. |
 | [`SET_VALUE_INVALID`](../troubleshooting.md#set_value_invalid) | You ran `dockingbird set` with a model or effort Dockingbird can't hand to the tool as one argument: empty, with a control character, longer than the bound, starting with `-`, or (an effort) holding `=`. |
 | [`STOP_CONFIRM`](../troubleshooting.md#stop_confirm) | You ran `dockingbird stop` while agents are working, so it asks first. |
 | [`STOP_DECLINED`](../troubleshooting.md#stop_declined) | You answered no to `stop`'s question. |

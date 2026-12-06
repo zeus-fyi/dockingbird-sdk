@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting index: sign-ins and the org store"
-summary: "The 91 message ids about signing in, API keys, signing out and the org login, each with when it appears."
+summary: "The 93 message ids about signing in, API keys, signing out and the org login, each with when it appears."
 audience: daily
 commands: []
 ---
@@ -9,7 +9,7 @@ commands: []
 
 # Troubleshooting index: sign-ins and the org store
 
-Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 91 ids about signing in, API keys, signing out and the org login.
+Find a message id below to see when Dockingbird prints that message. Add `--verbose` to a command and every message also shows its id. With `--json`, each envelope carries the id as its `id` key. Each id links to its entry in the [catalogue](../troubleshooting.md): the message text, the next step and the exit status. This page holds the 93 ids about signing in, API keys, signing out and the org login.
 
 | Id | When it appears |
 |---|---|
@@ -20,7 +20,7 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`SIGNIN_DONE_KEY_REMOVED`](../troubleshooting.md#signin_done_key_removed) | The sign-in finished. |
 | [`DEVICE_AUTH_DISABLED`](../troubleshooting.md#device_auth_disabled) | Codex's sign-in didn't finish. |
 | [`SIGNED_OUT`](../troubleshooting.md#signed_out) | You ran `dockingbird logout`: the tool's sign-in and any saved key are gone. |
-| [`LOGOUT_NOT_SIGNED_IN`](../troubleshooting.md#logout_not_signed_in) | You ran `dockingbird logout` for a tool that had no sign-in and no saved key. |
+| [`LOGOUT_NOT_SIGNED_IN`](../troubleshooting.md#logout_not_signed_in) | You ran `dockingbird logout` for a tool that had no sign-in and no saved key, or `logout opencode --provider <id>` for a provider with no saved key. |
 | [`LOGOUT_AGENTS_RUNNING`](../troubleshooting.md#logout_agents_running) | You ran `dockingbird logout` while an agent of that tool is running. |
 | [`LOGOUT_FAILED`](../troubleshooting.md#logout_failed) | Signing out didn't finish, or the saved API key couldn't be removed. |
 | [`LOGIN_AGENTS_RUNNING`](../troubleshooting.md#login_agents_running) | You ran `dockingbird login` for a tool while one of its agents is running: a Claude agent keeps Claude's sign-in fresh, and a Codex or Antigravity agent could put its own sign-in back, so stop it first. |
@@ -34,7 +34,9 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`API_KEY_SAVED`](../troubleshooting.md#api_key_saved) | Dockingbird saved your API key. |
 | [`API_KEY_INVALID`](../troubleshooting.md#api_key_invalid) | The API key you pasted was empty or had spaces or control characters, or you pressed Ctrl-C at the question. |
 | [`BASE_URL_INVALID`](../troubleshooting.md#base_url_invalid) | You gave `--base-url` something that isn't an `https://` address. |
-| [`BASE_URL_UNSUPPORTED`](../troubleshooting.md#base_url_unsupported) | You gave `--base-url` for a tool that doesn't take one (Antigravity supports no custom base URL; `--base-url` works for Claude and Codex only). |
+| [`BASE_URL_UNSUPPORTED`](../troubleshooting.md#base_url_unsupported) | You gave `--base-url` for a tool that doesn't take one (Antigravity and OpenCode support no custom base URL; `--base-url` works for Claude and Codex only). |
+| [`LOGIN_KEY_ONLY`](../troubleshooting.md#login_key_only) | You ran `dockingbird login opencode` without `--api-key`, or with `--here`. |
+| [`PROVIDER_UNKNOWN`](../troubleshooting.md#provider_unknown) | You ran `dockingbird login opencode` or `logout opencode` with a `--provider` that isn't one of the OpenCode providers Dockingbird knows, or `login opencode --api-key` with no `--provider`, or `--provider` for a tool other than `opencode`. |
 | [`LOGIN_TOKEN_ON_STDIN`](../troubleshooting.md#login_token_on_stdin) | You ran `dockingbird login claude --oauth-token -`, `dockingbird login codex --auth-json -`, or `dockingbird login agy --adc -` without piping the value in: it is read from standard input only, never from a terminal, a file or your Mac's own sign-ins. |
 | [`LOGIN_IMPORT_INVALID`](../troubleshooting.md#login_import_invalid) | The token or file you piped in was refused, before anything ran or by the sign-in store's own parser: a token must be one line of printable ASCII within the key's size bound, a Codex auth.json a Codex sign-in, and an Antigravity `--adc -` file a valid Google Cloud ADC JSON file within the sign-in store's size bound. |
 | [`LOGIN_IMPORT_FAILED`](../troubleshooting.md#login_import_failed) | Dockingbird could not keep the piped token or file for another reason than its content (the store was busy, unreadable or could not be written, or Docker gave no answer); nothing changed. |

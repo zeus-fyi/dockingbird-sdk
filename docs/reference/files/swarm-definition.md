@@ -80,7 +80,7 @@ Each `[[role]]` is one kind of agent.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `name` | slug | required | the role's name |
-| `harness` | `claude`, `codex` or `antigravity` | required, or from the library role or project file | the tool the agents run |
+| `harness` | `claude`, `codex`, `antigravity` or `opencode` | required, or from the library role or project file | the tool the agents run; `opencode` refuses `fallback`, `compact_at` and `harness_config` |
 | `model`, `effort` | string | [where they come from](#where-a-roles-model-and-effort-come-from) | override only; a role none of the sources gives one is refused |
 | `count` | integer or `"{{N}}"` | required | agents of the role at the start; at most 48 per home |
 | `min` | integer | the role's `count` | the fewest agents a retire leaves; the fleet admits a swarm once every role's `min` fits; a role that reviews or tests keeps at least 1 |
@@ -156,7 +156,7 @@ The first source that gives a value wins, separately for `model` and for `effort
 
 A role none of them gives is refused, as `refused: role[N].model: missing`. The lookup name is the role's `kind`, else the name `index.toml` `[defaults]` gives for what the role does: `reviewer` for a role that reviews, `tester` for one that tests, `implementer` otherwise. A role that names a new key, such as `use`, `instructions`, `skills` or `send_to`, tries its own name first, then its library role's name, then those two. The first name with a row in the project file or the store gives the values.
 
-Claude and Antigravity efforts are checked against `low`, `medium`, `high`, `xhigh` and `max` at submit. A Codex effort and every model word reach the tool as given, so a word the tool does not take fails at the agent's first request. [Claude Code, Codex and Antigravity](../../concepts/claude-code-and-codex.md#model-and-effort-per-role) recommends a model and an effort for each kind of role.
+Claude and Antigravity efforts are checked against `low`, `medium`, `high`, `xhigh` and `max` at submit, and an OpenCode effort against `low`, `medium` and `high`. An OpenCode model word is `<provider>/<model>`, and the effort reaches OpenCode as a `#<effort>` variant of it. A role on `opencode` is placed only on a home that has the OpenCode capability `opencode/<provider id>` for the provider its model names (the key saved with `dockingbird login opencode --provider <id> --api-key`, or a `local_model`), and a fleet admission without it holds the swarm. A `local_model` role runs OpenCode on Docker Model Runner vLLM (`dockingbird-local/<tag>`) and needs no key; its setup is in [your-own-commands.md](../../guides/your-own-commands.md#run-opencode-on-a-local-model). A Codex effort and every model word reach the tool as given, so a word the tool does not take fails at the agent's first request. [Claude Code, Codex and Antigravity](../../concepts/claude-code-and-codex.md#model-and-effort-per-role) recommends a model and an effort for each kind of role.
 
 ## A role's fallback
 
@@ -185,7 +185,7 @@ This table names no `model` or `effort`, so the submit takes them from the `code
 | `model` or `effort` left out takes the fallback tool's row by the role's lookup names: `[roles.<name>]` of the project file when its `harness` is the fallback's, else the store's row of the name and that tool | `fallback-model` when no row gives one |
 | `placement = "require-login"` and the role's `hosts` pin a host whose home is not signed in to the role's tool and its fallback tool, as of its last sample | `no-login-host` at `role[N].fallback.placement` |
 
-With `placement = "require-login"`, the fleet also holds the swarm off a host whose home is not signed in to the role's tool and its fallback tool, and `fleet why ID` names the hold `no_fallback_login`. Sign in there with `dockingbird login claude`, `dockingbird login codex` or `dockingbird login agy`. The role's config carries the table to each of its agents, which follow its rules as an agent started with that config does.
+With `placement = "require-login"`, the fleet also holds the swarm off a host whose home is not signed in to the role's tool and its fallback tool, and `fleet why ID` names the hold `no_fallback_login`. Sign in there with `dockingbird login claude`, `dockingbird login codex`, `dockingbird login agy` or `dockingbird login opencode --provider <id> --api-key`. The role's config carries the table to each of its agents, which follow its rules as an agent started with that config does.
 
 ## Values at submit
 

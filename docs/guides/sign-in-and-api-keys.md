@@ -1,6 +1,6 @@
 ---
 title: Sign-in and API keys
-summary: Reuse the Claude, Codex and Antigravity logins already on your computer, sign in again or as someone else, use an API key or Google Cloud ADC, and sign out.
+summary: Reuse the Claude, Codex and Antigravity logins already on your computer, sign in again or as someone else, use an API key, a per-provider OpenCode key or Google Cloud ADC, and sign out.
 audience: first-day
 commands:
   - login claude
@@ -11,9 +11,11 @@ commands:
   - login claude --api-key
   - login codex --api-key
   - login agy --api-key
+  - login opencode
   - logout claude
   - logout codex
   - logout agy
+  - logout opencode
 ---
 
 > Part of the Dockingbird customer docs. The index for agents is [llms.txt](../../llms.txt).
@@ -155,9 +157,29 @@ login_push = ["codex"]
 
 Restart the worker. Within 30 seconds of each change to `~/.codex/auth.json` on the worker's computer, the worker writes a copy to the same path on the host, mode 0600. The copy leaves out the refresh token, as `login codex --here` does, so it works until its access token expires. Codex on the worker's computer renews its token as you use it, and a new Codex sign-in there gives the host a new copy. `dockingbird status` shows when the pushed copy expires, and an expired copy is refused, never used. `login_push` stays Codex-only by design: Claude reaches its gateway, and Antigravity signs in locally on each host (`--here`, login container, `--api-key`, or `--adc -`) so Google OAuth refresh tokens never leave the host. [hosts-file.md](../reference/files/hosts-file.md) lists the rules, what happens to a host's own Codex login, and the three steps that stop the copy.
 
+## 9. Save an OpenCode provider key
+
+OpenCode has no login to reuse and no sign-in container. It takes one API key per provider:
+
+```bash
+dockingbird login opencode --provider openrouter --api-key
+```
+
+The command asks for that provider's key and hides what you type; without a terminal it reads the key from standard input. `--provider` is one of the seven hosted providers `zai`, `zai-coding-plan`, `zhipuai`, `zhipuai-coding-plan`, `alibaba`, `alibaba-cn` and `openrouter`. `--here`, an interactive OAuth login and `--base-url` are not supported for OpenCode.
+
+An OpenCode agent receives only the key of the provider its model names (`openrouter/<model>` gets the `openrouter` key) and cannot read another provider's. An agent that runs a `local_model` on Docker Model Runner vLLM (`dockingbird-local/<tag>`) needs no key. Done when `dockingbird status` lists the provider:
+
+```text
+OpenCode uses saved API keys for: openrouter.
+```
+
+Message id `STATUS_SIGNIN_OPENCODE`. With no key saved, `status` prints `OpenCode has no saved API key. Save one:` and the command above.
+
+To sign out, `dockingbird logout opencode --provider <id>` removes that one provider's key and `dockingbird logout opencode` removes every OpenCode key.
+
 ## Where the sign-in lives
 
-Each tool has a Docker volume — `dockingbird-home-claude`, `dockingbird-home-codex` and `dockingbird-home-antigravity` — that holds its credentials store and saved key (or ADC). Dockingbird itself mounts them. No agent does: an agent asks for its sign-in at its start and runs with a private home folder. An agent that works without a terminal takes a changed sign-in within about 20 seconds. Claude restarts between two tasks to use it and resumes its conversation. An agent at a terminal gets the new copy within the same time. Dockingbird writes nothing into your own Claude, Codex or Antigravity folders. See [data and privacy](data-and-privacy.md).
+Each tool has a Docker volume — `dockingbird-home-claude`, `dockingbird-home-codex`, `dockingbird-home-antigravity` and `dockingbird-home-opencode` — that holds its credentials store and saved key (or ADC). Dockingbird itself mounts them. No agent does: an agent asks for its sign-in at its start and runs with a private home folder. An agent that works without a terminal takes a changed sign-in within about 20 seconds. Claude restarts between two tasks to use it and resumes its conversation. An agent at a terminal gets the new copy within the same time. Dockingbird writes nothing into your own Claude, Codex, Antigravity or OpenCode folders. See [data and privacy](data-and-privacy.md).
 
 ## When it fails
 

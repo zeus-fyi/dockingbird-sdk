@@ -13,7 +13,7 @@ commands:
 
 > Part of the Dockingbird customer docs. The index for agents is [llms.txt](../../llms.txt).
 
-A config is a small TOML file that adds a command to Dockingbird, such as `dockingbird review "Check the login flow"`. Each command runs Claude Code, Codex or Antigravity with the settings you chose filled in. This page writes one, runs it, makes it the default, shares it across repos and removes it. Every key is in [the app config reference](../reference/files/app-config.md).
+A config is a small TOML file that adds a command to Dockingbird, such as `dockingbird review "Check the login flow"`. Each command runs Claude Code, Codex, Antigravity or OpenCode with the settings you chose filled in. This page writes one, runs it, makes it the default, shares it across repos and removes it. Every key is in [the app config reference](../reference/files/app-config.md).
 
 A command is a preset. `dockingbird review "Check the login flow"` is `dockingbird start --command review "Check the login flow"`, and the agent it starts is a delegated agent, named `review-1`, `review-2` and so on. Dockingbird ships no such command. The names `review`, `triage` and `notes` here are examples, and none exists until a config of yours adds it.
 
@@ -108,7 +108,7 @@ One command of a repo's configs may say `default = true`. In that checkout, `doc
 Using review from .dockingbird/review.toml for this checkout
 ```
 
-Two configs that each mark one command cancel each other out. A config that marks two commands is refused whole. A default in an added config is ignored, and `dockingbird claude`, `dockingbird codex` and `dockingbird agy` never use one.
+Two configs that each mark one command cancel each other out. A config that marks two commands is refused whole. A default in an added config is ignored, and `dockingbird claude`, `dockingbird codex`, `dockingbird agy` and `dockingbird opencode` never use one.
 
 ## Share a config across repos
 
@@ -171,6 +171,28 @@ into = "both"
 
 A repo's own config's skills apply only in a checkout you have not marked untrusted. An added config's paths are relative to its file's folder, and `config add` copies them with it, so its skills are the ones it had when you added it, until you add it again. `--skills PATHS` on a start does the same for that start, and a skill it names replaces the config's skill of the same name. [Give agents skills](skills.md) has every rule, the bounds and how each tool lists the skills.
 
+## Run OpenCode on a local model
+
+An added config can run OpenCode against a model that Docker Desktop's Model Runner serves on this Mac with its vLLM backend, the same `local_model` key the other tools use (see [app-config.md](../reference/files/app-config.md#keys-of-an-added-config-only-refused-in-a-repos-own-config)). OpenCode sees the model as `dockingbird-local/<tag>` and needs no API key, so a start does not ask for `dockingbird login opencode`.
+
+1. Set Model Runner up once, yourself, as [the operator guide](../operator-guide.md) describes for a local model: turn Model Runner on, run `docker model install-runner --backend vllm`, and pull the model with `docker model pull <tag>`.
+2. Give the model a context of at least 49152 tokens with `docker model configure --context-size 49152`. OpenCode asks for up to 32,000 output tokens, which a smaller context refuses.
+3. Add a config that names the harness, the tag and the `models` egress mode, then register it:
+
+   ```toml
+   command = "review"
+   harness = "opencode"
+   local_model = "<tag as docker model ls lists it>"
+   egress = "models"
+   ```
+
+   ```bash
+   dockingbird config add PATH --name review
+   dockingbird review
+   ```
+
+Done when `dockingbird status NAME` shows a `local model` row for the agent (`DETAIL_LOCAL_MODEL`). A swarm role takes the same `local_model` key. Only an added config may name one, `none` egress is refused (`LOCAL_MODEL_NO_NETWORK`), and `--model` after `--` is refused for such a config (`HARNESS_ARG_LOCAL_MODEL`). OpenCode still takes no `fallback`, `compact_at` or `harness_config`.
+
 ## A fallback tool
 
 A config's `[fallback]` table sets what a failed turn of its agents does: try it again, report it, or move the agent to the other tool with its conversation. Without the table every failure is reported.
@@ -226,7 +248,7 @@ A config's `[fallback]` table sets what a failed turn of its agents does: try it
 
 A repo's own config comes with the repo, so whoever can push to it decides what it says. In a checkout you marked untrusted with `dockingbird trust --off`, five keys are off: `harness_args`, `[env]`, `[skills]`, `harness_config` and `repo_settings = true`. An added config's `harness_args`, `[env]`, `[skills]` and `harness_config` apply everywhere, since you chose to add it. The page [trust-and-repo-settings.md](trust-and-repo-settings.md) has the whole trust model.
 
-`harness_args` take only Claude Code's `--model`, `--fallback-model`, `--max-turns` and `--effort`, with `low`, `medium`, `high`, `xhigh` or `max` as the effort; Codex's `--model`, `-m` and `-c model_reasoning_effort=LEVEL`; and Antigravity's `--model` and `--effort` (`low`, `medium`, `high`, `xhigh` or `max`). Anything else is refused, and the refusal names the allowed flags.
+`harness_args` take only Claude Code's `--model`, `--fallback-model`, `--max-turns` and `--effort`, with `low`, `medium`, `high`, `xhigh` or `max` as the effort; Codex's `--model`, `-m` and `-c model_reasoning_effort=LEVEL`; Antigravity's `--model` and `--effort` (`low`, `medium`, `high`, `xhigh` or `max`); and OpenCode's `--model <provider>/<model>`, with a `#low`, `#medium` or `#high` effort suffix. Anything else is refused, and the refusal names the allowed flags.
 
 Only an added config may name `connections` and `browser`, and only by the names of connections you recorded with `dockingbird connect`, never as a value. See [connections.md](connections.md). A value in any config's `[env]` flows into the agent's environment, where the agent can read it. A key or a password therefore goes in an added config and never in the repo's file. Dockingbird refuses a config that holds one of its own tokens, or a sign-in or API key it keeps.
 

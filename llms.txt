@@ -1,12 +1,12 @@
 # Dockingbird
 
-> Dockingbird runs Claude Code, Codex and Antigravity (Gemini) side by side on your git repo, each agent in its own container.
+> Dockingbird runs Claude Code, Codex, Antigravity (Gemini) and OpenCode side by side on your git repo, each agent in its own container.
 
 These are the customer docs, one line per page in reading order. Search them from a clone with `python3 search/search.py "your words"` ([how the search ranks](docs/search.md)). [docs/manifest.json](docs/manifest.json) lists the same pages with their audience, commands and message ids.
 
 ## Start here
 
-- [Dockingbird](README.md): Dockingbird runs Claude Code, Codex and Antigravity (Gemini) side by side on your git repo, each agent in its own container.
+- [Dockingbird](README.md): Dockingbird runs Claude Code, Codex, Antigravity (Gemini) and OpenCode side by side on your git repo, each agent in its own container.
 - [Quickstart](docs/quickstart.md): The one-page path from a fresh computer to a first agent, a daily loop and a clean uninstall.
 - [Prerequisites](docs/getting-started/prerequisites.md): What a computer needs before Dockingbird installs, with one check for each item.
 - [Install](docs/getting-started/install.md): Install Dockingbird with the one-step sh script or manually from Zeusfyi's release index, check binary paths and PATH setup, activate your computer, and install the GUI and tab completion.
@@ -23,7 +23,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Agents and the bus](docs/concepts/agents-and-the-bus.md): How a task reaches an agent, how its answers come back, what each bus command moves, and what an agent's life looks like from start to stop.
 - [Message persistence](docs/concepts/message-persistence.md): Where bus messages and deliveries are stored, what survives a restart, an update, a roll to a new engine and a take-over, what each delivery state means, and when old message bodies expire.
 - [The sync model](docs/concepts/sync-model.md): How the agents' commits reach your branch and yours reach them, what sync does when one or both sides moved, and what it refuses.
-- [Claude Code, Codex and Antigravity](docs/concepts/claude-code-and-codex.md): Where the three tools an agent runs differ in Dockingbird (Claude Code, Codex and Antigravity for Gemini), covering sign-in, API keys, Google Cloud ADC, naming, one-shot forms, config keys, rules files, versions, and the model and effort recommended for each swarm role on each tool.
+- [Claude Code, Codex, Antigravity and OpenCode](docs/concepts/claude-code-and-codex.md): Where the four tools an agent runs differ in Dockingbird (Claude Code, Codex, Antigravity for Gemini and OpenCode), covering sign-in, API keys, per-provider OpenCode keys, Google Cloud ADC, naming, one-shot forms, config keys, rules files, versions, and the model and effort recommended for each swarm role on each tool.
 - [Swarms and roles](docs/concepts/swarms-and-roles.md): What a swarm definition holds, how roles, counts and send_to shape a team, where a role's model and effort come from, how values are given at submit, and what a workload is.
 - [Fleet and hosts](docs/concepts/fleet-and-hosts.md): How the hosts file differs from the scheduler's pool, why a host keeps one name, how placement orders hosts, and what a worker and an admitter do.
 - [The fleet scheduler](docs/concepts/fleet-scheduler.md): The fleet scheduler is a pool of hosts on your organisation's PostgreSQL store that queues swarms and check runs and admits each where it fits.
@@ -45,7 +45,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Give agents skills](docs/guides/skills.md): Give an agent skills its tool lists as its own, at one start, from a config, on a running agent or for a swarm role.
 - [Toolchains and dependencies](docs/guides/toolchains.md): See, install, lock and change the language versions agents get from your repo's mise.toml or .tool-versions.
 - [Trust and repo settings](docs/guides/trust-and-repo-settings.md): Decide which checkouts load their own settings, hooks, MCP servers, rules and dependency installs inside an agent, and add rules of your own for every agent.
-- [Sign-in and API keys](docs/guides/sign-in-and-api-keys.md): Reuse the Claude, Codex and Antigravity logins already on your computer, sign in again or as someone else, use an API key or Google Cloud ADC, and sign out.
+- [Sign-in and API keys](docs/guides/sign-in-and-api-keys.md): Reuse the Claude, Codex and Antigravity logins already on your computer, sign in again or as someone else, use an API key, a per-provider OpenCode key or Google Cloud ADC, and sign out.
 - [Egress and what agents can reach](docs/guides/egress-and-network.md): Choose how far an agent reaches on the network, with four egress modes, an allowlist, and what a blocked host sees.
 - [Hosts](docs/guides/hosts.md): Add a second computer or a cloud VM as a host, read every agent on every host, attach to one, and read one Mac's load.
 - [Licensing](docs/guides/licensing.md): Activate a computer, read its status, list and free seats, move a seat to a new laptop, give a seat back, and read each license message.
@@ -111,12 +111,12 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [First start stops](docs/troubleshooting/first-start-stops.md): Each place the first dockingbird claude can stop, in the order you meet it, with what the screen shows and the fix.
 - [Troubleshooting index: install, Docker, licensing and the command line](docs/troubleshooting/install.md): The 74 message ids about installing, Docker, the license and typing a command, each with when it appears.
 - [Troubleshooting index: homes, checkouts and toolchains](docs/troubleshooting/homes.md): The 120 message ids about Dockingbird homes, your checkout and its branches, init, toolchains, project rules and trust, each with when it appears.
-- [Troubleshooting index: agents, status, sync and clean](docs/troubleshooting/agents.md): The 342 message ids about starting agents, their status, sync, stop and clean, each with when it appears.
+- [Troubleshooting index: agents, status, sync and clean](docs/troubleshooting/agents.md): The 346 message ids about starting agents, their status, sync, stop and clean, each with when it appears.
 - [Troubleshooting index: the bus](docs/troubleshooting/bus.md): The 80 message ids about tasks on the bus: send, wait, the inbox, read, questions and results, each with when it appears.
 - [Troubleshooting index: configs, connections and host resources](docs/troubleshooting/connections.md): The 217 message ids about your own commands, connections, served resources, browsers and watch, each with when it appears.
 - [Troubleshooting index: the fleet, swarms and the work queue](docs/troubleshooting/fleet.md): The 239 message ids about hosts, the fleet scheduler, the control plane, swarms and the work queue, each with when it appears.
 - [Troubleshooting index: benchmark jobs](docs/troubleshooting/benchmarks.md): The 51 message ids about Harbor benchmark jobs, each with when it appears.
-- [Troubleshooting index: sign-ins and the org store](docs/troubleshooting/sign-ins.md): The 91 message ids about signing in, API keys, signing out and the org login, each with when it appears.
+- [Troubleshooting index: sign-ins and the org store](docs/troubleshooting/sign-ins.md): The 93 message ids about signing in, API keys, signing out and the org login, each with when it appears.
 - [Troubleshooting index: updates](docs/troubleshooting/updates.md): The 57 message ids about checking for and installing updates, pins and the switch to a new version, each with when it appears.
 - [Troubleshooting index: the GUI, the MCP server and shell completion](docs/troubleshooting/gui-and-mcp.md): The 29 message ids about the GUI, the MCP server and shell completion, each with when it appears.
 - [Troubleshooting](docs/troubleshooting.md): Every message Dockingbird prints, by id: when it appears, its text, the next step it gives and its exit status.
@@ -153,6 +153,7 @@ These are the customer docs, one line per page in reading order. Search them fro
 - [Stable release v0.15.71](docs/stable-notes/v0.15.71.md): Customer release notes for Dockingbird stable version v0.15.71.
 - [Stable release v0.15.60](docs/stable-notes/v0.15.60.md): Customer release notes for Dockingbird stable version v0.15.60.
 - [Next release, draft](docs/release-notes/next.md): The draft notes of the next Dockingbird release, written as its changes land.
+- [Dockingbird changes from v0.15.72 to v0.15.75](docs/release-notes/changes-v0.15.72-to-v0.15.75.md): One page of the customer-facing changes in each release from v0.15.72 to v0.15.75, newest first, covering OpenCode GA as the fourth harness, dockingbird-gui 0.1.27, connect --identifier-first for username-first logins, the Claude screen-mode retry fix, AGENT_FEEDER_FAILED log traceback frames, and the refreshed offline docs index.
 - [Dockingbird changes from v0.15.65 to v0.15.71](docs/release-notes/changes-v0.15.65-to-v0.15.71.md): One page of the customer-facing changes in each release from v0.15.65 to v0.15.71, newest first, covering dockingbird agy, structured waits, dockingbird docs and ask, Claude model-fallback suppression, bus_request job summaries, authenticated HTTPS GUI downloads, zeusfyi-license 0.1.6, and active license enforcement.
 - [Dockingbird changes from v0.15.29 to v0.15.64](docs/release-notes/changes-v0.15.29-to-v0.15.64.md): One page of the customer-facing changes in each release from v0.15.29 to v0.15.64, newest first, with the upgrade step of each release that needs one.
 - [Dockingbird changes from v0.7.0 to v0.15.28](docs/release-notes/changes-v0.7.0-to-v0.15.28.md): One page of the changes a customer sees in each release from v0.7.0 to v0.15.28, newest first, with the upgrade step of each release that needs one.

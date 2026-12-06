@@ -77,7 +77,7 @@ Licensing is enforced (`zeusfyi-license 0.1.6`): a revoked, suspended, or expire
 See [offline behavior](guides/licensing.md#offline-behavior-and-day-counts).
 
 ## Is there a GUI?
-Yes. After `dockingbird license activate`, run `dockingbird ui --install` to download the pinned `dockingbird-gui` (`0.1.26`) and its legal/checksum files over HTTPS from `https://license.zeus.fyi/gui/<version>/` (SHA-256 verified), then `dockingbird ui` opens one window with a tab for each agent and your inbox beside them.
+Yes. After `dockingbird license activate`, run `dockingbird ui --install` to download the pinned `dockingbird-gui` (`0.1.27`) and its legal/checksum files over HTTPS from `https://license.zeus.fyi/gui/<version>/` (SHA-256 verified), then `dockingbird ui` opens one window with a tab for each agent and your inbox beside them.
 It runs on Apple silicon Macs and arm64 Linux, and `dockingbird update` keeps it current automatically on macOS.
 See [the GUI](guides/gui.md).
 

@@ -17,7 +17,7 @@ Explained in [Architecture](architecture.md).
 
 ## agent
 
-An agent is one Claude Code, Codex or Antigravity process that runs in its own container with its own copy of a branch. Dockingbird names agents `claude-1`, `codex-1`, `antigravity-1` and so on, or by the name you give with `--as`.
+An agent is one Claude Code, Codex, Antigravity or OpenCode process that runs in its own container with its own copy of a branch. Dockingbird names agents `claude-1`, `codex-1`, `antigravity-1`, `opencode-1` and so on, or by the name you give with `--as`.
 
 Explained in [Agents and the bus](agents-and-the-bus.md).
 

@@ -63,7 +63,7 @@ Dockingbird works on a git repository and copies your branch for the agents, so 
 /usr/bin/git --version
 ```
 
-Done when `/usr/bin/git` prints its version. You do not need to manually install `zeusfyi-license`, `dockingbird-gui`, Claude Code, Codex, or Antigravity on your host — Dockingbird installs and verifies them automatically under `~/.local/share/dockingbird`.
+Done when `/usr/bin/git` prints its version. You do not need to manually install `zeusfyi-license`, `dockingbird-gui`, Claude Code, Codex, Antigravity, or OpenCode on your host — Dockingbird installs and verifies them automatically under `~/.local/share/dockingbird`.
 
 ## 4. Disk space and network
 
@@ -73,12 +73,12 @@ The build also fills a folder of Ubuntu packages, `apt-pool`, inside the Docking
 The home is `~/.local/share/dockingbird` unless `DOCKINGBIRD_HOME` names another folder.
 Docker keeps the build cache of Dockingbird's image, shared with every other project's, and `docker builder prune` frees all of it.
 
-The first start of each tool — Claude Code, Codex or Antigravity — then fetches that tool's latest release.
+The first start of each tool — Claude Code, Codex, Antigravity or OpenCode — then fetches that tool's latest release.
 Both downloads need a working network.
 
 ## 5. A way to sign in the agents
 
-Claude Code, Codex and Antigravity each need a sign-in, an API key (or Google Cloud ADC for Antigravity).
+Claude Code, Codex and Antigravity each need a sign-in, an API key (or Google Cloud ADC for Antigravity); OpenCode uses a per-provider API key (`dockingbird login opencode --provider <id> --api-key`) or no key with a `local_model` on Docker Model Runner.
 Dockingbird reads the login Claude Code, Codex or Antigravity (`agy`) already uses on this computer, and keeps a copy.
 Without one, the tool shows a sign-in link once at the first start, or you use an API key.
 [First run](first-run.md) shows both routes.
