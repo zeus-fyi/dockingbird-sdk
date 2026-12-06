@@ -35,8 +35,8 @@ dockingbird ui --install
 ```
 
 ```text
-Getting dockingbird-gui 0.1.27 from the release server ...
-Installed dockingbird-gui 0.1.27:
+Getting dockingbird-gui 0.1.28 from the release server ...
+Installed dockingbird-gui 0.1.28:
   ~/.local/share/dockingbird/bin/dockingbird-gui
   On your PATH: ~/.local/bin/dockingbird-gui
   Its licences and notices: ~/.local/share/dockingbird/bin/dockingbird-gui.legal
@@ -45,7 +45,7 @@ Open it: dockingbird ui
 
 The first line is `GUI_INSTALLING` and the lines after it are `GUI_INSTALLED`. The install needs no terminal, so it runs in a script too.
 
-Dockingbird downloads the pinned `dockingbird-gui` (`0.1.27`) and its five legal and checksum files (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `dockingbird-gui-licences.json`, and `SHA256SUMS`) over HTTPS from `https://license.zeus.fyi/gui/<version>/`, authenticated with your activation's download token. Before writing anything, Dockingbird verifies the SHA-256 checksum of `SHA256SUMS`, the binary, and every legal file against the checksums pinned in this release. A mismatched checksum installs nothing ([`GUI_CHECKSUM_MISMATCH`](../troubleshooting.md#gui_checksum_mismatch)), and a build with no pinned checksum is not installed at all.
+Dockingbird downloads the pinned `dockingbird-gui` (`0.1.28`) and its five legal and checksum files (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `dockingbird-gui-licences.json`, and `SHA256SUMS`) over HTTPS from `https://license.zeus.fyi/gui/<version>/`, authenticated with your activation's download token. Before writing anything, Dockingbird verifies the SHA-256 checksum of `SHA256SUMS`, the binary, and every legal file against the checksums pinned in this release. A mismatched checksum installs nothing ([`GUI_CHECKSUM_MISMATCH`](../troubleshooting.md#gui_checksum_mismatch)), and a build with no pinned checksum is not installed at all.
 
 The binary lands at `~/.local/share/dockingbird/bin/dockingbird-gui` (or `$DOCKINGBIRD_HOME/bin/dockingbird-gui`) and its five legal/checksum files land beside it in `~/.local/share/dockingbird/bin/dockingbird-gui.legal/`. Dockingbird also links `~/.local/bin/dockingbird-gui` beside `dockingbird` on your `PATH`, so `dockingbird-gui` works as a command too. Run bare, that command opens herdr's default session, not Dockingbird's: use `dockingbird ui`. A file of your own where the link would go is left as it is ([`GUI_LINK_IN_THE_WAY`](../troubleshooting.md#gui_link_in_the_way)), and a folder that refuses the link is named ([`GUI_LINK_REFUSED`](../troubleshooting.md#gui_link_refused)). The GUI is installed either way, and `dockingbird ui` runs it.
 
@@ -57,7 +57,7 @@ The binary lands at `~/.local/share/dockingbird/bin/dockingbird-gui` (or `$DOCKI
 dockingbird ui
 ```
 
-`ui` opens the GUI that `dockingbird ui --install` put in Dockingbird's folder, else a `dockingbird-gui` on your `PATH`. It runs only the version this Dockingbird pins, 0.1.27 for Dockingbird 0.15.75. Another version stops with `GUI_WRONG_VERSION` and the install command.
+`ui` opens the GUI that `dockingbird ui --install` put in Dockingbird's folder, else a `dockingbird-gui` on your `PATH`. It runs only the version this Dockingbird pins, 0.1.28 for Dockingbird 0.15.76. Another version stops with `GUI_WRONG_VERSION` and the install command.
 
 ```bash
 dockingbird ui stop
@@ -109,7 +109,7 @@ When the GUI is not connected to its server, the keys and clicks you send a pane
 
 ## How it is updated
 
-Dockingbird pins one GUI version. Dockingbird 0.15.75 pins 0.1.27. `dockingbird update` keeps the GUI at the pin on a Mac and does nothing about it elsewhere.
+Dockingbird pins one GUI version. Dockingbird 0.15.76 pins 0.1.28. `dockingbird update` keeps the GUI at the pin on a Mac and does nothing about it elsewhere.
 
 - With no GUI at `bin/dockingbird-gui`, once Dockingbird is set up, `update` installs the pinned one after its own last line.
 - With a GUI at another version, one that gives no version or one that cannot start, `update` replaces it with the pin.

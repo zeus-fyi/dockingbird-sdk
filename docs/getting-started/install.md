@@ -201,7 +201,7 @@ A second run prints "Tab completion for {shell} was installed already; its scrip
 ## Next: activate and optionally install the GUI
 
 Next, run `dockingbird license activate` on the [activate](activate.md) page to link this computer to your seat.
-Once activated, you can also run `dockingbird ui --install` to download the pinned `dockingbird-gui` (`0.1.27`) and its five legal/checksum files (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `dockingbird-gui-licences.json`, `SHA256SUMS`) over HTTPS from `https://license.zeus.fyi/gui/<version>/` (authenticated with your activation's download token, SHA-256 verified, installed to `~/.local/share/dockingbird/bin/dockingbird-gui` and `~/.local/bin/dockingbird-gui`). On macOS, `dockingbird update` keeps the GUI updated automatically. See [the GUI](../guides/gui.md).
+Once activated, you can also run `dockingbird ui --install` to download the pinned `dockingbird-gui` (`0.1.28`) and its five legal/checksum files (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `dockingbird-gui-licences.json`, `SHA256SUMS`) over HTTPS from `https://license.zeus.fyi/gui/<version>/` (authenticated with your activation's download token, SHA-256 verified, installed to `~/.local/share/dockingbird/bin/dockingbird-gui` and `~/.local/bin/dockingbird-gui`). On macOS, `dockingbird update` keeps the GUI updated automatically. See [the GUI](../guides/gui.md).
 
 ## A bare install is wrong
 
