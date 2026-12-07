@@ -79,12 +79,11 @@ Dockingbird needs four tools and a license key. [Prerequisites](docs/getting-sta
 - Docker Desktop, which includes the buildx plugin. Docker Engine on Linux needs Docker's `docker-buildx-plugin` package.
 - [uv](https://docs.astral.sh/uv/). On a Mac, `brew install uv` installs it.
 - git at `/usr/bin/git`.
-- A license key after you sign up with email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) (see your [account portal](https://dockingbird.zeus.fyi/account/)).
-- Free for non-commercial personal usage.
+- A Dockingbird license key. A Personal license is free indefinitely for individual, non-commercial use on up to three computers.
 
 ## Install
 
-First sign up with your email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) to get a license key (free for non-commercial personal usage; retrieve it anytime from your [account portal](https://dockingbird.zeus.fyi/account/)).
+Open [Dockingbird Account](https://dockingbird.zeus.fyi/account/), enter your email address, and verify it with the eight-digit sign-in code. Choose **Email my license key**. Save the key from the second email or copy it when the portal shows it.
 
 ### One-step install script (macOS & Linux)
 
@@ -144,7 +143,7 @@ Paste this script into your terminal (or save it as `install-dockingbird.sh` and
   }
   trap cleanup EXIT INT TERM
 
-  printf "Paste your Dockingbird license key (from https://dockingbird.zeus.fyi/account/) and press Enter: " >/dev/tty
+  printf "Paste your Dockingbird license key and press Enter: " >/dev/tty
   stty -echo </dev/tty
   IFS= read -r KEY </dev/tty
   stty echo </dev/tty
@@ -177,7 +176,7 @@ Paste this script into your terminal (or save it as `install-dockingbird.sh` and
 
 ### Manual install
 
-Prefer running each step yourself? On a Mac, copy the key from your sign-up email (or your [account portal](https://dockingbird.zeus.fyi/account/)), then run:
+Prefer running each step yourself? On a Mac, copy your saved key or the key from the license-key email, then run:
 
 ```bash
 UV_INDEX_ZEUSFYI_USERNAME=license UV_INDEX_ZEUSFYI_PASSWORD="$(pbpaste)" uv tool install dockingbird --index zeusfyi=https://license.zeus.fyi/simple/
@@ -416,12 +415,12 @@ Every command here only reads.
 
 ### Licensing
 
-Free for non-commercial personal usage after signing up with email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi).
+Personal licenses are free and have no expiration date. For commercial use, get a commercial license through Zeusfyi. [Get or replace your key](docs/guides/licensing.md#get-or-replace-your-license-key).
 
 | Command | What it does | Guide |
 |---|---|---|
 | `dockingbird license activate` | Asks for your key, hidden, and takes a seat for this computer | [Licensing](docs/guides/licensing.md) |
-| `dockingbird license status` | Shows the plan, its seats and the day the term ends | [Licensing](docs/guides/licensing.md) |
+| `dockingbird license status` | Shows the plan, seats and any term end date | [Licensing](docs/guides/licensing.md) |
 | `dockingbird license activations` | Lists the computers that hold a seat; `--release ID` frees one | [Licensing](docs/guides/licensing.md) |
 | `dockingbird license deactivate` | Gives this computer's seat back | [Licensing](docs/guides/licensing.md) |
 

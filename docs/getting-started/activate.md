@@ -18,7 +18,7 @@ This page gives this computer its seat with `dockingbird license activate` and s
 ## Before you start
 
 - `dockingbird --version` prints a line that starts with `dockingbird`. [Install](install.md) covers it.
-- Your license key from your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/) (free for non-commercial personal usage after email sign-up at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi)).
+- Your license key from the license-key email or your password manager. [Get or replace a key](../guides/licensing.md#get-or-replace-your-license-key).
 
 ## What a seat is
 
@@ -88,7 +88,7 @@ Paste it when asked: dockingbird license activate
 
 When every computer the license admits is linked (for example, attempting to link a 4th computer on a 1-seat license), activation is refused (`LICENSE_SEATS_FULL` / `SEATS_FULL`) with exit 1.
 It says "Every computer this license admits is linked, so this one can't join." and lists each linked computer with its id.
-`dockingbird license activations` lists the computers, and `--release ID` frees one (you can also release a linked computer from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi)).
+`dockingbird license activations` lists the computers, and `--release ID` frees one (you can also release a linked computer from [Dockingbird Account](https://dockingbird.zeus.fyi/account/)).
 
 ```bash
 dockingbird license activations --release ID
@@ -115,7 +115,7 @@ A computer offline, or an outage at Zeusfyi, interrupts nothing, because the lic
 
 - Starting a new agent without an active license, or with a revoked, suspended, or expired (past grace) license, gives [`LICENSE_REFUSED`](../troubleshooting.md#license_refused) and exit 1. Follow the printed next step (`activate`, `status --refresh`, or `update`); running agents and ungated commands (`sync`, `stop`, `clean`, `status`, `results`, `read`, `inbox`, `serve`, `update`, `login`, `ui`) keep working.
 - Typing the key after the command name gives [`LICENSE_KEY_IN_ARGV`](../troubleshooting.md#license_key_in_argv) and exit 2. Nothing ran.
-- A key the license server has never seen gives [`LICENSE_KEY_INVALID`](../troubleshooting.md#license_key_invalid). Copy it again from your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/).
+- A key the license server has never seen gives [`LICENSE_KEY_INVALID`](../troubleshooting.md#license_key_invalid). Copy the current key from your license-key email or password manager.
 - When every computer of the license is linked, activation ends with [`LICENSE_SEATS_FULL`](../troubleshooting.md#license_seats_full). Free one with `--release ID` (or from `dockingbird.zeus.fyi`) and retry.
 - `update` on an index install with no activation stops with [`LICENSE_UPDATE_NEEDS_LICENSE`](../troubleshooting.md#license_update_needs_license).
 - With the license server unreachable you get [`LICENSE_AUTHORITY_UNAVAILABLE`](../troubleshooting.md#license_authority_unavailable). Nothing changed, so retry once you are online.

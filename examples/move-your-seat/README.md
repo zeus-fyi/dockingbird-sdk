@@ -19,7 +19,7 @@ This cookbook moves a seat from an old computer to a new laptop. A seat is one p
 ## Before you start
 
 - Dockingbird is installed on the new laptop. Check with `dockingbird --version`. If it is not, follow [recover from a failed install](../recover-from-a-failed-install/README.md).
-- You have your license key from your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/). Both `activate` and `activations` ask for it, hidden.
+- You have your license key from your latest license-key email or password manager. Both `activate` and `activations` ask for it, hidden.
 - You saved what you want from the old computer: results, configs and `hosts.toml`. The [backup guide](../../docs/guides/backup-and-restore.md) lists them.
 
 ## 1. Give the seat back from the old laptop
@@ -74,7 +74,7 @@ The command asks for the key and prints one line for each linked computer.
 {label}: activated {activated}, last seen {seen}, id {id}
 ```
 
-Pick the old laptop by its label and the day it was last seen. Then free its seat (you can also release a linked computer from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi)).
+Pick the old laptop by its label and the day it was last seen. Then free its seat (you can also release a linked computer from [Dockingbird Account](https://dockingbird.zeus.fyi/account/)).
 
 ```bash
 dockingbird license activations --release ID

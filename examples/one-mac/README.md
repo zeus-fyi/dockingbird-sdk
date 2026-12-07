@@ -34,11 +34,11 @@ such line under its message id.
 - Docker Desktop, running. `docker info` prints the server section without an error.
 - uv. `uv --version` prints a version.
 - A git repo of yours with a branch checked out. `git -C ~/code/myapp status` prints the branch name.
-- The license key from your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/) (free for non-commercial personal usage), copied to the clipboard.
+- The license key from your latest license-key email or password manager, copied to the clipboard.
 
 ## 1. Install
 
-Copy your license key from your sign-up email or account portal. The first line passes it to uv in two environment variables, so the
+Copy your license key from your license-key email. The first line passes it to uv in two environment variables, so the
 key shows up neither on screen nor in your shell history.
 
 ```bash
