@@ -17,13 +17,19 @@ from typing import Any
 
 import mlx.core as mx
 import mlx.nn as nn
+import numpy as np
 
 from .kernels import attn_kernel as AK
 from .kernels import dn_kernel as DK
 from . import fastqwen4
 from .kernels import hcmix_kernel as HK
 from .kernels import moe_kernel as MK
+from mlx_lm.layers.recurrent import gated_delta_update, normalize_qk
 from mlx_lm.models.qwen4_exp import layers as L
+try:
+    from . import pcore_opt
+except Exception:
+    pcore_opt = None
 
 
 def _rope_tree(rope: nn.RoPE, x: mx.array, pos: mx.array) -> mx.array:
@@ -116,39 +122,105 @@ def _ple_tree_call(ple: L.PLELayer, hidden: mx.array, ids: mx.array, cache: Any,
         st = mx.zeros((1, st_len, conv_in.shape[-1]), dtype=conv_in.dtype)
     full_c = mx.concatenate([st, conv_in], axis=1)  # [1, st_len + S, C]
 
-    w_c = ple.conv1d.weight  # [C, k, 1]
+    w_c = ple.conv1d.weight.astype(mx.float32)  # [C, k, 1]
     k_sz = int(w_c.shape[1])
     dil = int(ple.ple_embedding.ngram_size)
     acc = None
     for tap in range(k_sz):
         lag = (k_sz - 1 - tap) * dil
         idxs = mx.array([st_len + kth_anc(t, lag) for t in range(S)], mx.int32)
-        term = full_c[:, idxs, :] * w_c[:, tap, 0]
+        term = full_c[:, idxs, :].astype(mx.float32) * w_c[:, tap, 0]
         acc = term if acc is None else (acc + term)
-    conv_out = nn.silu(acc)
+    conv_out = nn.silu(acc.astype(conv_in.dtype))
 
     cap_ple[li] = (prev, ids, n_ng - 1, eos, st, conv_in, st_len)
     return gated + conv_out
 
 
+def _dn_tree_fallback(d, x: mx.array, conv_state: mx.array, ssm_state: mx.array, parents: list[int]):
+    """Exact pure-MLX ancestor-indexed DeltaNet tree step (fallback for non-v4 / synthetic dims)."""
+    S = int(x.shape[1])
+    CD = d.conv_dim
+    if hasattr(d, "in_proj_fused"):
+        proj = d.in_proj_fused(x)
+        mixed_qkv, z, b, a = mx.split(proj, d._splits, axis=-1)
+    else:
+        mixed_qkv = d.in_proj_qkv(x)
+        z = d.in_proj_z(x)
+        b = d.in_proj_b(x)
+        a = d.in_proj_a(x)
+        proj = mx.concatenate([mixed_qkv, z, b, a], axis=-1)
+    z = z.reshape(1, S, d.n_v, d.dv)
+
+    # Ancestor-indexed causal depthwise conv1d + SiLU
+    K = int(d.conv_kernel_size)
+    K1 = K - 1
+    def _anc(t: int, steps: int) -> int:
+        cur = t
+        for _ in range(steps):
+            cur = parents[cur] if cur >= 0 else (cur - 1)
+        return cur
+
+    conv_outs = []
+    for t in range(S):
+        taps = []
+        for lag in range(K1, 0, -1):
+            ai = _anc(t, lag)
+            if ai < 0:
+                taps.append(conv_state[:, ai + K1 : ai + K1 + 1, :])
+            else:
+                taps.append(mixed_qkv[:, ai : ai + 1, :])
+        taps.append(mixed_qkv[:, t : t + 1, :])
+        win = mx.concatenate(taps, axis=1)  # [1, K, CD]
+        conv_outs.append(nn.silu(d.conv1d(win)))
+    conv_out = mx.concatenate(conv_outs, axis=1)  # [1, S, CD]
+    q, k, v = mx.split(conv_out, [d.key_dim, 2 * d.key_dim], axis=-1)
+    q = q.reshape(1, S, d.n_k, d.dk)
+    k = k.reshape(1, S, d.n_k, d.dk)
+    v = v.reshape(1, S, d.n_v, d.dv)
+    q, k = normalize_qk(q, k, inv_scale=d.dk**-0.5, eps=1e-6)
+
+    # Branch-reloading tree recurrence recording state after every node
+    ys = []
+    st_list: list[mx.array] = []
+    for t in range(S):
+        par = parents[t]
+        st_in = ssm_state if par < 0 else st_list[par]
+        yt, st_t = gated_delta_update(
+            q[:, t : t + 1], k[:, t : t + 1], v[:, t : t + 1],
+            a=a[:, t : t + 1], b=b[:, t : t + 1],
+            A_log=d.A_log, dt_bias=d.dt_bias,
+            state=st_in, mask=None, use_kernel=True,
+        )
+        ys.append(yt)
+        st_list.append(st_t)
+    y = mx.concatenate(ys, axis=1)  # [1, S, Hv, Dv]
+    states = mx.concatenate(st_list, axis=0)  # [S, Hv, Dv, Dk]
+    out = d.out_proj(d.norm(y, gate=z).reshape(1, S, -1))
+    return out, proj, states
+
+
 def _get_tree_compiled(layer):
-    """Lazily compile per-layer DeltaNet tree blocks (0 Python overhead across 30 layers)."""
+    """Lazily compile per-layer DeltaNet tree blocks (zero-spill Tree-Causal WY v16)."""
     fns = getattr(layer, "_tree_dn_fns", None)
     if fns is not None:
         return fns
     gra, grm, d, moe = layer.attn_hyper_connection, layer.mlp_hyper_connection, layer.linear_attn, layer.mlp
+    if not (HK.supported_batch(gra) and HK.supported_batch(grm)
+            and DK.supported_v4(d) and MK.supported_batch_q6(moe, 2)):
+        return None
 
     def step_inj(h, px, pinj, cs, ss, parents_mx):
         x, inj, h1 = HK.hc_mix_batch(gra, h, px, pinj)
-        x_out, proj, states = DK.dn_tree_v11(d, x, cs, ss, parents_mx)
+        x_out, proj, U, K_wy, G_wy = DK.dn_tree_wy_v16(d, x, cs, ss, parents_mx)
         xm, injm, h2 = HK.hc_mix_batch(grm, h1, x_out, inj)
-        return h2, MK.moe_batch_q6(moe, xm), injm, proj, states
+        return h2, MK.moe_batch_q6(moe, xm), injm, proj, U, K_wy, G_wy
 
     def step_noinj(h, cs, ss, parents_mx):
         x, inj = HK.hc_mix_batch(gra, h)
-        x_out, proj, states = DK.dn_tree_v11(d, x, cs, ss, parents_mx)
+        x_out, proj, U, K_wy, G_wy = DK.dn_tree_wy_v16(d, x, cs, ss, parents_mx)
         xm, injm, h2 = HK.hc_mix_batch(grm, h, x_out, inj)
-        return h2, MK.moe_batch_q6(moe, xm), injm, proj, states
+        return h2, MK.moe_batch_q6(moe, xm), injm, proj, U, K_wy, G_wy
 
     fns = (mx.compile(step_inj), mx.compile(step_noinj))
     object.__setattr__(layer, "_tree_dn_fns", fns)
@@ -161,6 +233,9 @@ def _get_tree_att_compiled(layer):
     if fns is not None:
         return fns
     gra, grm, attn, moe = layer.attn_hyper_connection, layer.mlp_hyper_connection, layer.self_attn, layer.mlp
+    if not (HK.supported_batch(gra) and HK.supported_batch(grm)
+            and hasattr(attn, "qkvi_proj") and MK.supported_batch_q6(moe, 2)):
+        return None
     idxr = attn.indexer
     idx_split = idxr.n_heads * idxr.head_dim
 
@@ -208,6 +283,9 @@ def tree_forward(
     """
     fastqwen4._flush_all_tails(cache)
     inner = model.model
+    ad = getattr(inner, "_loop_adapter", None)
+    if ad is not None and ad.enabled and ad.num_passes > 1:
+        raise ValueError("tree_forward does not support active loop_adapter (num_passes > 1)")
     S = int(ids.shape[1])
     depths, anc, kth_anc = _build_tree_tables(parents)
     parents_mx = mx.array(parents, mx.int32)
@@ -217,6 +295,8 @@ def tree_forward(
     attn_c0 = cache[inner.first_attention]
     if getattr(attn_c0, "_is_live_paged", False):
         raise ValueError("tree_forward does not support LivePagedCacheList; call materialize_paged_cache() first")
+    if getattr(attn_c0[0], "_is_q8_kv", False):
+        raise ValueError("tree_forward does not support Q8KVCache (guarded by can_sparse_tree)")
     offset = int(attn_c0[0].offset)
     pos_mx = mx.array([offset + d for d in depths], mx.int32)
 
@@ -238,26 +318,61 @@ def tree_forward(
 
         if layer.layer_type == "linear_attention":
             d = layer.linear_attn
-            cs = c[0] if c[0] is not None else mx.zeros((1, 3, d.conv_dim), h.dtype)
+            cs = c[0] if c[0] is not None else mx.zeros((1, d.conv_kernel_size - 1, d.conv_dim), h.dtype)
             ss = c[1] if c[1] is not None else mx.zeros((1, d.n_v, d.dv, d.dk), mx.float32)
-            fn_inj, fn_noinj = _get_tree_compiled(layer)
-            if px is not None:
-                h, px, pinj, proj, states = fn_inj(h, px, pinj, cs, ss, parents_mx)
+            dn_fns = (
+                _get_tree_compiled(layer)
+                if (
+                    h.dtype == mx.float16
+                    and cs.dtype == mx.float16
+                    and S <= 16
+                    and MK.supported_batch_q6(layer.mlp, S)
+                )
+                else None
+            )
+            if dn_fns is not None:
+                fn_inj, fn_noinj = dn_fns
+                if px is not None:
+                    h, px, pinj, proj, U, K_wy, G_wy = fn_inj(h, px, pinj, cs, ss, parents_mx)
+                else:
+                    h, px, pinj, proj, U, K_wy, G_wy = fn_noinj(h, cs, ss, parents_mx)
+                cap_dn[li] = (cs, proj, ("wy", ss, U, K_wy, G_wy), d.conv_dim, int(d.conv_kernel_size) - 1)
             else:
-                h, px, pinj, proj, states = fn_noinj(h, cs, ss, parents_mx)
-            cap_dn[li] = (cs, proj, states, d.conv_dim)
+                if px is not None:
+                    h = L._inject(h, px, pinj)
+                    px = pinj = None
+                x, inj = layer.attn_hyper_connection(h)
+                x_out, proj, states = _dn_tree_fallback(d, x, cs, ss, parents)
+                h = L._inject(h, x_out, inj)
+                xm, injm = layer.mlp_hyper_connection(h)
+                px, pinj = layer.mlp(xm), injm
+                cap_dn[li] = (cs, proj, states, d.conv_dim, int(d.conv_kernel_size) - 1)
             continue
 
         attn = layer.self_attn
         idxr = attn.indexer
         kv_cache, idx_cache = c[0], c[1]
-        if px is not None:
-            pre_att, post_att = _get_tree_att_compiled(layer)
+        att_fns = (
+            _get_tree_att_compiled(layer)
+            if (h.dtype == mx.float16 and MK.supported_batch_q6(layer.mlp, S))
+            else None
+        )
+        if att_fns is not None and px is not None:
+            pre_att, post_att = att_fns
             h, inject, q, k, v, gate, iq, raw_k = pre_att(h, px, pinj, pos_mx)
         else:
-            x, inject = HK.hc_mix_batch(layer.attn_hyper_connection, h)
+            if px is not None:
+                h = L._inject(h, px, pinj)
+                px = pinj = None
+            if HK.supported_batch(layer.attn_hyper_connection) and h.dtype == mx.float16:
+                x, inject = HK.hc_mix_batch(layer.attn_hyper_connection, h)
+            else:
+                x, inject = layer.attn_hyper_connection(h)
             idx_split = idxr.n_heads * idxr.head_dim
-            q, k, v, iqk = mx.split(attn.qkvi_proj(x), attn._splits, axis=-1)
+            if hasattr(attn, "qkvi_proj"):
+                q, k, v, iqk = mx.split(attn.qkvi_proj(x), attn._splits, axis=-1)
+            else:
+                q, k, v, iqk = attn.q_proj(x), attn.k_proj(x), attn.v_proj(x), idxr.index_qk_proj(x)
             q, gate = mx.split(q.reshape(1, S, attn.n_heads, -1), 2, axis=-1)
             gate = gate.reshape(1, S, -1)
             q = _rope_tree(attn.rope, attn.q_norm(q).transpose(0, 2, 1, 3), pos_mx)
@@ -269,7 +384,7 @@ def tree_forward(
                 pos_mx,
             )
             raw_k = iqk[..., idx_split:].reshape(1, S, idxr.head_dim)
-            _, post_att = _get_tree_att_compiled(layer)
+            post_att = att_fns[1] if att_fns is not None else None
         cap_att[li] = (k, v, raw_k)
 
         R = int(idxr.compress_ratio)
@@ -277,11 +392,20 @@ def tree_forward(
         if offset > idxr.token_budget and attn.sparse_attention:
             n_blocks = offset // R
             rem = offset - n_blocks * R
-            n_comp = mx.full((1, S), n_blocks, mx.int32)
-            _, ids_b = AK.qsa_prefill_topk(
-                iq.astype(mx.float16), idx_cache.values, n_blocks, n_comp,
-                idxr.block_topk, R, idx_stride=(1 if is_compact else R),
-            )
+            if (iq.dtype == mx.float16 and idxr.n_heads == 4 and idxr.head_dim == 128
+                    and int(idxr.block_topk) == 512 and R == 4):
+                n_comp = mx.full((1, S), n_blocks, mx.int32)
+                _, ids_b = AK.qsa_prefill_topk(
+                    iq.astype(mx.float16), idx_cache.values, n_blocks, n_comp,
+                    idxr.block_topk, R, idx_stride=(1 if is_compact else R),
+                )
+            else:
+                bk = idx_cache.values[:, 0, :n_blocks] if is_compact else idx_cache.values[:, 0, R - 1 : n_blocks * R : R]
+                sc = mx.maximum(
+                    iq.astype(mx.float32) @ bk[:, None].astype(mx.float32).swapaxes(-1, -2), 0.0
+                ).sum(axis=1) / math.sqrt(idxr.head_dim)
+                ksel = min(int(idxr.block_topk), n_blocks)
+                ids_b = mx.argpartition(-sc, ksel - 1, axis=-1)[..., :ksel]
             tok_sel = (ids_b[0, :, :, None] * R + mx.arange(R, dtype=mx.int32)).reshape(S, -1)
             if rem > 0:
                 tail_pos = mx.broadcast_to(mx.arange(n_blocks * R, offset, dtype=mx.int32)[None], (S, rem))
@@ -315,7 +439,14 @@ def tree_forward(
             out = mx.fast.scaled_dot_product_attention(
                 q, k_all, v_all, scale=attn.scale, mask=m_full
             )
-        h, px, pinj = post_att(h, out, gate, inject)
+        if post_att is not None:
+            h, px, pinj = post_att(h, out, gate, inject)
+        else:
+            gated = out.transpose(0, 2, 1, 3).reshape(1, S, -1) * mx.sigmoid(gate)
+            xa = attn.o_proj(gated)
+            h = L._inject(h, xa, inject)
+            xm, injm = layer.mlp_hyper_connection(h)
+            px, pinj = layer.mlp(xm), injm
 
     if px is not None:
         h = L._inject(h, px, pinj)
@@ -324,7 +455,15 @@ def tree_forward(
     if model.args.text.tie_word_embeddings:
         logits = inner.embed_tokens.as_linear(out_h)[0]
     else:
-        logits = model.lm_head(out_h)[0]
+        lh = model.lm_head
+        if (out_h.ndim == 3 and out_h.shape[0] == 1 and out_h.shape[1] in (2, 3)
+                and isinstance(lh, nn.QuantizedLinear) and lh.bits in (6, 8)):
+            # MLX 6-bit/8-bit quantized_matmul uses per-row qmv for M=2..3 vs batched qmm at M=4.
+            S_ = int(out_h.shape[1])
+            pad = mx.zeros((1, 4 - S_, out_h.shape[2]), out_h.dtype)
+            logits = lh(mx.concatenate([out_h, pad], axis=1))[0, :S_, :]
+        else:
+            logits = lh(out_h)[0]
 
     cap = {
         "parents": parents,
@@ -337,12 +476,19 @@ def tree_forward(
 
 
 def can_sparse_tree(model, cache: list, max_depth: int) -> bool:
-    """True when tree_forward is 100% exact at the current cache offset (non-paged, and either
-    stays strictly within the dense budget across all depths or does not straddle a 4-token QSA
-    block completion inside the tree)."""
+    """True when tree_forward is 100% exact at the current cache offset (non-paged, non-Q8-KV,
+    non-looped, and either stays strictly within the dense budget across all depths or does not
+    straddle a 4-token QSA block completion inside the tree)."""
     inner = model.model
+    ad = getattr(inner, "_loop_adapter", None)
+    if ad is not None and ad.enabled and ad.num_passes > 1:
+        return False
+    if len(cache) != len(inner.layers):
+        return False
     fa = cache[inner.first_attention]
     if getattr(fa, "_is_live_paged", False):
+        return False
+    if hasattr(fa, "caches") and len(fa.caches) > 0 and getattr(fa[0], "_is_q8_kv", False):
         return False
     off = int(fa[0].offset)
     attn = inner.layers[inner.first_attention].self_attn
@@ -360,6 +506,9 @@ def can_sparse_tree(model, cache: list, max_depth: int) -> bool:
 def commit_tree(model, cache: list, cap: dict, path: list[int]) -> None:
     """Commit ONLY the accepted root-to-node path `path = [0, n_1, ..., n_m]` into `cache`."""
     inner = model.model
+    ad = getattr(inner, "_loop_adapter", None)
+    if ad is not None and ad.enabled and ad.num_passes > 1:
+        raise ValueError("commit_tree does not support active loop_adapter (num_passes > 1)")
     path_mx = mx.array(path, mx.int32)
     last = path[-1]
     kth_anc = cap["kth_anc"]
@@ -369,6 +518,8 @@ def commit_tree(model, cache: list, cap: dict, path: list[int]) -> None:
         raise ValueError(f"commit_tree requires len(cache)=={len(inner.layers)}, got {len(cache)}")
     if getattr(cache[inner.first_attention], "_is_live_paged", False):
         raise ValueError("commit_tree does not support LivePagedCacheList")
+    if getattr(cache[inner.first_attention][0], "_is_q8_kv", False):
+        raise ValueError("commit_tree does not support Q8KVCache")
     for li, (layer, c) in enumerate(zip(inner.layers, cache, strict=True)):
         if li in cap["ple"]:
             prev, ids, n_prev, eos, st, conv_in, st_len = cap["ple"][li]
@@ -379,17 +530,21 @@ def commit_tree(model, cache: list, cap: dict, path: list[int]) -> None:
             c[2] = h_conv[:, -st_len:, :]
 
         if li in cap["dn"]:
-            cs, proj, states, CD = cap["dn"][li]
-            # Exact new ssm_state = states[last:last+1] (O(1)!)
-            c[1] = states[last : last + 1]
-            # Exact new conv_state = last 3 ancestors ending at `last`
-            a2 = last
-            a1 = kth_anc(last, 1)
-            a0 = kth_anc(last, 2)
+            rec_dn = cap["dn"][li]
+            cs, proj, st_rec, CD = rec_dn[0], rec_dn[1], rec_dn[2], rec_dn[3]
+            K1 = rec_dn[4] if len(rec_dn) > 4 else int(cs.shape[1])
+            if isinstance(st_rec, tuple) and len(st_rec) == 5 and st_rec[0] == "wy":
+                _, ss_in, U, K_wy, G_wy = st_rec
+                c[1] = DK.dn_tree_commit_v16(ss_in, U, K_wy, G_wy, path_mx)
+            else:
+                # Exact new ssm_state = states[last:last+1] (O(1)!)
+                c[1] = st_rec[last : last + 1]
+            # Exact new conv_state = last K1 ancestors ending at `last`
+            anc_nodes = [kth_anc(last, lag) for lag in range(K1 - 1, -1, -1)]
             parts = []
-            for a in (a0, a1, a2):
+            for a in anc_nodes:
                 if a < 0:
-                    parts.append(cs[:, a + 3 : a + 4, :])
+                    parts.append(cs[:, a + K1 : a + K1 + 1, :])
                 else:
                     parts.append(proj[:, a : a + 1, :CD])
             c[0] = mx.concatenate(parts, axis=1)
@@ -407,6 +562,78 @@ def commit_tree(model, cache: list, cap: dict, path: list[int]) -> None:
                 idx_cache.update_from_prefill(rk_acc, idxr)
             else:
                 idxr._update_cache(rk_acc, idx_cache, None)
+
+
+def _fast_exact_minp_candidates(row_mx: mx.array, params: dict):
+    """Exact O(V) zero-sort candidate extraction for `top_p -> min_p -> top_k -> /temp`
+    when `min_p > 0` and `min_tokens_to_keep == 1`. Returns `(cands_idx_np, probs_f64_np, lse)`
+    or `None` to fall back to full GPU `_filtered_probs`."""
+    min_p = float(params.get("min_p", 0.0))
+    min_keep = int(params.get("min_tokens_to_keep", 1))
+    temp = float(params.get("temp", 1.0))
+    top_p = float(params.get("top_p", 0.0))
+    top_k = int(params.get("top_k", 0))
+    V = int(row_mx.shape[0])
+    if (min_p <= 0.0 or min_p > 1.0 or min_keep != 1 or temp <= 0.0
+            or top_k >= V or float(params.get("xtc", 0.0)) != 0.0
+            or V <= 4096 or row_mx.dtype not in (mx.float16, mx.float32)):
+        return None
+    row_f32 = row_mx.astype(mx.float32)
+    m_arr = mx.max(row_f32)
+    lse_arr = mx.logsumexp(row_f32)
+    mx.eval(row_mx, m_arr, lse_arr)
+    M = float(m_arr.item())
+    lse = float(lse_arr.item())
+    if not (math.isfinite(M) and math.isfinite(lse)):
+        return None
+    lmin = M + math.log(min_p)
+    row_np = np.asarray(row_mx)
+    idxs = np.flatnonzero(row_np >= (lmin - 1e-4))
+    if idxs.size == 0 or idxs.size > 8192:
+        return None
+    vals = row_np[idxs].astype(np.float64)
+    if not np.all(np.isfinite(vals)):
+        return None
+    # Descending by logit value, deterministic tie-break by smaller token index
+    order = np.lexsort((idxs, -vals))
+    idxs = idxs[order]
+    vals = vals[order]
+
+    keep = int(idxs.size)
+    # 1. Exact apply_top_p using full-vocab Z = exp(lse - M)
+    if 0.0 < top_p < 1.0:
+        Z = math.exp(lse - M)
+        probs_untemp = np.exp(vals - M)
+        mass_above = np.cumsum(probs_untemp) - probs_untemp
+        thresh_mass = top_p * Z
+        if float(probs_untemp.sum()) >= thresh_mass:
+            below = np.flatnonzero(mass_above < thresh_mass)
+            k_last = int(below[-1]) if below.size > 0 else 0
+            thr_val = vals[k_last]
+            keep = int(np.count_nonzero(vals >= thr_val))
+
+    # 2. Exact apply_min_p (min_tokens_to_keep == 1)
+    idxs = idxs[:keep]
+    vals = vals[:keep]
+    m_mask = vals >= lmin
+    k_min = int(np.count_nonzero(m_mask))
+    keep = max(1, k_min)
+    idxs = idxs[:keep]
+    vals = vals[:keep]
+
+    # 3. Exact apply_top_k
+    if 0 < top_k < V and keep > top_k:
+        if vals[top_k - 1] == vals[top_k]:
+            return None  # exact tie at top_k boundary -> fall back to GPU
+        idxs = idxs[:top_k]
+        vals = vals[:top_k]
+
+    # 4. Temperature + exact float64 renormalization
+    w = np.exp((vals - vals[0]) / temp)
+    w_sum = float(w.sum())
+    if not (w_sum > 0.0 and math.isfinite(w_sum)):
+        return None
+    return idxs.astype(np.int64), w / w_sum, lse
 
 
 def tree_verify_accept(
@@ -456,38 +683,116 @@ def tree_verify_accept(
         return path, accepted, final, rows_lp
 
     # Exact lossless tree speculative sampling!
+    import random as _py_random
     from . import speculative as SP
+
+    _native_mod = getattr(pcore_opt, "_NATIVE", None) if pcore_opt is not None else None
+    _native_rng_cls = getattr(_native_mod, "SeededRng", None) if _native_mod is not None else None
+    _is_native_rng = (_native_rng_cls is not None and isinstance(rng, _native_rng_cls))
+    _can_neon_rng = (rng is None or isinstance(rng, np.random.Generator) or _is_native_rng)
+
+    if rng is None:
+        def _u01() -> float:
+            return float(mx.random.uniform().item())
+    elif isinstance(rng, (np.random.Generator, _py_random.Random)):
+        def _u01() -> float:
+            return float(rng.random())
+    elif callable(getattr(rng, "uniform", None)):
+        def _u01() -> float:
+            return float(rng.uniform())
+    elif callable(getattr(rng, "random", None)):
+        def _u01() -> float:
+            return float(rng.random())
+    else:
+        def _u01() -> float:
+            return float(mx.random.uniform().item())
 
     path = [0]
     accepted = []
     cur = 0
     rows_lp = []
     while True:
+        kids = children[cur]
+        # Fast path for leaf bonus node (0 children): use NEON P-core sampler directly!
+        if (not kids and _can_neon_rng and pcore_opt is not None and pcore_opt.available()
+                and logits.dtype == mx.float16 and float(params.get("xtc", 0.0)) == 0.0):
+            res_leaf = pcore_opt.neon_accept(logits[cur : cur + 1], [], params, rng=rng)
+            if res_leaf is not None and res_leaf[1] is not None:
+                _, final, lses = res_leaf
+                lg_f32 = logits[cur].astype(mx.float32)
+                if lses is not None:
+                    rows_lp.append(lg_f32 - mx.array(lses[0], mx.float32))
+                else:
+                    rows_lp.append(lg_f32 - mx.logsumexp(lg_f32, keepdims=True))
+                break
+
+        # Fast exact candidate-set path for large V + min_p > 0 (avoids 3.5 ms 248K GPU sort!)
+        fast_c = _fast_exact_minp_candidates(logits[cur], params)
+        if fast_c is not None:
+            c_ids, c_probs, lse = fast_c
+            lg_f32 = logits[cur].astype(mx.float32)
+            rows_lp.append(lg_f32 - mx.array(lse, mx.float32))
+            id_to_pos = {int(tok): i for i, tok in enumerate(c_ids)}
+            p_cur = c_probs.copy()
+            matched = None
+            for ch in kids:
+                cand = int(node_ids[ch])
+                pos = id_to_pos.get(cand, -1)
+                pc = float(p_cur[pos]) if pos >= 0 else 0.0
+                if pc > 0.0 and _u01() < pc:
+                    matched = ch
+                    break
+                if pos >= 0:
+                    p_cur[pos] = 0.0
+                    rem_sum = float(p_cur.sum())
+                    if rem_sum <= 1e-12:
+                        # 100% of remaining probability mass was on `cand` (fp rounding edge case).
+                        matched = ch
+                        break
+                    p_cur /= rem_sum
+            if matched is not None:
+                path.append(matched)
+                accepted.append(node_ids[matched])
+                cur = matched
+            else:
+                u_s = _u01()
+                nz = np.flatnonzero(p_cur > 0.0)
+                cdf = np.cumsum(p_cur[nz])
+                cdf[-1] = 1.0
+                pick = min(int(np.searchsorted(cdf, u_s, side="right")), len(nz) - 1)
+                final = int(c_ids[int(nz[pick])])
+                break
+            continue
+
+        # General exact GPU path (all filter combinations including pure top_p / min_p==0)
         lg_f32 = logits[cur].astype(mx.float32)
         lp = lg_f32 - mx.logsumexp(lg_f32, keepdims=True)
         p = SP._filtered_probs(lp, params)  # [V] fp32 normalized probs
         mx.eval(p)
-        kids = children[cur]
+        V_arr = mx.arange(p.shape[0], dtype=mx.int32)
         matched = None
         for ch in kids:
             cand = node_ids[ch]
             pc = float(p[cand].item())
-            u = rng.uniform() if rng is not None else float(mx.random.uniform().item())
-            if pc > 0.0 and u < pc:
+            if pc > 0.0 and _u01() < pc:
                 matched = ch
                 break
             # Exact lossless residual distribution: remove rejected sibling & renormalize!
-            rem = 1.0 - pc
-            if rem <= 1e-12:
+            p_rem = mx.where(V_arr == cand, mx.array(0.0, mx.float32), p)
+            rem_sum = float(p_rem.sum().item())
+            if rem_sum <= 1e-12:
+                # 100% of remaining mass was on `cand` (fp32 rounding edge case -> never sample garbage!).
+                matched = ch
                 break
-            p = mx.where(mx.arange(p.shape[0], dtype=mx.int32) == cand, mx.array(0.0, mx.float32), p) / rem
+            p = p_rem / rem_sum
         rows_lp.append(lp)
         if matched is not None:
             path.append(matched)
             accepted.append(node_ids[matched])
             cur = matched
         else:
-            # Sample bonus/corrected token from final residual distribution p
-            final = int(mx.random.categorical(mx.log(mx.maximum(p, 1e-38))).item())
+            # Sample bonus/corrected token from final residual distribution p (strictly non-zero sum!)
+            log_p = mx.where(p > 0.0, mx.log(mx.maximum(p, 1e-38)), mx.array(-float("inf"), mx.float32))
+            final = int(mx.random.categorical(log_p).item())
             break
     return path, accepted, final, rows_lp

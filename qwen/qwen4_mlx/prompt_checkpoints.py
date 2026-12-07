@@ -26,8 +26,11 @@ import queue
 import struct
 import threading
 import time
+import uuid
 import weakref
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+from typing import Any, Sequence
 
 import mlx.core as mx
 import numpy as np
@@ -40,6 +43,20 @@ PAGE_TOKS = 4096    # 4K-token immutable prefix page granularity for shared-pref
 _KV_COMPACT_SLACK = 512      # compact KVCache trailing zero-padding when >= 512 unused rows
 _IDX_COMPACT_SLACK = 256     # compact CompactIdxCache trailing padding when >= 256 unused blocks
 _tls = threading.local()
+
+
+def _pack_tokens_i64(tokens: Sequence[int]) -> bytes:
+    """Pack token IDs as signed 64-bit little-endian integers (preserving full 60-bit negative vision IDs)."""
+    if not tokens:
+        return b""
+    return struct.pack(f"<{len(tokens)}q", *(int(t) for t in tokens))
+
+
+def _kv_sig(kv_dtype) -> str:
+    """Canonical KV dtype namespace tag separating FP16 vs Q8 int8 arenas."""
+    if kv_dtype == mx.int8 or kv_dtype == "i8":
+        return "i8"
+    return "f16"
 
 
 # -------------------------------------------------------------------------
@@ -80,7 +97,7 @@ class SharedPrefixPagePool:
         out: list[bytes] = []
         for pi in range(n_pages):
             chunk = tokens[pi * page_toks : (pi + 1) * page_toks]
-            h.update(struct.pack(f"<{len(chunk)}I", *(t & 0xFFFFFFFF for t in chunk)))
+            h.update(_pack_tokens_i64(chunk))
             out.append(h.digest())
         return out
 
@@ -476,6 +493,20 @@ class SharedPageArena:
             self._slot_gen[slot] = gen
             return h
 
+    def count_missing_interned(self, keys: Sequence[tuple]) -> int:
+        """Thread-safely count how many intern keys are absent or dead/finalizing (binds weakref once)."""
+        miss = 0
+        with self._lock:
+            for pk in keys:
+                ent = self._interned.get(pk)
+                if ent is None:
+                    miss += 1
+                else:
+                    h_ex = ent[0]()
+                    if h_ex is None or h_ex._finalizing:
+                        miss += 1
+        return miss
+
     @property
     def live_pages(self) -> int:
         return self.cap_pages - len(self.free_slots)
@@ -591,7 +622,7 @@ class LivePagedCacheList:
         while int(self.tail_kv.offset) >= pt:
             k_pg = mx.contiguous(self.tail_kv.keys[..., :pt, :])
             v_pg = mx.contiguous(self.tail_kv.values[..., :pt, :])
-            if self.arena.kv_dtype == mx.int8:
+            if self.arena.kv_dtype == mx.int8 and k_pg.dtype != mx.int8:
                 from .kernels import attn_kernel as AK
                 k_pg, v_pg = AK.kv_quant_q8_pair(k_pg, v_pg)
             i_pg = mx.contiguous(self.tail_idx.values[..., :pb, :])
@@ -670,7 +701,7 @@ class LivePagedCacheList:
         if self.tail_kv.keys is not None and self.tail_kv.offset > 0:
             tk_s = self.tail_kv.keys[..., : self.tail_kv.offset, :]
             tv_s = self.tail_kv.values[..., : self.tail_kv.offset, :]
-            if is_q8:
+            if is_q8 and tk_s.dtype != mx.int8:
                 from .kernels import attn_kernel as AK
                 tk_s, tv_s = AK.kv_quant_q8_pair(tk_s, tv_s)
             k_parts.append(tk_s)
@@ -705,6 +736,1774 @@ class LivePagedCacheList:
 
     def __getitem__(self, idx: int):
         return self.caches[idx]
+
+    @classmethod
+    def merge(cls, caches):
+        return BatchPagedCacheList.merge(caches)
+
+
+def _round_up(val: int, step: int) -> int:
+    s = max(int(step), 1)
+    v = max(int(val), 0)
+    return ((v + s - 1) // s) * s if v > 0 else s
+
+
+_STEP_META_CACHE_MAX = 8
+
+
+class BatchPagedCacheList:
+    """Zero-copy O(1) multi-agent paged attention cache wrapping B streams over ONE SharedPageArena.
+
+    Ready for direct consumption by `attn_kernel`'s `*_mb_paged` / `*_mb_paged_cascade` Metal kernels:
+      - `page_tables`:     [B, max_pages] int32 (-1 padded for ragged context lengths)
+      - `base_lens`:       [B] int32 (paged token count per stream = n_pages * 4096)
+      - `base_blks`:       [B] int32 (paged block count per stream = n_pages * 1024)
+      - `shared_pages`:    int (leading shared prefix page count where all B>=2 streams hold identical valid slot)
+      - `shared_page_ids`: [shared_pages] int32 when shared_pages > 0 else None (per-layer arena slots!)
+      - `kv_lens`:         [B] int32 (total valid tokens per stream = base_len + tail_len; alias `offset`)
+      - `nb_arr`:          [B] int32 (total complete indexer blocks per stream = kv_len // R)
+      - `tail_lens`:       [B] int32 (unpaged tail token count per stream; alias `tail_lens_arr`)
+      - `tail_blks`:       [B] int32 (unpaged complete tail blocks per stream; alias `tb_prev`)
+      - `keys_tail`:       [B, 2, tail_cap, Dk] fp16/int8 (unpaged <4K tokens only!)
+      - `values_tail`:     [B, 2, tail_cap, Dv] fp16/int8 (unpaged <4K tokens only!)
+      - `idx_vals_tail`:   [B, 1, tail_blk_cap, 128] fp16 (unpaged pooled indexer blocks)
+      - `raw_idx_ring`:    [B, 1, R, 128] fp16 (0..R-1 trailing unpooled raw indexer keys)
+
+    Join (`merge`/`extend`), leave (`filter`), and single-stream `extract` move ZERO paged KV bytes:
+    only `[B, max_pages]` page-table metadata and `<= 4096`-token tails are touched!
+    """
+
+    _is_batch_paged = True
+    step = 256
+
+    def __init__(
+        self,
+        arena: SharedPageArena,
+        page_refs_list: list[list[_ArenaPageHandle]],
+        tail_lens: list[int],
+        keys_tail: mx.array,
+        values_tail: mx.array,
+        idx_vals_tail: mx.array,
+        raw_idx_ring: mx.array,
+        *,
+        step: int = 256,
+    ) -> None:
+        self.arena = arena
+        self.step = max(int(step), 1)
+        self.page_refs_list: list[list[_ArenaPageHandle]] = [list(r) for r in page_refs_list]
+        self._tail_lens: list[int] = [int(t) for t in tail_lens]
+        self._tail_blks: list[int] = [t // arena.compress_ratio for t in self._tail_lens]
+        self.keys_tail = keys_tail
+        self.values_tail = values_tail
+        self.idx_vals_tail = idx_vals_tail if idx_vals_tail.dtype == mx.float16 else idx_vals_tail.astype(mx.float16)
+        self.raw_idx_ring = raw_idx_ring if raw_idx_ring.dtype == mx.float16 else raw_idx_ring.astype(mx.float16)
+        self.n_kv_heads = int(keys_tail.shape[1]) if keys_tail.ndim == 4 else 2
+        self.Dk = int(keys_tail.shape[3]) if keys_tail.ndim == 4 else 256
+        self.Dv = int(values_tail.shape[3]) if values_tail.ndim == 4 else 256
+        self.Di = int(self.idx_vals_tail.shape[3]) if self.idx_vals_tail.ndim == 4 else 128
+        self.tail_dtype = keys_tail.dtype
+        self._right_padding: mx.array | None = None
+        self._right_padding_list: list[int] | None = None
+        self._prepared_lengths: list[int] | None = None
+        self._pre_prepare_kv_lens: list[int] | None = None
+        self.shared_pages: int = 0
+        self.shared_page_ids: mx.array | None = None
+        self._page_gen: int = 0
+        self._step_arrays_base_gen: int = -1
+        self._tail_blks_arr_tup: tuple[int, ...] | None = None
+        self._step_meta_key: tuple | None = None
+        self._has_any_pages: bool = False
+        self._base_lens_tup: tuple[int, ...] = ()
+        self._base_blks_tup: tuple[int, ...] = ()
+        self._page_len_sig: tuple = ((), (), arena.page_toks, arena.page_blks, arena.compress_ratio)
+        self._rebuild_meta(sync=True)
+
+    def __deepcopy__(self, memo):
+        """O(1)-paged deepcopy for BatchGenerator/PromptProcessingBatch.split:
+        shares `self.arena` and `_ArenaPageHandle`s while cloning mutable tail arrays & metadata."""
+        kt = mx.contiguous(self.keys_tail)
+        vt = mx.contiguous(self.values_tail)
+        it = mx.contiguous(self.idx_vals_tail)
+        rr = mx.contiguous(self.raw_idx_ring)
+        mx.eval(kt, vt, it, rr)
+        dup = BatchPagedCacheList(
+            self.arena,
+            [list(r) for r in self.page_refs_list],
+            list(self._tail_lens),
+            kt,
+            vt,
+            it,
+            rr,
+            step=self.step,
+        )
+        if self._right_padding is not None:
+            dup._right_padding = mx.contiguous(self._right_padding)
+            mx.eval(dup._right_padding)
+        if self._right_padding_list is not None:
+            dup._right_padding_list = list(self._right_padding_list)
+        if self._prepared_lengths is not None:
+            dup._prepared_lengths = list(self._prepared_lengths)
+        if self._pre_prepare_kv_lens is not None:
+            dup._pre_prepare_kv_lens = list(self._pre_prepare_kv_lens)
+        memo[id(self)] = dup
+        return dup
+
+    def prepare(self, lengths=None, right_padding=None, left_padding=None) -> None:
+        """BatchGenerator/PromptProcessingBatch lifecycle hook tracking per-stream right-padding."""
+        B = len(self.page_refs_list)
+        if left_padding is not None:
+            lp_list = [int(x) for x in left_padding]
+            if B > 0 and len(lp_list) != B:
+                raise ValueError(f"left_padding length {len(lp_list)} != batch_size {B}")
+            if any(x != 0 for x in lp_list):
+                raise ValueError("BatchPagedCacheList does not support non-zero left_padding")
+        if lengths is not None:
+            lens_list = [int(x) for x in lengths]
+            if B > 0 and len(lens_list) != B:
+                raise ValueError(f"lengths length {len(lens_list)} != batch_size {B}")
+            self._prepared_lengths = lens_list
+        else:
+            self._prepared_lengths = None
+        self._pre_prepare_kv_lens = list(self._kv_lens_list)
+        if right_padding is not None:
+            rp_list = [int(x) for x in right_padding]
+            if B > 0 and len(rp_list) != B:
+                raise ValueError(f"right_padding length {len(rp_list)} != batch_size {B}")
+            if any(x < 0 for x in rp_list):
+                raise ValueError(f"right_padding must be non-negative (got {rp_list})")
+            if rp_list and max(rp_list) > 0:
+                self._right_padding_list = rp_list
+                self._right_padding = mx.array(rp_list, mx.int32)
+            else:
+                self._right_padding_list = None
+                self._right_padding = None
+        else:
+            self._right_padding_list = None
+            self._right_padding = None
+
+    def finalize(self) -> None:
+        """Finalize a right-padded prefill pass, trimming any trailing pad tokens if appended."""
+        rp_list = self._right_padding_list
+        prep_lens = self._prepared_lengths
+        pre_kv = self._pre_prepare_kv_lens
+        trimmed_any = False
+        if (
+            rp_list is not None
+            and prep_lens is not None
+            and pre_kv is not None
+            and len(rp_list) == len(self._tail_lens)
+            and len(prep_lens) == len(self._tail_lens)
+            and len(pre_kv) == len(self._tail_lens)
+        ):
+            r = self.arena.compress_ratio
+            for bi, (rp, want_add, prev_l) in enumerate(zip(rp_list, prep_lens, pre_kv)):
+                if rp <= 0:
+                    continue
+                actual_add = self._kv_lens_list[bi] - prev_l
+                excess = actual_add - want_add
+                if 0 < excess <= rp and excess <= self._tail_lens[bi]:
+                    old_tl = self._tail_lens[bi]
+                    new_tl = old_tl - excess
+                    old_tb = old_tl // r
+                    new_tb = new_tl // r
+                    self.keys_tail[bi : bi + 1, :, new_tl:old_tl, :] = 0
+                    self.values_tail[bi : bi + 1, :, new_tl:old_tl, :] = 0
+                    if old_tb > new_tb:
+                        self.idx_vals_tail[bi : bi + 1, :, new_tb:old_tb, :] = 0
+                    self._tail_lens[bi] = new_tl
+                    trimmed_any = True
+        self._right_padding = None
+        self._right_padding_list = None
+        self._prepared_lengths = None
+        self._pre_prepare_kv_lens = None
+        if trimmed_any:
+            mx.eval(self.keys_tail, self.values_tail, self.idx_vals_tail, self.raw_idx_ring)
+            self._rebuild_meta(sync=True)
+
+    @staticmethod
+    def clear_shared_step_meta_cache() -> None:
+        """Clear the thread-local shared per-step metadata cache.
+
+        Note: Cached step-meta `mx.array` objects (`kv_lens`/`offset`, `nb_arr`,
+        `tail_lens`/`tail_lens_arr`, `tail_blks`/`tb_prev`) are shared across layers
+        and MUST be treated as strictly read-only by callers."""
+        cache = getattr(_tls, "batch_paged_step_meta", None)
+        if cache is not None:
+            cache.clear()
+
+    def _rebuild_page_meta(self, *, sync: bool = False) -> None:
+        """Rebuild page-table metadata (`page_tables`, `base_lens`, `base_blks`, `shared_pages`,
+        `shared_page_ids`) ONLY when page ownership changes."""
+        B = len(self.page_refs_list)
+        pt = self.arena.page_toks
+        pb = self.arena.page_blks
+        self._base_lens_list = [len(refs) * pt for refs in self.page_refs_list]
+        self._base_blks_list = [len(refs) * pb for refs in self.page_refs_list]
+        self._base_lens_tup = tuple(self._base_lens_list)
+        self._base_blks_tup = tuple(self._base_blks_list)
+        self._page_len_sig = (
+            self._base_lens_tup,
+            self._base_blks_tup,
+            pt,
+            pb,
+            self.arena.compress_ratio,
+        )
+        max_p = max((len(refs) for refs in self.page_refs_list), default=0)
+        self._has_any_pages = max_p > 0
+        if B == 0 or max_p == 0:
+            self.page_tables = mx.full((B, max_p), -1, mx.int32)
+            self.shared_pages = 0
+            self.shared_page_ids = None
+        else:
+            rows = [
+                [int(h.slot) for h in refs] + [-1] * (max_p - len(refs))
+                for refs in self.page_refs_list
+            ]
+            self.page_tables = mx.array(rows, mx.int32)
+            if B < 2:
+                self.shared_pages = 0
+                self.shared_page_ids = None
+            else:
+                min_p = min(len(refs) for refs in self.page_refs_list)
+                sp = 0
+                if min_p > 0:
+                    row0 = rows[0]
+                    for p in range(min_p):
+                        s0 = row0[p]
+                        if s0 < 0:
+                            break
+                        ok = True
+                        for bi in range(1, B):
+                            s = rows[bi][p]
+                            if s < 0 or s != s0:
+                                ok = False
+                                break
+                        if not ok:
+                            break
+                        sp += 1
+                self.shared_pages = sp
+                self.shared_page_ids = mx.array(rows[0][:sp], mx.int32) if sp > 0 else None
+        self.base_lens = mx.array(self._base_lens_list, mx.int32)
+        self.base_blks = mx.array(self._base_blks_list, mx.int32)
+        self._page_gen += 1
+        self._tail_blks_arr_tup = None
+        self._step_meta_key = None
+        if sync:
+            evals = [self.page_tables, self.base_lens, self.base_blks]
+            if self.shared_page_ids is not None:
+                evals.append(self.shared_page_ids)
+            mx.eval(evals)
+
+    def reuse_step_meta_from(
+        self,
+        other: "BatchPagedCacheList",
+        *,
+        sync: bool = False,
+    ) -> bool:
+        """Share read-only per-step length arrays (`kv_lens`/`offset`, `nb_arr`,
+        `tail_lens`/`tail_lens_arr`, `tail_blks`/`tb_prev`) from `other` when both layers
+        have identical `_base_lens_list`, `_base_blks_list`, `_tail_lens`, and `compress_ratio`.
+
+        NEVER shares per-layer `page_tables`, `base_lens`, `base_blks`, `shared_pages`, or
+        `shared_page_ids`. Returns `True` on exact match (zero GPU allocations), else `False`."""
+        if not isinstance(other, BatchPagedCacheList) or other is self:
+            return False
+        tl_list = self._tail_lens
+        key = (self._page_len_sig, tuple(tl_list))
+        if (
+            other._step_meta_key != key
+            or other._tail_lens != tl_list
+            or other._base_lens_list != self._base_lens_list
+            or other._base_blks_list != self._base_blks_list
+        ):
+            return False
+        self._tail_blks = list(other._tail_blks)
+        self._kv_lens_list = list(other._kv_lens_list)
+        self._nb_list = list(other._nb_list)
+        self.kv_lens = other.kv_lens
+        self.nb_arr = other.nb_arr
+        self.tail_lens = other.tail_lens
+        self.tail_lens_arr = other.tail_lens
+        self.tail_blks = other.tail_blks
+        self.tb_prev = other.tail_blks
+        self._tail_blks_arr_tup = other._tail_blks_arr_tup
+        self._step_meta_key = key
+        self._step_arrays_base_gen = self._page_gen
+        if sync:
+            mx.eval(self.kv_lens, self.nb_arr, self.tail_lens, self.tail_blks)
+        return True
+
+    def _rebuild_step_meta(
+        self,
+        *,
+        sync: bool = False,
+        share_from: "BatchPagedCacheList | None" = None,
+        step_meta_cache: dict[tuple, tuple] | None = None,
+        use_shared_cache: bool = True,
+    ) -> None:
+        """Rebuild ONLY per-step length metadata (`_tail_blks`, `_kv_lens_list`, `_nb_list`,
+        `kv_lens`/`offset`, `nb_arr`, `tail_lens`/`tail_lens_arr`, `tail_blks`/`tb_prev`)
+        without touching `page_tables`, `base_lens`, `base_blks`, `shared_pages`, or `shared_page_ids`.
+
+        Read-only contract: Cached step-meta `mx.array` handles stored in the TLS or
+        caller-supplied `step_meta_cache` are shared across layers and calls; callers
+        MUST NOT mutate them in-place."""
+        if share_from is not None and self.reuse_step_meta_from(share_from, sync=sync):
+            return
+        tl_list = self._tail_lens
+        key = (self._page_len_sig, tuple(tl_list))
+        use_tls = step_meta_cache is None and use_shared_cache
+        if step_meta_cache is not None:
+            cache = step_meta_cache
+        elif use_tls:
+            cache = _tls.__dict__.get("batch_paged_step_meta")
+            if cache is None:
+                cache = {}
+                _tls.__dict__["batch_paged_step_meta"] = cache
+        else:
+            cache = None
+        if cache is not None:
+            cached = cache.get(key)
+            if cached is not None:
+                c_kv, c_nb, c_tl, c_tb, c_tb_list, c_kvl_list, c_nb_list, c_tb_tup = cached
+                self._tail_blks = list(c_tb_list)
+                self._kv_lens_list = list(c_kvl_list)
+                self._nb_list = list(c_nb_list)
+                self.kv_lens = c_kv
+                self.nb_arr = c_nb
+                self.tail_lens = c_tl
+                self.tail_lens_arr = c_tl
+                self.tail_blks = c_tb
+                self.tb_prev = c_tb
+                self._tail_blks_arr_tup = c_tb_tup
+                self._step_meta_key = key
+                self._step_arrays_base_gen = self._page_gen
+                if sync:
+                    mx.eval(c_kv, c_nb, c_tl, c_tb)
+                return
+
+        r = self.arena.compress_ratio
+        new_tb = [t // r for t in tl_list]
+        new_tb_tup = tuple(new_tb)
+        self._tail_blks = new_tb
+        tl_arr = mx.array(tl_list, mx.int32)
+        self.tail_lens = tl_arr
+        self.tail_lens_arr = tl_arr
+
+        if self._has_any_pages:
+            self._kv_lens_list = [bl + tl for bl, tl in zip(self._base_lens_list, tl_list)]
+            self.kv_lens = mx.array(self._kv_lens_list, mx.int32)
+        else:
+            self._kv_lens_list = list(tl_list)
+            self.kv_lens = tl_arr
+
+        if not (self._step_arrays_base_gen == self._page_gen and self._tail_blks_arr_tup == new_tb_tup):
+            tb_arr = mx.array(new_tb, mx.int32)
+            self.tail_blks = tb_arr
+            self.tb_prev = tb_arr
+            if self._has_any_pages:
+                self._nb_list = [bb + tb for bb, tb in zip(self._base_blks_list, new_tb)]
+                self.nb_arr = mx.array(self._nb_list, mx.int32)
+            else:
+                self._nb_list = list(new_tb)
+                self.nb_arr = tb_arr
+            self._tail_blks_arr_tup = new_tb_tup
+            self._step_arrays_base_gen = self._page_gen
+
+        self._step_meta_key = key
+        if cache is not None:
+            if use_tls and len(cache) >= _STEP_META_CACHE_MAX:
+                cache.pop(next(iter(cache)))
+            cache[key] = (
+                self.kv_lens,
+                self.nb_arr,
+                self.tail_lens,
+                self.tail_blks,
+                list(self._tail_blks),
+                list(self._kv_lens_list),
+                list(self._nb_list),
+                new_tb_tup,
+            )
+        if sync:
+            mx.eval(self.kv_lens, self.nb_arr, self.tail_lens, self.tail_blks)
+
+    def step_tail_lens(
+        self,
+        delta: int = 1,
+        *,
+        auto_promote: bool = False,
+        sync: bool = False,
+        share_from: "BatchPagedCacheList | None" = None,
+        step_meta_cache: dict[tuple, tuple] | None = None,
+        use_shared_cache: bool = True,
+    ) -> int:
+        """Fast decode-step increment of `_tail_lens` by `delta` (default 1) without rebuilding
+        page-table metadata (`page_tables`, `base_lens`, `base_blks`, `shared_pages`,
+        `shared_page_ids`).
+
+        Updates `_tail_lens`, `_tail_blks`, `_kv_lens_list`, `_nb_list`, `kv_lens` (`offset`),
+        `nb_arr`, `tail_lens` (`tail_lens_arr`), and `tail_blks` (`tb_prev`).
+        If `auto_promote=True` and any stream reaches `arena.page_toks`, automatically calls
+        `promote_full_tails()` and returns the number of promoted pages (else returns 0)."""
+        d = int(delta)
+        if d != 0:
+            new_tl = [tl + d for tl in self._tail_lens]
+            if d < 0 and any(tl < 0 for tl in new_tl):
+                raise ValueError(f"step_tail_lens({d}) would make tail_lens negative: {new_tl}")
+            self._tail_lens = new_tl
+        if auto_promote and self._tail_lens:
+            pt = self.arena.page_toks
+            if any(tl >= pt for tl in self._tail_lens):
+                return self.promote_full_tails()
+        self._rebuild_step_meta(
+            sync=sync,
+            share_from=share_from,
+            step_meta_cache=step_meta_cache,
+            use_shared_cache=use_shared_cache,
+        )
+        return 0
+
+    def _rebuild_meta(self, *, sync: bool = False) -> None:
+        self._rebuild_page_meta(sync=False)
+        self._rebuild_step_meta(sync=False, use_shared_cache=False)
+        if sync:
+            evals = [
+                self.page_tables,
+                self.base_lens,
+                self.base_blks,
+                self.kv_lens,
+                self.nb_arr,
+                self.tail_lens,
+                self.tail_blks,
+            ]
+            if self.shared_page_ids is not None:
+                evals.append(self.shared_page_ids)
+            mx.eval(evals)
+
+    @property
+    def step_meta_tuple(self) -> tuple[mx.array, mx.array, mx.array, mx.array]:
+        """Per-step length metadata `(kv_lens, nb_arr, tail_lens_arr, tb_prev)` safe to share
+        across layers with matching `_base_lens_list` & `_tail_lens` (excludes per-layer `page_tables`)."""
+        return (self.kv_lens, self.nb_arr, self.tail_lens, self.tail_blks)
+
+    def __len__(self) -> int:
+        return len(self.page_refs_list)
+
+    @property
+    def batch_size(self) -> int:
+        return len(self.page_refs_list)
+
+    @property
+    def max_pages(self) -> int:
+        return int(self.page_tables.shape[1]) if self.page_tables.ndim == 2 else 0
+
+    @property
+    def offset(self) -> mx.array:
+        return self.kv_lens
+
+    @property
+    def compress_ratio(self) -> int:
+        return self.arena.compress_ratio
+
+    def size(self) -> int:
+        return max(self._kv_lens_list, default=0)
+
+    def empty(self) -> bool:
+        return len(self.page_refs_list) == 0 or max(self._kv_lens_list, default=0) == 0
+
+    def is_trimmable(self) -> bool:
+        return False
+
+    @property
+    def nbytes(self) -> int:
+        uniq: dict[int, _ArenaPageHandle] = {}
+        for refs in self.page_refs_list:
+            for h in refs:
+                uniq[id(h)] = h
+        page_b = sum(h.nbytes for h in uniq.values())
+        tail_b = (
+            int(self.keys_tail.nbytes)
+            + int(self.values_tail.nbytes)
+            + int(self.idx_vals_tail.nbytes)
+            + int(self.raw_idx_ring.nbytes)
+            + int(self.page_tables.nbytes)
+            + int(self.base_lens.nbytes)
+            + int(self.base_blks.nbytes)
+            + int(self.kv_lens.nbytes)
+            + int(self.nb_arr.nbytes)
+            + int(self.tail_lens.nbytes)
+            + int(self.tail_blks.nbytes)
+            + (int(self.shared_page_ids.nbytes) if self.shared_page_ids is not None else 0)
+        )
+        return page_b + tail_b
+
+    @property
+    def state(self):
+        return (
+            self.page_tables,
+            self.base_lens,
+            self.base_blks,
+            self.kv_lens,
+            self.nb_arr,
+            self.keys_tail,
+            self.values_tail,
+            self.idx_vals_tail,
+            self.raw_idx_ring,
+        )
+
+    @property
+    def meta_state(self):
+        return (
+            list(self._base_lens_list),
+            list(self._base_blks_list),
+            list(self._kv_lens_list),
+            [[h.slot for h in refs] for refs in self.page_refs_list],
+        )
+
+    def ensure_tail_cap(self, min_tail_tokens: int) -> None:
+        B = len(self.page_refs_list)
+        if B == 0:
+            return
+        need_t = max(int(min_tail_tokens), 1)
+        cur_t = int(self.keys_tail.shape[2])
+        r = self.arena.compress_ratio
+        if need_t > cur_t:
+            new_t = _round_up(need_t, self.step)
+            add_t = new_t - cur_t
+            self.keys_tail = mx.concatenate(
+                [self.keys_tail, mx.zeros((B, self.n_kv_heads, add_t, self.Dk), self.tail_dtype)],
+                axis=2,
+            )
+            self.values_tail = mx.concatenate(
+                [self.values_tail, mx.zeros((B, self.n_kv_heads, add_t, self.Dv), self.tail_dtype)],
+                axis=2,
+            )
+        need_b = max(need_t // r, 1)
+        cur_b = int(self.idx_vals_tail.shape[2])
+        if need_b > cur_b:
+            new_b = max(_round_up(need_b, max(self.step // r, 1)), need_b)
+            add_b = new_b - cur_b
+            self.idx_vals_tail = mx.concatenate(
+                [self.idx_vals_tail, mx.zeros((B, 1, add_b, self.Di), mx.float16)],
+                axis=2,
+            )
+
+    @classmethod
+    def from_live_paged(
+        cls,
+        caches: Sequence[Any],
+        *,
+        arena: SharedPageArena | None = None,
+        step: int = 256,
+    ) -> "BatchPagedCacheList":
+        """Construct a zero-copy `BatchPagedCacheList` from `LivePagedCacheList` streams sharing
+        ONE `SharedPageArena` (alias for `BatchPagedCacheList.merge(...)`)."""
+        return cls.merge(caches, arena=arena, step=step)
+
+    @classmethod
+    def merge(
+        cls,
+        caches: Sequence[Any],
+        *,
+        arena: SharedPageArena | None = None,
+        step: int = 256,
+    ) -> "BatchPagedCacheList":
+        """O(1) zero-copy merge of B `LivePagedCacheList`s (and optional contiguous `CacheList`s)
+        sharing ONE `SharedPageArena`. Paged 4K blocks are NEVER copied and caller caches are NEVER mutated."""
+        from mlx_lm.models.cache import CacheList, KVCache
+        from . import fastqwen4
+
+        B = len(caches)
+        if B == 0:
+            if arena is None:
+                raise ValueError("BatchPagedCacheList.merge requires a non-empty list or explicit arena")
+            r = arena.compress_ratio
+            kt = mx.zeros((0, 2, step, 256), mx.float16)
+            vt = mx.zeros((0, 2, step, 256), mx.float16)
+            it = mx.zeros((0, 1, max(step // r, 1), 128), mx.float16)
+            rr = mx.zeros((0, 1, r, 128), mx.float16)
+            return cls(arena, [], [], kt, vt, it, rr, step=step)
+
+        for c in caches:
+            if isinstance(c, LivePagedCacheList):
+                if arena is None:
+                    arena = c.arena
+                elif c.arena is not arena:
+                    raise ValueError(
+                        "BatchPagedCacheList.merge requires all LivePagedCacheList streams to share ONE SharedPageArena"
+                    )
+        if arena is None:
+            raise ValueError(
+                "BatchPagedCacheList.merge requires at least one LivePagedCacheList or an explicit SharedPageArena"
+            )
+
+        pt = arena.page_toks
+        pb = arena.page_blks
+        r = arena.compress_ratio
+        is_q8 = (arena.kv_dtype == mx.int8)
+
+        page_refs_list: list[list[_ArenaPageHandle]] = []
+        tail_lens: list[int] = []
+        tail_slices: list[tuple[mx.array | None, mx.array | None, mx.array | None, mx.array | None]] = []
+        Hkv, Dk, Dv, Di = 2, 256, 256, 128
+        seen_tail_dtypes: set[Any] = set()
+
+        for c in caches:
+            fastqwen4._flush_all_tails([c])
+            if isinstance(c, LivePagedCacheList):
+                # Do NOT mutate caller's LivePagedCacheList in place: promote any >=4K tail pages
+                # directly into `refs` while leaving `c.page_refs` / `c.tail_kv` untouched!
+                refs = list(c.page_refs)
+                raw_tl = int(c.tail_kv.offset)
+                n_extra = raw_tl // pt
+                if n_extra > 0 and c.tail_kv.keys is not None and c.tail_kv.values is not None:
+                    arena.reserve_free(n_extra)
+                    for pi in range(n_extra):
+                        t0, t1 = pi * pt, (pi + 1) * pt
+                        b0, b1 = pi * pb, (pi + 1) * pb
+                        kp = mx.contiguous(c.tail_kv.keys[..., t0:t1, :])
+                        vp = mx.contiguous(c.tail_kv.values[..., t0:t1, :])
+                        if is_q8 and kp.dtype != mx.int8:
+                            from .kernels import attn_kernel as AK
+                            kp, vp = AK.kv_quant_q8_pair(kp, vp)
+                        elif (not is_q8) and kp.dtype == mx.int8:
+                            from .kernels import attn_kernel as AK
+                            kp, vp = AK.kv_dequant_q8(kp), AK.kv_dequant_q8(vp)
+                        if c.tail_idx.values is not None:
+                            ip = mx.contiguous(c.tail_idx.values[..., b0:b1, :])
+                        else:
+                            ip = mx.zeros((1, 1, pb, 128), mx.float16)
+                        refs.append(arena.alloc_page(kp, vp, ip))
+                t_start = n_extra * pt
+                b_start = n_extra * pb
+                tl = raw_tl - t_start
+                tk = c.tail_kv.keys[..., t_start:raw_tl, :] if (c.tail_kv.keys is not None and tl > 0) else None
+                tv = c.tail_kv.values[..., t_start:raw_tl, :] if (c.tail_kv.values is not None and tl > 0) else None
+                tb = tl // r
+                ti = (
+                    c.tail_idx.values[..., b_start : b_start + tb, :]
+                    if (c.tail_idx.values is not None and tb > 0)
+                    else None
+                )
+                rem = tl % r
+                rk = None
+                if rem > 0 and c.tail_idx.keys is not None and int(getattr(c.tail_idx, "_raw_len", 0)) >= rem:
+                    rl = int(c.tail_idx._raw_len)
+                    rk = c.tail_idx.keys[..., rl - rem : rl, :]
+                if tk is not None:
+                    Hkv = int(tk.shape[1])
+                    seen_tail_dtypes.add(tk.dtype)
+                if ti is not None:
+                    Di = int(ti.shape[3])
+                page_refs_list.append(refs)
+                tail_lens.append(tl)
+                tail_slices.append((tk, tv, ti, rk))
+            elif isinstance(c, CacheList) and len(c.caches) == 2:
+                kv, ix = c.caches[0], c.caches[1]
+                off = int(kv.offset)
+                n_full = off // pt
+                refs = []
+                kv_is_q8 = isinstance(kv, fastqwen4.Q8KVCache)
+                if n_full > 0 and kv.keys is not None:
+                    arena.reserve_free(n_full)
+                    for pi in range(n_full):
+                        t0, t1 = pi * pt, (pi + 1) * pt
+                        b0, b1 = pi * pb, (pi + 1) * pb
+                        if kv_is_q8 and not is_q8:
+                            kp, vp = kv.dequant_slice(t0, t1)
+                        elif (not kv_is_q8) and is_q8:
+                            from .kernels import attn_kernel as AK
+                            kp, vp = AK.kv_quant_q8_pair(
+                                mx.contiguous(kv.keys[..., t0:t1, :]),
+                                mx.contiguous(kv.values[..., t0:t1, :]),
+                            )
+                        else:
+                            kp = mx.contiguous(kv.keys[..., t0:t1, :])
+                            vp = mx.contiguous(kv.values[..., t0:t1, :])
+                        if isinstance(ix, fastqwen4.CompactIdxCache) and ix.values is not None:
+                            ip = mx.contiguous(ix.values[..., b0:b1, :])
+                        elif ix.values is not None:
+                            ip = mx.contiguous(ix.values[..., b0 * r + r - 1 : b1 * r : r, :])
+                        else:
+                            ip = mx.zeros((1, 1, pb, 128), mx.float16)
+                        refs.append(arena.alloc_page(kp, vp, ip))
+                tl = off - n_full * pt
+                tk = tv = ti = rk = None
+                if tl > 0 and kv.keys is not None:
+                    if kv_is_q8:
+                        tk, tv = kv.dequant_slice(n_full * pt, off)
+                    else:
+                        tk = kv.keys[..., n_full * pt : off, :]
+                        tv = kv.values[..., n_full * pt : off, :]
+                    Hkv = int(tk.shape[1])
+                    seen_tail_dtypes.add(tk.dtype)
+                tb = tl // r
+                if tb > 0 and ix.values is not None:
+                    if isinstance(ix, fastqwen4.CompactIdxCache):
+                        ti = ix.values[..., n_full * pb : n_full * pb + tb, :]
+                    else:
+                        ti = ix.values[..., (n_full * pb) * r + r - 1 : (n_full * pb + tb) * r : r, :]
+                    Di = int(ti.shape[3])
+                rem = tl % r
+                if rem > 0 and ix.keys is not None:
+                    if isinstance(ix, fastqwen4.CompactIdxCache) and ix._raw_len >= rem:
+                        rk = ix.keys[..., ix._raw_len - rem : ix._raw_len, :]
+                    elif not isinstance(ix, fastqwen4.CompactIdxCache) and ix.offset >= rem:
+                        rk = ix.keys[..., ix.offset - rem : ix.offset, :]
+                page_refs_list.append(refs)
+                tail_lens.append(tl)
+                tail_slices.append((tk, tv, ti, rk))
+            else:
+                raise TypeError(f"BatchPagedCacheList.merge expects LivePagedCacheList or CacheList (got {type(c)})")
+
+        # Keep homogeneous int8 tails on Q8 arenas; normalize mixed int8+fp16 (or int8 on FP16 arena) to fp16!
+        if is_q8 and seen_tail_dtypes == {mx.int8}:
+            tail_dtype = mx.int8
+            Dk = Dv = 260
+        else:
+            tail_dtype = mx.float16
+            Dk = Dv = 256
+            if mx.int8 in seen_tail_dtypes:
+                from .kernels import attn_kernel as AK
+                norm_slices = []
+                for tk, tv, ti, rk in tail_slices:
+                    if tk is not None and tk.dtype == mx.int8:
+                        tk = AK.kv_dequant_q8(tk)
+                    if tv is not None and tv.dtype == mx.int8:
+                        tv = AK.kv_dequant_q8(tv)
+                    norm_slices.append((tk, tv, ti, rk))
+                tail_slices = norm_slices
+            for tk, tv, _ti, _rk in tail_slices:
+                if tk is not None:
+                    Dk = int(tk.shape[3])
+                if tv is not None:
+                    Dv = int(tv.shape[3])
+
+        max_tl = max(tail_lens, default=0)
+        tail_cap = _round_up(max(max_tl, 1), step)
+        tail_blk_cap = max(tail_cap // r, 1)
+        keys_tail = mx.zeros((B, Hkv, tail_cap, Dk), tail_dtype)
+        values_tail = mx.zeros((B, Hkv, tail_cap, Dv), tail_dtype)
+        idx_vals_tail = mx.zeros((B, 1, tail_blk_cap, Di), mx.float16)
+        raw_idx_ring = mx.zeros((B, 1, r, Di), mx.float16)
+
+        for bi, (tl, (tk, tv, ti, rk)) in enumerate(zip(tail_lens, tail_slices)):
+            if tl > 0 and tk is not None and tv is not None:
+                keys_tail[bi : bi + 1, :, :tl, :] = tk if tk.dtype == tail_dtype else tk.astype(tail_dtype)
+                values_tail[bi : bi + 1, :, :tl, :] = tv if tv.dtype == tail_dtype else tv.astype(tail_dtype)
+            tb = tl // r
+            if tb > 0 and ti is not None:
+                idx_vals_tail[bi : bi + 1, :, :tb, :] = ti if ti.dtype == mx.float16 else ti.astype(mx.float16)
+            rem = tl % r
+            if rem > 0 and rk is not None:
+                raw_idx_ring[bi : bi + 1, :, :rem, :] = rk if rk.dtype == mx.float16 else rk.astype(mx.float16)
+
+        mx.eval(keys_tail, values_tail, idx_vals_tail, raw_idx_ring)
+        return cls(arena, page_refs_list, tail_lens, keys_tail, values_tail, idx_vals_tail, raw_idx_ring, step=step)
+
+    def filter(self, batch_indices: Sequence[int]) -> None:
+        """In-place O(1)-paged filter: drops evicted page handles immediately and slices only <4K tails."""
+        idxs = [int(i) for i in batch_indices]
+        r = self.arena.compress_ratio
+        if not idxs:
+            self.page_refs_list = []
+            self._tail_lens = []
+            self._tail_blks = []
+            self.keys_tail = mx.zeros((0, self.n_kv_heads, self.step, self.Dk), self.tail_dtype)
+            self.values_tail = mx.zeros((0, self.n_kv_heads, self.step, self.Dv), self.tail_dtype)
+            self.idx_vals_tail = mx.zeros((0, 1, max(self.step // r, 1), self.Di), mx.float16)
+            self.raw_idx_ring = mx.zeros((0, 1, r, self.Di), mx.float16)
+            self._right_padding = None
+            self._right_padding_list = None
+            self._prepared_lengths = None
+            self._pre_prepare_kv_lens = None
+            self._rebuild_meta(sync=True)
+            return
+
+        self.page_refs_list = [self.page_refs_list[i] for i in idxs]
+        self._tail_lens = [self._tail_lens[i] for i in idxs]
+        if self._right_padding_list is not None:
+            self._right_padding_list = [self._right_padding_list[i] for i in idxs]
+            self._right_padding = (
+                mx.array(self._right_padding_list, mx.int32) if max(self._right_padding_list, default=0) > 0 else None
+            )
+            if self._right_padding is None:
+                self._right_padding_list = None
+        if self._prepared_lengths is not None:
+            self._prepared_lengths = [self._prepared_lengths[i] for i in idxs]
+        if self._pre_prepare_kv_lens is not None:
+            self._pre_prepare_kv_lens = [self._pre_prepare_kv_lens[i] for i in idxs]
+        max_tl = max(self._tail_lens, default=0)
+        new_cap = _round_up(max(max_tl, 1), self.step)
+        new_bcap = max(new_cap // r, 1)
+        idx_mx = mx.array(idxs, mx.int32)
+        cur_cap = int(self.keys_tail.shape[2])
+        cur_bcap = int(self.idx_vals_tail.shape[2])
+        take_cap = min(new_cap, cur_cap)
+        take_bcap = min(new_bcap, cur_bcap)
+        self.keys_tail = mx.contiguous(self.keys_tail[idx_mx, :, :take_cap, :])
+        self.values_tail = mx.contiguous(self.values_tail[idx_mx, :, :take_cap, :])
+        self.idx_vals_tail = mx.contiguous(self.idx_vals_tail[idx_mx, :, :take_bcap, :])
+        self.raw_idx_ring = mx.contiguous(self.raw_idx_ring[idx_mx])
+        mx.eval(self.keys_tail, self.values_tail, self.idx_vals_tail, self.raw_idx_ring)
+        self._rebuild_meta(sync=True)
+
+    def extract(self, idx: int) -> LivePagedCacheList:
+        """O(1)-paged extraction of one stream into an independent `LivePagedCacheList`
+        sharing the exact physical `_ArenaPageHandle`s (ZERO paged KV bytes copied!)."""
+        from mlx_lm.models.cache import KVCache
+        from . import fastqwen4
+
+        B = len(self.page_refs_list)
+        if idx < 0:
+            idx += B
+        if not (0 <= idx < B):
+            raise IndexError(f"BatchPagedCacheList index {idx} out of range for B={B}")
+        r = self.arena.compress_ratio
+        tl = self._tail_lens[idx]
+        tb = tl // r
+        rem = tl % r
+
+        tk = KVCache()
+        tk.step = min(self.step, 256)
+        tk.offset = tl
+        if tl > 0:
+            kt_s = mx.contiguous(self.keys_tail[idx : idx + 1, :, :tl, :])
+            vt_s = mx.contiguous(self.values_tail[idx : idx + 1, :, :tl, :])
+            if self.tail_dtype == mx.int8:
+                from .kernels import attn_kernel as AK
+                kt_s = AK.kv_dequant_q8(kt_s)
+                vt_s = AK.kv_dequant_q8(vt_s)
+            tk.keys = kt_s
+            tk.values = vt_s
+
+        ti = fastqwen4.CompactIdxCache(r)
+        ti.offset = tl
+        if tb > 0:
+            ti.values = mx.contiguous(self.idx_vals_tail[idx : idx + 1, :, :tb, :])
+        if rem > 0:
+            ti._set_raw_tail(mx.contiguous(self.raw_idx_ring[idx : idx + 1, :, :rem, :]))
+
+        evals = [a for a in (tk.keys, tk.values, ti.values, ti.keys) if a is not None]
+        if evals:
+            mx.eval(evals)
+        return LivePagedCacheList(self.arena, self.page_refs_list[idx], tk, ti, unique_nbytes=0)
+
+    def extend(self, other: "BatchPagedCacheList") -> None:
+        """In-place O(1)-paged concatenation with another `BatchPagedCacheList` over the same arena."""
+        if not isinstance(other, BatchPagedCacheList):
+            raise TypeError(f"BatchPagedCacheList.extend expects BatchPagedCacheList (got {type(other)})")
+        if other.arena is not self.arena:
+            raise ValueError("BatchPagedCacheList.extend requires both batches to share ONE SharedPageArena")
+        if len(other.page_refs_list) == 0:
+            return
+        if len(self.page_refs_list) == 0:
+            self.page_refs_list = [list(r) for r in other.page_refs_list]
+            self._tail_lens = list(other._tail_lens)
+            self.keys_tail = mx.contiguous(other.keys_tail)
+            self.values_tail = mx.contiguous(other.values_tail)
+            self.idx_vals_tail = mx.contiguous(other.idx_vals_tail)
+            self.raw_idx_ring = mx.contiguous(other.raw_idx_ring)
+            self.n_kv_heads = other.n_kv_heads
+            self.Dk = other.Dk
+            self.Dv = other.Dv
+            self.Di = other.Di
+            self.tail_dtype = other.tail_dtype
+            mx.eval(self.keys_tail, self.values_tail, self.idx_vals_tail, self.raw_idx_ring)
+            self._rebuild_meta(sync=True)
+            return
+
+        r = self.arena.compress_ratio
+        k_a, v_a = self.keys_tail, self.values_tail
+        k_b, v_b = other.keys_tail, other.values_tail
+        if self.tail_dtype != other.tail_dtype:
+            if {self.tail_dtype, other.tail_dtype} == {mx.int8, mx.float16}:
+                from .kernels import attn_kernel as AK
+                if self.tail_dtype == mx.int8:
+                    k_a, v_a = AK.kv_dequant_q8(k_a), AK.kv_dequant_q8(v_a)
+                    self.tail_dtype = mx.float16
+                    self.Dk = self.Dv = 256
+                else:
+                    k_b, v_b = AK.kv_dequant_q8(k_b), AK.kv_dequant_q8(v_b)
+            else:
+                raise ValueError(f"BatchPagedCacheList.extend tail dtype mismatch ({self.tail_dtype} vs {other.tail_dtype})")
+        cap_a, cap_b = int(k_a.shape[2]), int(k_b.shape[2])
+        cap = max(cap_a, cap_b)
+        bcap_a, bcap_b = int(self.idx_vals_tail.shape[2]), int(other.idx_vals_tail.shape[2])
+        bcap = max(bcap_a, bcap_b, max(cap // r, 1))
+
+        def _pad_axis2(arr: mx.array, target: int) -> mx.array:
+            diff = target - int(arr.shape[2])
+            if diff <= 0:
+                return arr
+            return mx.pad(arr, [(0, 0), (0, 0), (0, diff), (0, 0)])
+
+        self.keys_tail = mx.concatenate([_pad_axis2(k_a, cap), _pad_axis2(k_b, cap)], axis=0)
+        self.values_tail = mx.concatenate([_pad_axis2(v_a, cap), _pad_axis2(v_b, cap)], axis=0)
+        self.idx_vals_tail = mx.concatenate([_pad_axis2(self.idx_vals_tail, bcap), _pad_axis2(other.idx_vals_tail, bcap)], axis=0)
+        self.raw_idx_ring = mx.concatenate([self.raw_idx_ring, other.raw_idx_ring], axis=0)
+        self.page_refs_list.extend(list(refs) for refs in other.page_refs_list)
+        self._tail_lens.extend(other._tail_lens)
+        mx.eval(self.keys_tail, self.values_tail, self.idx_vals_tail, self.raw_idx_ring)
+        self._rebuild_meta(sync=True)
+
+    def _promote_tail_one(self, stream_idx: int) -> int:
+        """Promote any full 4K tail block(s) of stream `stream_idx` into `self.arena` without
+        shrinking tails or rebuilding metadata (caller handles batch eval + `_rebuild_meta`)."""
+        B = len(self.page_refs_list)
+        if stream_idx < 0:
+            stream_idx += B
+        if not (0 <= stream_idx < B):
+            raise IndexError(f"stream_idx {stream_idx} out of range for B={B}")
+        pt = self.arena.page_toks
+        pb = self.arena.page_blks
+        r = self.arena.compress_ratio
+        promoted = 0
+        while self._tail_lens[stream_idx] >= pt:
+            tl = self._tail_lens[stream_idx]
+            k_pg = mx.contiguous(self.keys_tail[stream_idx : stream_idx + 1, :, :pt, :])
+            v_pg = mx.contiguous(self.values_tail[stream_idx : stream_idx + 1, :, :pt, :])
+            if self.arena.kv_dtype == mx.int8 and k_pg.dtype != mx.int8:
+                from .kernels import attn_kernel as AK
+                k_pg, v_pg = AK.kv_quant_q8_pair(k_pg, v_pg)
+            elif self.arena.kv_dtype == mx.float16 and k_pg.dtype == mx.int8:
+                from .kernels import attn_kernel as AK
+                k_pg, v_pg = AK.kv_dequant_q8(k_pg), AK.kv_dequant_q8(v_pg)
+            i_pg = mx.contiguous(self.idx_vals_tail[stream_idx : stream_idx + 1, :, :pb, :])
+            h = self.arena.alloc_page(k_pg, v_pg, i_pg)
+            self.page_refs_list[stream_idx].append(h)
+
+            rem = tl - pt
+            rem_b = rem // r
+            old_b = tl // r
+            if rem > 0:
+                k_rem = mx.contiguous(self.keys_tail[stream_idx : stream_idx + 1, :, pt:tl, :])
+                v_rem = mx.contiguous(self.values_tail[stream_idx : stream_idx + 1, :, pt:tl, :])
+                self.keys_tail[stream_idx : stream_idx + 1, :, :rem, :] = k_rem
+                self.values_tail[stream_idx : stream_idx + 1, :, :rem, :] = v_rem
+            if tl > rem:
+                self.keys_tail[stream_idx : stream_idx + 1, :, rem:tl, :] = 0
+                self.values_tail[stream_idx : stream_idx + 1, :, rem:tl, :] = 0
+            if rem_b > 0:
+                i_rem = mx.contiguous(self.idx_vals_tail[stream_idx : stream_idx + 1, :, pb : pb + rem_b, :])
+                self.idx_vals_tail[stream_idx : stream_idx + 1, :, :rem_b, :] = i_rem
+            if old_b > rem_b:
+                self.idx_vals_tail[stream_idx : stream_idx + 1, :, rem_b:old_b, :] = 0
+            self._tail_lens[stream_idx] = rem
+            promoted += 1
+        return promoted
+
+    def promote_tail(self, stream_idx: int) -> int:
+        """Promote any full 4K tail block(s) of stream `stream_idx` into `self.arena`."""
+        promoted = self._promote_tail_one(stream_idx)
+        if promoted > 0:
+            self._maybe_shrink_tails()
+            mx.eval(self.keys_tail, self.values_tail, self.idx_vals_tail, self.raw_idx_ring)
+            self._rebuild_meta(sync=True)
+        return promoted
+
+    def promote_full_tails(self) -> int:
+        """Automatically promote every stream whose tail has reached 4096 tokens into `self.arena`."""
+        pt = self.arena.page_toks
+        need = sum(tl // pt for tl in self._tail_lens if tl >= pt)
+        if need <= 0:
+            return 0
+        if need > 1:
+            self.arena.reserve_free(need)
+        total = 0
+        for bi in range(len(self.page_refs_list)):
+            if self._tail_lens[bi] >= pt:
+                total += self._promote_tail_one(bi)
+        if total > 0:
+            self._maybe_shrink_tails()
+            mx.eval(self.keys_tail, self.values_tail, self.idx_vals_tail, self.raw_idx_ring)
+            self._rebuild_meta(sync=True)
+        return total
+
+    def _maybe_shrink_tails(self) -> None:
+        if not self._tail_lens:
+            return
+        r = self.arena.compress_ratio
+        max_tl = max(self._tail_lens)
+        want_cap = _round_up(max(max_tl, 1), self.step)
+        cur_cap = int(self.keys_tail.shape[2])
+        if cur_cap - want_cap >= 1024:
+            want_bcap = max(want_cap // r, 1)
+            self.keys_tail = mx.contiguous(self.keys_tail[:, :, :want_cap, :])
+            self.values_tail = mx.contiguous(self.values_tail[:, :, :want_cap, :])
+            self.idx_vals_tail = mx.contiguous(self.idx_vals_tail[:, :, :want_bcap, :])
+
+    def append_tail_tokens(
+        self,
+        stream_idx: int,
+        k: mx.array,
+        v: mx.array,
+        idx_vals: mx.array | None = None,
+        raw_tail: mx.array | None = None,
+        *,
+        auto_promote: bool = True,
+    ) -> int:
+        """Append `S` tokens (`[1, 2, S, D]` or `[2, S, D]`) to one stream's tail and auto-promote
+        into `SharedPageArena` when its tail reaches 4096."""
+        B = len(self.page_refs_list)
+        if stream_idx < 0:
+            stream_idx += B
+        if not (0 <= stream_idx < B):
+            raise IndexError(f"stream_idx {stream_idx} out of range for B={B}")
+        k4 = k[None] if k.ndim == 3 else k
+        v4 = v[None] if v.ndim == 3 else v
+        S = int(k4.shape[2])
+        if S <= 0:
+            return 0
+        r = self.arena.compress_ratio
+        tl = self._tail_lens[stream_idx]
+        new_tl = tl + S
+        old_tb = tl // r
+        new_tb = new_tl // r
+        self.ensure_tail_cap(new_tl)
+        self.keys_tail[stream_idx : stream_idx + 1, :, tl:new_tl, :] = k4
+        self.values_tail[stream_idx : stream_idx + 1, :, tl:new_tl, :] = v4
+        if idx_vals is not None and new_tb > old_tb:
+            iv4 = idx_vals[None] if idx_vals.ndim == 3 else idx_vals
+            add_b = min(int(iv4.shape[2]), new_tb - old_tb)
+            self.idx_vals_tail[stream_idx : stream_idx + 1, :, old_tb : old_tb + add_b, :] = iv4[:, :, :add_b, :]
+        if raw_tail is not None:
+            rt4 = raw_tail[None] if raw_tail.ndim == 3 else raw_tail
+            m = min(int(rt4.shape[2]), r)
+            if m > 0:
+                self.raw_idx_ring[stream_idx : stream_idx + 1, :, :m, :] = rt4[:, :, :m, :]
+        self._tail_lens[stream_idx] = new_tl
+        if auto_promote and new_tl >= self.arena.page_toks:
+            return self.promote_tail(stream_idx)
+        mx.eval(self.keys_tail, self.values_tail, self.idx_vals_tail, self.raw_idx_ring)
+        self._rebuild_step_meta(sync=True, use_shared_cache=False)
+        return 0
+
+    def append_tail_step(
+        self,
+        k: mx.array,
+        v: mx.array,
+        idx_block: mx.array | None = None,
+        raw_k: mx.array | None = None,
+        *,
+        active_mask: Sequence[bool] | None = None,
+        auto_promote: bool = True,
+    ) -> int:
+        """Append 1 decode token (`[B, 2, 1, D]`) per active stream and auto-promote any stream
+        crossing the 4096-token boundary into `SharedPageArena`."""
+        B = len(self.page_refs_list)
+        if B == 0:
+            return 0
+        r = self.arena.compress_ratio
+        self.ensure_tail_cap(max(self._tail_lens) + 1)
+        need_promote = False
+        for bi in range(B):
+            if active_mask is not None and not active_mask[bi]:
+                continue
+            tl = self._tail_lens[bi]
+            self.keys_tail[bi : bi + 1, :, tl : tl + 1, :] = k[bi : bi + 1]
+            self.values_tail[bi : bi + 1, :, tl : tl + 1, :] = v[bi : bi + 1]
+            if raw_k is not None:
+                slot_r = tl % r
+                self.raw_idx_ring[bi : bi + 1, :, slot_r : slot_r + 1, :] = raw_k[bi : bi + 1]
+            new_tl = tl + 1
+            if idx_block is not None and (new_tl % r) == 0:
+                blk_i = tl // r
+                self.idx_vals_tail[bi : bi + 1, :, blk_i : blk_i + 1, :] = idx_block[bi : bi + 1]
+            self._tail_lens[bi] = new_tl
+            if new_tl >= self.arena.page_toks:
+                need_promote = True
+        if auto_promote and need_promote:
+            return self.promote_full_tails()
+        mx.eval(self.keys_tail, self.values_tail, self.idx_vals_tail, self.raw_idx_ring)
+        self._rebuild_step_meta(sync=True, use_shared_cache=False)
+        return 0
+
+    def materialize(self, idx: int):
+        """Materialize stream `idx` into a contiguous `CacheList` (convenience/testing helper)."""
+        return self.extract(idx).materialize()
+
+    def clear(self) -> None:
+        """Release all arena page handles and tail buffers immediately."""
+        self.page_refs_list.clear()
+        self._tail_lens.clear()
+        self._tail_blks.clear()
+        r = self.arena.compress_ratio
+        self.keys_tail = mx.zeros((0, self.n_kv_heads, 0, self.Dk), self.tail_dtype)
+        self.values_tail = mx.zeros((0, self.n_kv_heads, 0, self.Dv), self.tail_dtype)
+        self.idx_vals_tail = mx.zeros((0, 1, 0, self.Di), mx.float16)
+        self.raw_idx_ring = mx.zeros((0, 1, r, self.Di), mx.float16)
+        self._right_padding = None
+        self._right_padding_list = None
+        self._prepared_lengths = None
+        self._pre_prepare_kv_lens = None
+        self._rebuild_meta(sync=True)
+
+
+# -------------------------------------------------------------------------
+# v15 4K-Aligned Radix Prefix-Tree Snapshot Store (DeltaNet + PLE + Paged QSA)
+# -------------------------------------------------------------------------
+
+class _RadixNode:
+    """One 4K-token prefix-tree node (strictly acyclic via weakref parent -> immediate refcount free)."""
+    __slots__ = (
+        "_parent_ref",
+        "children",
+        "chain_hash",
+        "depth",
+        "model_key",
+        "page_handles",
+        "recurrent_states",
+        "layer_specs",
+        "mtp_state",
+        "has_snapshot",
+        "last_access",
+        "page_nbytes",
+        "state_nbytes",
+        "__weakref__",
+    )
+
+    def __init__(
+        self,
+        parent: "_RadixNode | None",
+        chain_hash: bytes,
+        depth: int,
+        model_key: Any,
+        last_access: int = 0,
+    ) -> None:
+        self._parent_ref = weakref.ref(parent) if parent is not None else None
+        self.children: dict[bytes, _RadixNode] = {}
+        self.chain_hash = chain_hash
+        self.depth = int(depth)
+        self.model_key = model_key
+        self.page_handles: dict[int, _ArenaPageHandle] = {}
+        self.recurrent_states: dict[int, list[Any]] | None = None
+        self.layer_specs: list[tuple] | None = None
+        self.mtp_state: tuple | None = None
+        self.has_snapshot: bool = False
+        self.last_access = int(last_access)
+        self.page_nbytes = 0
+        self.state_nbytes = 0
+
+    @property
+    def parent(self) -> "_RadixNode | None":
+        return self._parent_ref() if self._parent_ref is not None else None
+
+    @property
+    def nbytes(self) -> int:
+        return self.page_nbytes + self.state_nbytes
+
+    def detach(self) -> int:
+        freed = self.nbytes
+        self.page_handles.clear()
+        self.recurrent_states = None
+        self.layer_specs = None
+        self.mtp_state = None
+        self.has_snapshot = False
+        self.page_nbytes = 0
+        self.state_nbytes = 0
+        self._parent_ref = None
+        return freed
+
+
+class RadixPrefixCache:
+    """4K-aligned Radix Prefix-Tree Snapshot Store sharing `SharedPageArena` handles + exact
+    DeltaNet/PLE recurrent states across concurrent multi-agent branches.
+
+    Each tree edge hashes `(parent_hash, block_4k_bytes)` via 128-bit blake2b.
+    Each node owns ONLY its own single 4K block's per-QSA-layer `_ArenaPageHandle`s (never
+    duplicating ancestor pages across siblings/children!) plus the exact cloned DeltaNet
+    `(conv_state, ssm_state)` and PLE `(conv_state, ngram_c3)` snapshot at `depth * 4096`.
+    Leaf-first LRU eviction guarantees ancestors remain valid while children live and releases
+    every `SharedPageArena` handle immediately upon eviction or `clear()` (`live_pages == 0`).
+    """
+
+    def __init__(
+        self,
+        arena_pool: "SharedArenaPool | None" = None,
+        *,
+        page_toks: int = PAGE_TOKS,
+        compress_ratio: int = 4,
+        max_nodes: int = 256,
+        max_ram_gb: float = 32.0,
+    ) -> None:
+        self.arena_pool = arena_pool if arena_pool is not None else SharedArenaPool(page_toks, compress_ratio)
+        self.page_toks = int(self.arena_pool.page_toks)
+        self.compress_ratio = int(self.arena_pool.compress_ratio)
+        self.max_nodes = max(0, int(max_nodes))
+        self.max_ram_bytes = int(max(0.0, float(max_ram_gb)) * (1024 ** 3))
+        self._lock = threading.RLock()
+        self._roots: dict[Any, _RadixNode] = {}
+        self._num_nodes = 0
+        self._total_nbytes = 0
+        self._tick = 0
+
+    @staticmethod
+    def _to_token_list(tokens: Sequence[int] | mx.array | np.ndarray) -> list[int]:
+        if isinstance(tokens, (mx.array, np.ndarray)):
+            return [int(t) for t in tokens.tolist()]
+        return [int(t) for t in tokens]
+
+    @staticmethod
+    def _root_hash(model_key: Any, kv_sig: str = "f16") -> bytes:
+        h = hashlib.blake2b(digest_size=16)
+        h.update(b"Q4RADIX0:")
+        h.update(str(model_key).encode("utf-8"))
+        h.update(b":")
+        h.update(str(kv_sig).encode("utf-8"))
+        return h.digest()
+
+    @staticmethod
+    def _chain_block_hash(parent_hash: bytes, block_tokens: Sequence[int]) -> bytes:
+        h = hashlib.blake2b(digest_size=16)
+        h.update(parent_hash)
+        h.update(_pack_tokens_i64(block_tokens))
+        return h.digest()
+
+    @classmethod
+    def prefix_chain_hashes(
+        cls,
+        model_key: Any,
+        tokens: Sequence[int],
+        page_toks: int = PAGE_TOKS,
+        *,
+        kv_sig: str = "f16",
+    ) -> list[bytes]:
+        """Compute canonical chained 4K block hashes shared by `RadixPrefixCache` and `arena_page_cache`."""
+        n_pages = len(tokens) // page_toks
+        if n_pages <= 0:
+            return []
+        cur = cls._root_hash(model_key, kv_sig)
+        out: list[bytes] = []
+        for pi in range(n_pages):
+            cur = cls._chain_block_hash(cur, tokens[pi * page_toks : (pi + 1) * page_toks])
+            out.append(cur)
+        return out
+
+    def _next_tick(self) -> int:
+        self._tick += 1
+        return self._tick
+
+    def _get_root_locked(self, model_key: Any, kv_sig: str = "f16") -> tuple[_RadixNode, bool]:
+        root_key = (model_key, kv_sig)
+        root = self._roots.get(root_key)
+        if root is None:
+            root = _RadixNode(None, self._root_hash(model_key, kv_sig), 0, root_key, last_access=0)
+            self._roots[root_key] = root
+            return root, True
+        return root, False
+
+    def arena_for(self, layer_idx: int, kv_dtype=mx.float16) -> SharedPageArena:
+        return self.arena_pool.arena_for(layer_idx, kv_dtype=kv_dtype)
+
+    @property
+    def live_pages(self) -> int:
+        return self.arena_pool.live_pages
+
+    @property
+    def num_nodes(self) -> int:
+        with self._lock:
+            return self._num_nodes
+
+    @property
+    def total_nbytes(self) -> int:
+        with self._lock:
+            return self._total_nbytes
+
+    @staticmethod
+    def _array_list_nbytes(items: Sequence[Any]) -> int:
+        return sum(int(a.nbytes) for a in items if isinstance(a, mx.array))
+
+    @staticmethod
+    def _clone_mtp_state(mtp_st):
+        if mtp_st is None:
+            return None, 0, []
+        mc, fh = mtp_st
+        evals: list[mx.array] = []
+        nb = 0
+        mc_copy = copy.deepcopy(mc) if mc is not None else None
+        if mc_copy is not None:
+            nb += int(getattr(mc_copy, "nbytes", 0))
+            st = getattr(mc_copy, "state", None)
+            if isinstance(st, (list, tuple)):
+                for el in st:
+                    if isinstance(el, mx.array):
+                        evals.append(el)
+                    elif isinstance(el, (list, tuple)):
+                        evals.extend(a for a in el if isinstance(a, mx.array))
+        fh_copy = mx.contiguous(fh) if isinstance(fh, mx.array) else None
+        if fh_copy is not None:
+            nb += int(fh_copy.nbytes)
+            evals.append(fh_copy)
+        return (mc_copy, fh_copy), nb, evals
+
+    def insert(
+        self,
+        tokens: Sequence[int] | mx.array | np.ndarray,
+        prompt_cache: Sequence[Any],
+        *,
+        model_key: Any = "default",
+    ) -> int:
+        """Index all 4K-aligned blocks of `prompt_cache` into the radix tree, deduplicating shared
+        QSA pages in `self.arena_pool` and snapshotting exact DeltaNet + PLE recurrent states at
+        exact 4K boundaries. Returns the length of the restorable 4K snapshot stored (or 0 if
+        `len(tokens)` is not 4K-aligned for a hybrid recurrent cache)."""
+        from mlx_lm.models.cache import ArraysCache, CacheList, KVCache
+        from . import fastqwen4
+
+        tok_list = self._to_token_list(tokens)
+        pt = self.page_toks
+        r = self.compress_ratio
+        pb = pt // r
+        n_pages = len(tok_list) // pt
+        if n_pages <= 0 or not prompt_cache:
+            return 0
+
+        fastqwen4._flush_all_tails(prompt_cache)
+        has_recurrent = any(isinstance(c, ArraysCache) for c in prompt_cache)
+        is_exact_boundary = (len(tok_list) == n_pages * pt)
+
+        # Classify layers & validate offsets, dtypes, shapes, and non-None indexer values upfront!
+        qsa_layers: list[tuple[int, Any, Any]] = []  # (li, cache_obj, kv_dtype)
+        layer_specs: list[tuple] = []
+        seen_kv_sigs: set[str] = set()
+        for li, c in enumerate(prompt_cache):
+            if isinstance(c, LivePagedCacheList):
+                if int(c.offset) < n_pages * pt:
+                    return 0
+                if has_recurrent and is_exact_boundary and int(c.offset) != len(tok_list):
+                    return 0
+                if c.arena.page_toks != pt or c.arena.compress_ratio != r:
+                    raise ValueError(
+                        f"RadixPrefixCache L{li}: LivePagedCacheList geometry mismatch "
+                        f"(got page_toks={c.arena.page_toks}, R={c.arena.compress_ratio}; expected {pt}, {r})"
+                    )
+                kv_dt = c.arena.kv_dtype
+                if kv_dt not in (mx.float16, mx.int8):
+                    raise ValueError(f"RadixPrefixCache L{li}: unsupported arena kv_dtype {kv_dt}")
+                n_ref = len(c.page_refs)
+                if n_pages > n_ref:
+                    need_t = (n_pages - n_ref) * pt
+                    need_b = (n_pages - n_ref) * pb
+                    tk, tv = c.tail_kv.keys, c.tail_kv.values
+                    if tk is None or tv is None:
+                        raise ValueError(f"RadixPrefixCache L{li}: LivePagedCacheList tail_kv keys/values is None")
+                    if tk.dtype != tv.dtype:
+                        raise ValueError(f"RadixPrefixCache L{li}: tail_kv k/v dtype mismatch ({tk.dtype} vs {tv.dtype})")
+                    exp_tail_dts = (mx.float16, mx.int8) if kv_dt == mx.int8 else (mx.float16,)
+                    if tk.dtype not in exp_tail_dts:
+                        raise ValueError(f"RadixPrefixCache L{li}: invalid tail_kv dtype {tk.dtype} for arena {kv_dt}")
+                    exp_d = 260 if tk.dtype == mx.int8 else 256
+                    if (tk.ndim != 4 or tv.ndim != 4 or int(tk.shape[1]) != 2 or int(tv.shape[1]) != 2
+                            or int(tk.shape[2]) < need_t or int(tv.shape[2]) < need_t
+                            or int(tk.shape[3]) != exp_d or int(tv.shape[3]) != exp_d):
+                        raise ValueError(
+                            f"RadixPrefixCache L{li}: invalid tail_kv shape k={tk.shape}, v={tv.shape} (need >= {need_t}, D={exp_d})"
+                        )
+                    tiv = c.tail_idx.values
+                    if tiv is None:
+                        raise ValueError(f"RadixPrefixCache L{li}: LivePagedCacheList tail_idx.values is None")
+                    if tiv.dtype != mx.float16:
+                        raise ValueError(f"RadixPrefixCache L{li}: tail_idx.values must be float16 (got {tiv.dtype})")
+                    if tiv.ndim != 4 or int(tiv.shape[2]) < need_b or int(tiv.shape[3]) != 128:
+                        raise ValueError(
+                            f"RadixPrefixCache L{li}: invalid tail_idx.values shape {tiv.shape} (need >= {need_b} blocks, D=128)"
+                        )
+                sig = _kv_sig(kv_dt)
+                seen_kv_sigs.add(sig)
+                qsa_layers.append((li, c, kv_dt))
+                layer_specs.append(("qsa", li, sig, c.compress_ratio, int(c.tail_kv.step)))
+            elif (isinstance(c, CacheList) and len(c.caches) == 2
+                  and (type(c.caches[0]) is KVCache or isinstance(c.caches[0], fastqwen4.Q8KVCache))
+                  and c.caches[0].keys is not None):
+                kv, ix = c.caches[0], c.caches[1]
+                if int(kv.offset) < n_pages * pt:
+                    return 0
+                if has_recurrent and is_exact_boundary and int(kv.offset) != len(tok_list):
+                    return 0
+                is_q8 = isinstance(kv, fastqwen4.Q8KVCache)
+                kv_dt = mx.int8 if is_q8 else mx.float16
+                ix_r = int(getattr(ix, "compress_ratio", r))
+                if ix_r != r:
+                    raise ValueError(f"RadixPrefixCache L{li}: compress_ratio {ix_r} != {r}")
+                if kv.values is None:
+                    raise ValueError(f"RadixPrefixCache L{li}: KVCache.values is None")
+                exp_d = 260 if is_q8 else 256
+                if kv.keys.dtype != kv_dt or kv.values.dtype != kv_dt:
+                    raise ValueError(
+                        f"RadixPrefixCache L{li}: KVCache dtype mismatch (expected {kv_dt}, got k={kv.keys.dtype}, v={kv.values.dtype})"
+                    )
+                if (kv.keys.ndim != 4 or kv.values.ndim != 4 or int(kv.keys.shape[1]) != 2 or int(kv.values.shape[1]) != 2
+                        or int(kv.keys.shape[2]) < n_pages * pt or int(kv.values.shape[2]) < n_pages * pt
+                        or int(kv.keys.shape[3]) != exp_d or int(kv.values.shape[3]) != exp_d):
+                    raise ValueError(
+                        f"RadixPrefixCache L{li}: invalid KVCache shape k={kv.keys.shape}, v={kv.values.shape} (need >= {n_pages * pt}, D={exp_d})"
+                    )
+                if isinstance(ix, fastqwen4.CompactIdxCache):
+                    if ix.values is None:
+                        raise ValueError(f"RadixPrefixCache L{li}: CompactIdxCache.values is None")
+                    if ix.values.dtype != mx.float16:
+                        raise ValueError(f"RadixPrefixCache L{li}: CompactIdxCache.values must be float16 (got {ix.values.dtype})")
+                    if ix.values.ndim != 4 or int(ix.values.shape[2]) < n_pages * pb or int(ix.values.shape[3]) != 128:
+                        raise ValueError(
+                            f"RadixPrefixCache L{li}: invalid CompactIdxCache.values shape {ix.values.shape} (need >= {n_pages * pb}, D=128)"
+                        )
+                elif ix.values is not None:
+                    if ix.values.dtype != mx.float16:
+                        raise ValueError(f"RadixPrefixCache L{li}: idx.values must be float16 (got {ix.values.dtype})")
+                    if ix.values.ndim != 4 or int(ix.values.shape[2]) < n_pages * pt or int(ix.values.shape[3]) != 128:
+                        raise ValueError(
+                            f"RadixPrefixCache L{li}: invalid idx.values shape {ix.values.shape} (need >= {n_pages * pt}, D=128)"
+                        )
+                sig = _kv_sig(kv_dt)
+                seen_kv_sigs.add(sig)
+                qsa_layers.append((li, c, kv_dt))
+                layer_specs.append(("qsa", li, sig, ix_r, int(getattr(kv, "step", 256))))
+            elif isinstance(c, ArraysCache):
+                layer_specs.append(("arrays", li, len(c.cache)))
+            else:
+                # Unsupported layer type -> cannot snapshot safely
+                return 0
+
+        if len(seen_kv_sigs) > 1:
+            raise ValueError(f"RadixPrefixCache.insert cannot mix FP16 and Q8 QSA layers in one cache ({seen_kv_sigs})")
+        kv_sig = next(iter(seen_kv_sigs), "f16")
+
+        can_snapshot_leaf = is_exact_boundary or (not has_recurrent)
+        if not can_snapshot_leaf:
+            # Never create un-restorable leaf nodes for non-4K-aligned hybrid recurrent caches
+            # (DeltaNet/PLE recurrent states at non-4K offsets cannot be rolled back to a 4K boundary).
+            return 0
+
+        with self._lock:
+            root, created_root = self._get_root_locked(model_key, kv_sig)
+            created_root_key = (model_key, kv_sig) if created_root else None
+            created_nodes: list[tuple[_RadixNode, bytes, _RadixNode]] = []
+            created_nodes_set: set[_RadixNode] = set()
+            added_handles: list[tuple[_RadixNode, int, int]] = []
+            try:
+                cur = root
+                path_nodes: list[_RadixNode] = []
+                block_hashes: list[bytes] = []
+                for pi in range(n_pages):
+                    ch = self._chain_block_hash(cur.chain_hash, tok_list[pi * pt : (pi + 1) * pt])
+                    block_hashes.append(ch)
+                    nxt = cur.children.get(ch)
+                    if nxt is None:
+                        nxt = _RadixNode(cur, ch, pi + 1, (model_key, kv_sig), last_access=self._next_tick())
+                        cur.children[ch] = nxt
+                        self._num_nodes += 1
+                        created_nodes.append((cur, ch, nxt))
+                        created_nodes_set.add(nxt)
+                    else:
+                        nxt.last_access = self._next_tick()
+                    path_nodes.append(nxt)
+                    cur = nxt
+
+                # Attach / intern QSA page handles ONLY for missing nodes along the path
+                # Uses unified `(model_key, li, pi, chain_hash)` key matching `arena_page_cache` (zero 2x duplicates!).
+                for li, c, kv_dt in qsa_layers:
+                    arena = self.arena_pool.arena_for(li, kv_dtype=kv_dt)
+                    missing_indices = [pi for pi, nd in enumerate(path_nodes) if li not in nd.page_handles]
+                    if not missing_indices:
+                        continue
+                    check_pkeys = [
+                        (model_key, li, pi, block_hashes[pi])
+                        for pi in missing_indices
+                        if not (isinstance(c, LivePagedCacheList) and c.arena is arena and pi < len(c.page_refs))
+                    ]
+                    need_alloc = arena.count_missing_interned(check_pkeys) if check_pkeys else 0
+                    if need_alloc > 0:
+                        arena.reserve_free(need_alloc)
+
+                    for pi in missing_indices:
+                        nd = path_nodes[pi]
+                        pkey = (model_key, li, pi, block_hashes[pi])
+                        if isinstance(c, LivePagedCacheList):
+                            if c.arena is arena and pi < len(c.page_refs):
+                                h = c.page_refs[pi]
+                            elif pi < len(c.page_refs):
+                                s = c.page_refs[pi].slot
+                                kp = mx.contiguous(c.arena.arena_k[s : s + 1])
+                                vp = mx.contiguous(c.arena.arena_v[s : s + 1])
+                                ip = mx.contiguous(c.arena.arena_idx[s : s + 1])
+                                h, _ = arena.intern_page(pkey, kp, vp, ip)
+                            else:
+                                t0 = (pi - len(c.page_refs)) * pt
+                                t1 = t0 + pt
+                                b0 = (pi - len(c.page_refs)) * pb
+                                b1 = b0 + pb
+                                kp = mx.contiguous(c.tail_kv.keys[..., t0:t1, :])
+                                vp = mx.contiguous(c.tail_kv.values[..., t0:t1, :])
+                                if arena.kv_dtype == mx.int8 and kp.dtype != mx.int8:
+                                    from .kernels import attn_kernel as AK
+                                    kp, vp = AK.kv_quant_q8_pair(kp, vp)
+                                ip = mx.contiguous(c.tail_idx.values[..., b0:b1, :])
+                                h, _ = arena.intern_page(pkey, kp, vp, ip)
+                        else:
+                            kv, ix = c.caches[0], c.caches[1]
+                            t0, t1 = pi * pt, (pi + 1) * pt
+                            b0, b1 = pi * pb, (pi + 1) * pb
+                            kp = mx.contiguous(kv.keys[..., t0:t1, :])
+                            vp = mx.contiguous(kv.values[..., t0:t1, :])
+                            if isinstance(ix, fastqwen4.CompactIdxCache) and ix.values is not None:
+                                ip = mx.contiguous(ix.values[..., b0:b1, :])
+                            elif ix.values is not None:
+                                ip = mx.contiguous(ix.values[..., b0 * r + r - 1 : b1 * r : r, :])
+                            else:
+                                ip = mx.zeros((1, 1, pb, 128), mx.float16)
+                            h, _ = arena.intern_page(pkey, kp, vp, ip)
+                        nd.page_handles[li] = h
+                        nd.page_nbytes += h.nbytes
+                        self._total_nbytes += h.nbytes
+                        if nd not in created_nodes_set:
+                            added_handles.append((nd, li, h.nbytes))
+
+                leaf = path_nodes[-1]
+                if can_snapshot_leaf:
+                    rec_states: dict[int, list[Any]] = {}
+                    evals: list[mx.array] = []
+                    state_b = 0
+                    for li, c in enumerate(prompt_cache):
+                        if isinstance(c, ArraysCache):
+                            cloned = [
+                                mx.contiguous(a) if isinstance(a, mx.array) else copy.deepcopy(a)
+                                for a in c.cache
+                            ]
+                            evals.extend(a for a in cloned if isinstance(a, mx.array))
+                            state_b += self._array_list_nbytes(cloned)
+                            rec_states[li] = cloned
+                    mtp_st = getattr(prompt_cache[0], "_mtp_state", None) if prompt_cache else None
+                    mtp_clone, mtp_b, mtp_evals = self._clone_mtp_state(mtp_st)
+                    evals.extend(mtp_evals)
+                    state_b += mtp_b
+                    if evals:
+                        mx.eval(evals)
+                    self._total_nbytes -= leaf.state_nbytes
+                    leaf.recurrent_states = rec_states
+                    leaf.layer_specs = layer_specs
+                    leaf.mtp_state = mtp_clone
+                    leaf.has_snapshot = True
+                    leaf.state_nbytes = state_b
+                    self._total_nbytes += state_b
+            except BaseException:
+                # Atomic rollback: detach all newly created nodes, undo added handles, restore counts!
+                for nd, li, hb in reversed(added_handles):
+                    nd.page_handles.pop(li, None)
+                    nd.page_nbytes -= hb
+                    self._total_nbytes -= hb
+                for parent, ch, nd in reversed(created_nodes):
+                    parent.children.pop(ch, None)
+                    freed = nd.detach()
+                    self._total_nbytes -= freed
+                    self._num_nodes -= 1
+                if created_root_key is not None:
+                    r_nd = self._roots.get(created_root_key)
+                    if r_nd is not None and not r_nd.children:
+                        self._roots.pop(created_root_key, None)
+                raise
+
+            self._evict_locked(protected=set(path_nodes))
+            return (n_pages * pt) if can_snapshot_leaf else 0
+
+    def longest_prefix_match(
+        self,
+        tokens: Sequence[int] | mx.array | np.ndarray,
+        *,
+        model_key: Any = "default",
+        kv_dtype: Any = mx.float16,
+        max_len: int | None = None,
+        return_handles_only: bool = False,
+    ) -> tuple[int, Any, list[int]]:
+        """Find the deepest restorable 4K-aligned prefix match in the radix tree.
+
+        Separates FP16 vs Q8 (`mx.int8`) namespaces strictly via `(model_key, kv_sig)`.
+        Returns `(matched_len, restored_cache_or_handles, remaining_tokens)`:
+          - On miss: `(0, None, list(tokens))`.
+          - On hit (`return_handles_only=False`): restores zero-copy `LivePagedCacheList`s
+            (pointing directly to shared arena pages) + freshly cloned DeltaNet/PLE `ArraysCache`s
+            (and cloned `_mtp_state` if present).
+          - On hit (`return_handles_only=True`): returns a dict with `page_handles`,
+            `recurrent_states`, `mtp_state`, and `layer_specs`.
+        """
+        from mlx_lm.models.cache import ArraysCache, KVCache
+        from . import fastqwen4
+
+        tok_list = self._to_token_list(tokens)
+        eff_len = len(tok_list) if max_len is None else min(len(tok_list), max(0, int(max_len)))
+        pt = self.page_toks
+        n_blocks = eff_len // pt
+        if n_blocks <= 0:
+            return 0, None, tok_list
+
+        root_key = (model_key, _kv_sig(kv_dtype))
+        with self._lock:
+            root = self._roots.get(root_key)
+            if root is None:
+                return 0, None, tok_list
+            cur = root
+            walked: list[_RadixNode] = []
+            best_idx = -1
+            for pi in range(n_blocks):
+                ch = self._chain_block_hash(cur.chain_hash, tok_list[pi * pt : (pi + 1) * pt])
+                nxt = cur.children.get(ch)
+                if nxt is None:
+                    break
+                cur = nxt
+                walked.append(cur)
+                if cur.has_snapshot and cur.layer_specs is not None:
+                    best_idx = len(walked) - 1
+            if best_idx < 0:
+                return 0, None, tok_list
+
+            matched_path = walked[: best_idx + 1]
+            best_node = matched_path[-1]
+            tick = self._next_tick()
+            for nd in matched_path:
+                nd.last_access = tick
+
+            matched_len = best_node.depth * pt
+            specs = list(best_node.layer_specs)
+            handles_by_layer: dict[int, list[_ArenaPageHandle]] = {}
+            for sp in specs:
+                if sp[0] == "qsa":
+                    li = sp[1]
+                    handles_by_layer[li] = [nd.page_handles[li] for nd in matched_path]
+
+            cloned_rec: dict[int, list[Any]] = {}
+            evals: list[mx.array] = []
+            if best_node.recurrent_states is not None:
+                for li, st_list in best_node.recurrent_states.items():
+                    cl = [
+                        mx.contiguous(a) if isinstance(a, mx.array) else copy.deepcopy(a)
+                        for a in st_list
+                    ]
+                    evals.extend(a for a in cl if isinstance(a, mx.array))
+                    cloned_rec[li] = cl
+            cloned_mtp, _, mtp_evals = self._clone_mtp_state(best_node.mtp_state)
+            evals.extend(mtp_evals)
+
+        if evals:
+            mx.eval(evals)
+
+        remaining = tok_list[matched_len:]
+        if return_handles_only:
+            return (
+                matched_len,
+                {
+                    "page_handles": handles_by_layer,
+                    "recurrent_states": cloned_rec,
+                    "mtp_state": cloned_mtp,
+                    "layer_specs": specs,
+                },
+                remaining,
+            )
+
+        restored: list[Any] = []
+        for sp in specs:
+            kind = sp[0]
+            if kind == "qsa":
+                _, li, kv_dt_name, ix_r, tail_step = sp
+                kv_dt = mx.int8 if kv_dt_name == "i8" else mx.float16
+                arena = self.arena_pool.arena_for(li, kv_dtype=kv_dt)
+                tk = KVCache()
+                tk.step = min(int(tail_step), 256)
+                ti = fastqwen4.CompactIdxCache(int(ix_r))
+                restored.append(LivePagedCacheList(arena, handles_by_layer[li], tk, ti, unique_nbytes=0))
+            elif kind == "arrays":
+                _, li, sz = sp
+                ac = ArraysCache(int(sz))
+                ac.cache = cloned_rec[li]
+                restored.append(ac)
+
+        if cloned_mtp is not None and restored:
+            object.__setattr__(restored[0], "_mtp_state", cloned_mtp)
+        return matched_len, restored, remaining
+
+    def _evictable_leaves_locked(self, protected: set[_RadixNode]) -> list[_RadixNode]:
+        leaves: list[_RadixNode] = []
+        stack = list(self._roots.values())
+        while stack:
+            nd = stack.pop()
+            if nd.depth > 0 and not nd.children:
+                if nd not in protected:
+                    leaves.append(nd)
+            else:
+                for ch in nd.children.values():
+                    stack.append(ch)
+        return leaves
+
+    def _remove_leaf_locked(self, node: _RadixNode, protected: set[_RadixNode]) -> int:
+        evicted = 0
+        cur: _RadixNode | None = node
+        while cur is not None and cur.depth > 0 and not cur.children and cur not in protected:
+            parent = cur.parent
+            ch_key = cur.chain_hash
+            freed = cur.detach()
+            self._total_nbytes -= freed
+            self._num_nodes -= 1
+            evicted += 1
+            if parent is not None:
+                parent.children.pop(ch_key, None)
+            # Cascade-prune now-childless structural ancestors that hold no restorable snapshot
+            if parent is not None and parent.depth > 0 and not parent.children and not parent.has_snapshot:
+                cur = parent
+            else:
+                break
+        return evicted
+
+    def _evict_locked(
+        self,
+        *,
+        protected: set[_RadixNode] | None = None,
+        max_nodes: int | None = None,
+        max_ram_bytes: int | None = None,
+    ) -> int:
+        lim_n = self.max_nodes if max_nodes is None else max(0, int(max_nodes))
+        lim_b = self.max_ram_bytes if max_ram_bytes is None else max(0, int(max_ram_bytes))
+        prot = protected or set()
+        evicted = 0
+        while self._num_nodes > lim_n or self._total_nbytes > lim_b:
+            leaves = self._evictable_leaves_locked(prot)
+            if not leaves:
+                break
+            victim = min(leaves, key=lambda n: n.last_access)
+            evicted += self._remove_leaf_locked(victim, prot)
+        return evicted
+
+    def evict_to(self, *, max_nodes: int | None = None, max_ram_gb: float | None = None) -> int:
+        with self._lock:
+            lim_b = None if max_ram_gb is None else int(max(0.0, float(max_ram_gb)) * (1024 ** 3))
+            return self._evict_locked(protected=set(), max_nodes=max_nodes, max_ram_bytes=lim_b)
+
+    def clear(self) -> None:
+        """Detach and clear every radix node so all `SharedPageArena` handles free immediately."""
+        with self._lock:
+            # Post-order detach guarantees zero dangling handles even with gc.disable()
+            stack: list[tuple[_RadixNode, bool]] = [(r, False) for r in self._roots.values()]
+            while stack:
+                nd, visited = stack.pop()
+                if visited:
+                    nd.children.clear()
+                    nd.detach()
+                else:
+                    stack.append((nd, True))
+                    for ch in nd.children.values():
+                        stack.append((ch, False))
+            self._roots.clear()
+            self._num_nodes = 0
+            self._total_nbytes = 0
+
+    def stats(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "num_nodes": self._num_nodes,
+                "total_nbytes": self._total_nbytes,
+                "live_pages": self.arena_pool.live_pages,
+                "arena_nbytes": self.arena_pool.total_nbytes,
+                "max_nodes": self.max_nodes,
+                "max_ram_bytes": self.max_ram_bytes,
+            }
 
 
 class SharedArenaPool:
@@ -747,8 +2546,8 @@ def arena_page_cache(
 
     fastqwen4._flush_all_tails(prompt_cache)
     pt = arena_pool.page_toks
-    p_hashes = SharedPrefixPagePool.prefix_page_hashes(tokens, pt)
-    n_pages = len(p_hashes)
+    n_pages = len(tokens) // pt
+    chain_hashes_by_sig: dict[str, list[bytes]] = {}
     mtp_st = getattr(prompt_cache[0], "_mtp_state", None) if prompt_cache else None
 
     out = []
@@ -768,16 +2567,17 @@ def arena_page_cache(
                 and n_pages > 0):
             kv, ix = c.caches[0], c.caches[1]
             is_q8 = isinstance(kv, fastqwen4.Q8KVCache)
+            kv_sig = "i8" if is_q8 else "f16"
+            p_hashes = chain_hashes_by_sig.get(kv_sig)
+            if p_hashes is None:
+                p_hashes = RadixPrefixCache.prefix_chain_hashes(model_key, tokens, pt, kv_sig=kv_sig)
+                chain_hashes_by_sig[kv_sig] = p_hashes
             r = ix.compress_ratio
             pb = pt // r
             arena = arena_pool.arena_for(li, kv_dtype=(mx.int8 if is_q8 else mx.float16))
+            # Pre-size exact missing slots in one shot using the unified `(model_key, li, pi, chain_hash)` key!
             pkeys = [(model_key, li, pi, p_hashes[pi]) for pi in range(n_pages)]
-            miss = sum(
-                1 for pk in pkeys
-                if (pk not in arena._interned
-                    or arena._interned[pk][0]() is None
-                    or arena._interned[pk][0]()._finalizing)
-            )
+            miss = arena.count_missing_interned(pkeys)
             if miss > 0:
                 arena.reserve_free(miss)
             refs: list[_ArenaPageHandle] = []
@@ -796,6 +2596,8 @@ def arena_page_cache(
             rem = kv.offset - n_pages * pt
             rem_b = rem // r
             tk = KVCache()
+            # LivePagedCacheList tail never exceeds 4096 tokens: keep step=256 so 512K prefill's
+            # 131072 geometric step never allocates a 5 GiB tail buffer on the first decode token!
             tk.step = min(int(kv.step), 256)
             tk.offset = rem
             if rem > 0:
@@ -890,6 +2692,15 @@ def clone_live_paged_cache(prompt_cache):
 # v11 Auto .q4kv NVMe Warm-Resume Store (NEON vuzpq_u8 + Apple LZFSE/LZ4)
 # -------------------------------------------------------------------------
 
+def _atexit_close_disk_store(ref: weakref.ref) -> None:
+    obj = ref()
+    if obj is not None:
+        try:
+            obj.flush_and_close()
+        except Exception:
+            pass
+
+
 class DiskKVCacheStore:
     """Persistent NVMe `.q4kv` checkpoint store with exact 128-bit blake2b prefix matching,
     async background serialization, LRU disk-quota eviction, and ~2.4 GB/s end-to-end warm resume."""
@@ -914,14 +2725,14 @@ class DiskKVCacheStore:
         self._stop = threading.Event()
         self._worker = threading.Thread(target=self._run_writer, name="q4kv-disk-writer", daemon=True)
         self._worker.start()
-        atexit.register(self.flush_and_close)
+        atexit.register(_atexit_close_disk_store, weakref.ref(self))
 
     @staticmethod
     def token_hash(model_key, tokens: list[int]) -> str:
         h = hashlib.blake2b(digest_size=16)
         h.update(str(model_key).encode("utf-8"))
         h.update(b"\x00")
-        h.update(struct.pack(f"<{len(tokens)}I", *(t & 0xFFFFFFFF for t in tokens)))
+        h.update(_pack_tokens_i64(tokens))
         return h.hexdigest()
 
     def _load_index(self) -> dict[str, dict]:
@@ -945,11 +2756,19 @@ class DiskKVCacheStore:
             return {}
 
     def _save_index_locked(self) -> None:
-        tmp = self.index_path.with_name(f".index.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(self._index, indent=2), "utf-8")
-        os.replace(tmp, self.index_path)
+        tmp = self.index_path.with_name(f".index.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            tmp.write_text(json.dumps(self._index, indent=2), "utf-8")
+            os.replace(tmp, self.index_path)
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
-    def _evict_locked(self) -> None:
+    def _evict_locked(self, *, protected_keys: set[str] | None = None) -> None:
+        prot = set(protected_keys) if protected_keys else set()
         live_files = {v.get("file", "") for v in self._index.values()}
         try:
             for p in self.root.glob("*.q4kv"):
@@ -970,6 +2789,8 @@ class DiskKVCacheStore:
         for k, v in order:
             if total <= self.max_bytes:
                 break
+            if k in prot:
+                continue
             fname = self._safe_filename(v.get("file", ""))
             if fname is not None:
                 try:
@@ -979,12 +2800,15 @@ class DiskKVCacheStore:
             total -= int(v.get("size", 0))
             self._index.pop(k, None)
 
-    def _write_sync(self, key_hex: str, n_toks: int, cache_type: str, cache_snap) -> None:
+    def _write_payload_sync(self, key_hex: str, n_toks: int, cache_type: str, payload: "_HostCachePayload") -> None:
+        """Pure CPU/NumPy background persistence (never touches MLX GPU streams)."""
         fname = f"{key_hex}_{n_toks}.q4kv"
         fpath = self.root / fname
+        tmp = fpath.with_name(f".{fpath.stem}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp")
         try:
-            info = save_compressed_cache(fpath, cache_snap, metadata={"n_tokens": n_toks, "cache_type": cache_type})
+            info = _write_host_payload_compressed(tmp, payload)
             with self._lock:
+                os.replace(tmp, fpath)
                 self._index[key_hex] = {
                     "file": fname,
                     "n_tokens": int(n_toks),
@@ -992,19 +2816,53 @@ class DiskKVCacheStore:
                     "size": int(info["file_bytes"]),
                     "atime": time.time(),
                 }
-                self._evict_locked()
+                self._evict_locked(protected_keys={key_hex})
                 self._save_index_locked()
             logging.info(
                 f"[q4kv-disk] persisted {cache_type} {n_toks} toks -> {fname} "
                 f"({info['file_bytes']/1e6:.1f} MB, {info['ratio']:.2f}x)"
             )
         except Exception as exc:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            logging.warning(f"[q4kv-disk] save failed for {fname}: {exc}")
+
+    def _write_sync(self, key_hex: str, n_toks: int, cache_type: str, cache_snap) -> None:
+        if isinstance(cache_snap, _HostCachePayload):
+            self._write_payload_sync(key_hex, n_toks, cache_type, cache_snap)
+            return
+        fname = f"{key_hex}_{n_toks}.q4kv"
+        fpath = self.root / fname
+        tmp = fpath.with_name(f".{fpath.stem}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            info = save_compressed_cache(tmp, cache_snap, metadata={"n_tokens": n_toks, "cache_type": cache_type})
+            with self._lock:
+                os.replace(tmp, fpath)
+                self._index[key_hex] = {
+                    "file": fname,
+                    "n_tokens": int(n_toks),
+                    "cache_type": str(cache_type),
+                    "size": int(info["file_bytes"]),
+                    "atime": time.time(),
+                }
+                self._evict_locked(protected_keys={key_hex})
+                self._save_index_locked()
+            logging.info(
+                f"[q4kv-disk] persisted {cache_type} {n_toks} toks -> {fname} "
+                f"({info['file_bytes']/1e6:.1f} MB, {info['ratio']:.2f}x)"
+            )
+        except Exception as exc:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
             logging.warning(f"[q4kv-disk] save failed for {fname}: {exc}")
 
     def _run_writer(self) -> None:
-        # Never enter `with mx.stream(mx.cpu):` here — in MLX `mx.stream(...)` mutates the
-        # process-global default device across all threads! Instead, `save_compressed_cache`
-        # passes explicit `stream=mx.cpu` on individual ops so the main thread stays on GPU.
+        # Pure CPU/NumPy background writer: `put_async` snapshots to `_HostCachePayload` on the
+        # caller thread so this worker NEVER touches MLX GPU streams or Metal command encoders!
         while not self._stop.is_set():
             try:
                 item = self._q.get(timeout=0.5)
@@ -1013,8 +2871,8 @@ class DiskKVCacheStore:
             if item is None:
                 self._q.task_done()
                 break
-            key_hex, n_toks, cache_type, cache_snap = item
-            self._write_sync(key_hex, n_toks, cache_type, cache_snap)
+            key_hex, n_toks, cache_type, payload = item
+            self._write_payload_sync(key_hex, n_toks, cache_type, payload)
             self._q.task_done()
 
     def put_async(self, model_key, tokens: list[int], prompt_cache, *, cache_type: str = "user") -> bool:
@@ -1027,34 +2885,14 @@ class DiskKVCacheStore:
                 return True
         if self._q.full():
             return False
-        snap = [c.materialize() if isinstance(c, (LivePagedCacheList, PagedLayerKV)) else copy.deepcopy(c) for c in prompt_cache]
-        # Evaluate all GPU arrays on the caller thread so the background CPU writer never touches GPU streams.
-        eval_arrs = []
-        for sc in snap:
-            st = getattr(sc, "state", None)
-            if isinstance(st, (list, tuple)):
-                for el in st:
-                    if isinstance(el, mx.array):
-                        eval_arrs.append(el)
-                    elif isinstance(el, (list, tuple)):
-                        eval_arrs.extend(a for a in el if isinstance(a, mx.array))
-        mtp_st = getattr(prompt_cache[0], "_mtp_state", None) if prompt_cache else None
-        if mtp_st is not None and snap:
-            mtp_copy = copy.deepcopy(mtp_st)
-            object.__setattr__(snap[0], "_mtp_state", mtp_copy)
-            mc_c, fh_c = mtp_copy
-            if isinstance(fh_c, mx.array):
-                eval_arrs.append(fh_c)
-            if mc_c is not None and hasattr(mc_c, "state"):
-                for el in mc_c.state:
-                    if isinstance(el, mx.array):
-                        eval_arrs.append(el)
-                    elif isinstance(el, (list, tuple)):
-                        eval_arrs.extend(a for a in el if isinstance(a, mx.array))
-        if eval_arrs:
-            mx.eval(eval_arrs)
+        # Snapshot on caller thread (flushing tails + copying to pure CPU NumPy buffers)
+        # so the background writer never touches MLX GPU streams!
+        payload = _snapshot_cache_to_host_payload(
+            prompt_cache,
+            metadata={"n_tokens": len(tokens), "cache_type": str(cache_type)},
+        )
         try:
-            self._q.put_nowait((key_hex, len(tokens), cache_type, snap))
+            self._q.put_nowait((key_hex, len(tokens), cache_type, payload))
             return True
         except queue.Full:
             return False
@@ -1107,6 +2945,699 @@ class DiskKVCacheStore:
         except Exception:
             pass
         self._worker.join(timeout=5.0)
+
+    def create_session_offloader(
+        self,
+        *,
+        model_key: Any = "default",
+        max_workers: int = 2,
+        arena_pool: SharedArenaPool | None = None,
+    ) -> "AsyncSessionOffloader":
+        return AsyncSessionOffloader(
+            self,
+            model_key=model_key,
+            max_workers=max_workers,
+            arena_pool=arena_pool,
+        )
+
+
+# -------------------------------------------------------------------------
+# v15 Async Background NVMe Offload / Prefetch for Tool-Waiting Agents
+# -------------------------------------------------------------------------
+
+class _HostCachePayload:
+    """Immutable CPU-only NumPy snapshot of a Qwen4 prompt_cache (zero MLX GPU refs).
+    Enables pure C++/NEON/LZFSE background compression & decompression in worker threads
+    with GIL released and ZERO Metal GPU stream contention."""
+    __slots__ = ("layers_meta", "mtp_meta", "metadata", "arrays")
+
+    def __init__(
+        self,
+        layers_meta: list[dict],
+        mtp_meta: dict | None,
+        metadata: dict,
+        arrays: list[tuple[np.ndarray, str]],
+    ) -> None:
+        self.layers_meta = layers_meta
+        self.mtp_meta = mtp_meta
+        self.metadata = metadata
+        self.arrays = arrays
+
+
+def _snapshot_cache_to_host_payload(prompt_cache, metadata: dict | None = None) -> _HostCachePayload:
+    """Snapshot a Qwen4 prompt_cache (FP16/Q8 KV, LivePagedCacheList, DeltaNet, PLE, MTP)
+    into a pure CPU NumPy `_HostCachePayload` on the caller thread without mutating `prompt_cache`."""
+    from . import fastqwen4
+    from mlx_lm.models.cache import ArraysCache, CacheList
+
+    fastqwen4._flush_all_tails(prompt_cache)
+    staged: list[tuple[mx.array, str]] = []
+
+    def _stage_arr(a: mx.array | None) -> dict | None:
+        if a is None:
+            return None
+        dt = _DTYPE_TO_STR.get(a.dtype)
+        if dt is None:
+            a = a.astype(mx.float32)
+            dt = "f32"
+        ac = mx.contiguous(a)
+        idx = len(staged)
+        staged.append((ac, dt))
+        return {"blob": idx, "shape": list(ac.shape), "dtype": dt, "nbytes": 0}
+
+    def _stage_cl(cl: CacheList) -> dict:
+        kv, ix = cl.caches[0], cl.caches[1]
+        is_c = isinstance(ix, fastqwen4.CompactIdxCache)
+        is_q8 = isinstance(kv, fastqwen4.Q8KVCache)
+        return {
+            "kind": "cache_list",
+            "offset": int(kv.offset),
+            "step": int(getattr(kv, "step", 256)),
+            "kv_q8": is_q8,
+            "k": _stage_arr(kv.keys[..., : kv.offset, :] if kv.keys is not None and kv.offset > 0 else None),
+            "v": _stage_arr(kv.values[..., : kv.offset, :] if kv.values is not None and kv.offset > 0 else None),
+            "idx_compact": is_c,
+            "idx_r": int(getattr(ix, "compress_ratio", 4)),
+            "idx_offset": int(ix.offset),
+            "idx_v": _stage_arr(
+                ix.values[..., : (ix.offset // ix.compress_ratio), :]
+                if (is_c and ix.values is not None and (ix.offset // ix.compress_ratio) > 0)
+                else (ix.values[..., : ix.offset, :] if (not is_c and ix.values is not None and ix.offset > 0) else None)
+            ),
+            "idx_raw": _stage_arr(
+                ix.keys[..., : ix._raw_len, :]
+                if (is_c and ix.keys is not None and ix._raw_len > 0)
+                else (ix.keys[..., : ix.offset, :] if (not is_c and ix.keys is not None and ix.offset > 0) else None)
+            ),
+        }
+
+    layers_meta: list[dict] = []
+    temp_mats: list[Any] = []
+    for c in prompt_cache:
+        if isinstance(c, (LivePagedCacheList, PagedLayerKV)):
+            mat = c.materialize()
+            temp_mats.append(mat)
+            layers_meta.append(_stage_cl(mat))
+        elif isinstance(c, CacheList):
+            layers_meta.append(_stage_cl(c))
+        elif isinstance(c, ArraysCache):
+            items = []
+            for el in c.cache:
+                if isinstance(el, mx.array):
+                    items.append({"t": "arr", "v": _stage_arr(el)})
+                else:
+                    items.append({"t": "lit", "v": el})
+            layers_meta.append({"kind": "arrays_cache", "size": len(c.cache), "items": items})
+        else:
+            raise TypeError(f"Unsupported cache layer type for host snapshot: {type(c)}")
+
+    mtp_meta = None
+    mtp_st = getattr(prompt_cache[0], "_mtp_state", None) if prompt_cache else None
+    if mtp_st is not None:
+        mc, fh = mtp_st
+        mtp_meta = {
+            "cache": _stage_cl(mc) if isinstance(mc, CacheList) else None,
+            "frontier": _stage_arr(fh),
+        }
+
+    if staged:
+        mx.eval([a for a, _ in staged])
+
+    np_arrays: list[tuple[np.ndarray, str]] = []
+    for ac, dt in staged:
+        if dt == "bf16":
+            u16 = ac.view(mx.uint16)
+            mx.eval(u16)
+            arr_np = np.ascontiguousarray(np.array(u16, dtype=np.uint16, copy=True))
+        else:
+            arr_np = np.ascontiguousarray(np.array(ac, dtype=_STR_TO_NP[dt], copy=True))
+        np_arrays.append((arr_np, dt))
+
+    # Release all temporary MLX arrays immediately on the caller thread
+    staged.clear()
+    temp_mats.clear()
+    return _HostCachePayload(layers_meta, mtp_meta, dict(metadata or {}), np_arrays)
+
+
+def _write_host_payload_compressed(tmp_path: Path, payload: _HostCachePayload) -> dict:
+    """Pure CPU/NEON/LZFSE background serializer (releases GIL, touches ZERO MLX GPU streams)."""
+    from . import pcore_opt
+
+    blobs: list[bytes] = []
+    raw_total = 0
+    for arr_np, dt in payload.arrays:
+        raw_total += int(arr_np.nbytes)
+        comp = pcore_opt.neon_kv_compress(arr_np)
+        blobs.append(comp)
+
+    # Stamp exact compressed blob byte sizes into a fresh manifest copy (keeps payload immutable)
+    layers_meta = copy.deepcopy(payload.layers_meta)
+    mtp_meta = copy.deepcopy(payload.mtp_meta)
+
+    def _fill_sz(spec):
+        if spec is not None:
+            spec["nbytes"] = len(blobs[spec["blob"]])
+
+    for lm in layers_meta:
+        if lm["kind"] == "cache_list":
+            for k in ("k", "v", "idx_v", "idx_raw"):
+                _fill_sz(lm[k])
+        elif lm["kind"] == "arrays_cache":
+            for it in lm["items"]:
+                if it["t"] == "arr":
+                    _fill_sz(it["v"])
+    if mtp_meta is not None:
+        if mtp_meta["cache"] is not None:
+            for k in ("k", "v", "idx_v", "idx_raw"):
+                _fill_sz(mtp_meta["cache"][k])
+        _fill_sz(mtp_meta["frontier"])
+
+    manifest = json.dumps({"layers": layers_meta, "mtp": mtp_meta, "metadata": payload.metadata}).encode("utf-8")
+    tmp_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(tmp_path, "wb") as f:
+        f.write(_DISK_MAGIC)
+        f.write(struct.pack("<Q", len(manifest)))
+        f.write(manifest)
+        for b in blobs:
+            f.write(b)
+    comp_total = sum(len(b) for b in blobs)
+    file_bytes = tmp_path.stat().st_size
+    return {
+        "raw_bytes": raw_total,
+        "comp_bytes": comp_total,
+        "file_bytes": file_bytes,
+        "ratio": raw_total / max(comp_total, 1),
+    }
+
+
+def _read_compressed_to_host_payload(path: str | os.PathLike) -> _HostCachePayload:
+    """Pure CPU/NEON/LZFSE background deserializer (releases GIL, touches ZERO MLX GPU streams)."""
+    from . import pcore_opt
+
+    data = Path(path).expanduser().read_bytes()
+    if len(data) < 16 or data[:8] != _DISK_MAGIC:
+        raise ValueError("Invalid Q4DK compressed cache file")
+    mlen = struct.unpack("<Q", data[8:16])[0]
+    if 16 + mlen > len(data):
+        raise ValueError("Truncated Q4DK manifest")
+    manifest = json.loads(data[16 : 16 + mlen].decode("utf-8"))
+    pos = 16 + mlen
+
+    blob_specs: list[dict] = []
+
+    def _collect(spec):
+        if spec is not None:
+            blob_specs.append(spec)
+
+    for lm in manifest["layers"]:
+        if lm["kind"] == "cache_list":
+            for k in ("k", "v", "idx_v", "idx_raw"):
+                _collect(lm[k])
+        elif lm["kind"] == "arrays_cache":
+            for it in lm["items"]:
+                if it["t"] == "arr":
+                    _collect(it["v"])
+    if manifest.get("mtp"):
+        if manifest["mtp"]["cache"]:
+            for k in ("k", "v", "idx_v", "idx_raw"):
+                _collect(manifest["mtp"]["cache"][k])
+        _collect(manifest["mtp"]["frontier"])
+
+    blob_specs.sort(key=lambda s: s["blob"])
+    mv = memoryview(data)
+    np_arrays: list[tuple[np.ndarray, str] | None] = [None] * (max((s["blob"] for s in blob_specs), default=-1) + 1)
+    for sp in blob_specs:
+        sz = int(sp["nbytes"])
+        if pos + sz > len(data):
+            raise ValueError("Truncated Q4DK blob payload")
+        raw = pcore_opt.neon_kv_decompress(bytes(mv[pos : pos + sz]))
+        pos += sz
+        dt = sp["dtype"]
+        if dt == "bf16":
+            arr_np = np.frombuffer(raw, dtype=np.uint16).copy().reshape(sp["shape"])
+        else:
+            arr_np = np.frombuffer(raw, dtype=_STR_TO_NP[dt]).copy().reshape(sp["shape"])
+        np_arrays[sp["blob"]] = (arr_np, dt)
+
+    return _HostCachePayload(
+        manifest["layers"],
+        manifest.get("mtp"),
+        manifest.get("metadata", {}),
+        np_arrays,  # type: ignore[arg-type]
+    )
+
+
+def _restore_host_payload_to_cache(payload: _HostCachePayload) -> tuple[list, dict]:
+    """Convert a pre-decompressed `_HostCachePayload` into live MLX caches on the caller thread."""
+    from . import fastqwen4
+    from mlx_lm.models.cache import ArraysCache, CacheList, KVCache
+
+    mx_arrays: dict[int, mx.array] = {}
+    for bi, item in enumerate(payload.arrays):
+        if item is None:
+            continue
+        arr_np, dt = item
+        if dt == "bf16":
+            mx_arrays[bi] = mx.array(arr_np).view(mx.bfloat16)
+        else:
+            mx_arrays[bi] = mx.array(arr_np)
+
+    def _get(sp):
+        return mx_arrays[sp["blob"]] if sp is not None else None
+
+    def _unpack_cl(lm) -> CacheList:
+        kv = fastqwen4.Q8KVCache() if lm.get("kv_q8") else KVCache()
+        kv.step = int(lm["step"])
+        kv.offset = int(lm["offset"])
+        kv.keys = _get(lm["k"])
+        kv.values = _get(lm["v"])
+        if lm["idx_compact"]:
+            ix = fastqwen4.CompactIdxCache(int(lm["idx_r"]))
+            ix.offset = int(lm["idx_offset"])
+            ix.values = _get(lm["idx_v"])
+            rk = _get(lm["idx_raw"])
+            if rk is not None:
+                ix.keys = rk
+                ix._raw_len = int(rk.shape[2])
+        else:
+            ix = KVCache()
+            ix.offset = int(lm["idx_offset"])
+            ix.keys = _get(lm["idx_raw"])
+            ix.values = _get(lm["idx_v"])
+        return CacheList(kv, ix)
+
+    out = []
+    for lm in payload.layers_meta:
+        if lm["kind"] == "cache_list":
+            out.append(_unpack_cl(lm))
+        elif lm["kind"] == "arrays_cache":
+            ac = ArraysCache(int(lm["size"]))
+            ac.cache = [_get(it["v"]) if it["t"] == "arr" else it["v"] for it in lm["items"]]
+            out.append(ac)
+
+    if payload.mtp_meta and out:
+        mc = _unpack_cl(payload.mtp_meta["cache"]) if payload.mtp_meta["cache"] else None
+        fh = _get(payload.mtp_meta["frontier"])
+        object.__setattr__(out[0], "_mtp_state", (mc, fh))
+
+    evals = list(mx_arrays.values())
+    if evals:
+        mx.eval(evals)
+    return out, dict(payload.metadata)
+
+
+class _OffloadSessionRecord:
+    __slots__ = (
+        "session_id",
+        "model_key",
+        "index_key",
+        "fname",
+        "fpath",
+        "tokens",
+        "gen",
+        "offload_future",
+        "prefetch_future",
+        "inflight_payload",
+        "persisted",
+        "last_error",
+    )
+
+    def __init__(self, session_id: str, model_key: Any) -> None:
+        self.session_id = session_id
+        self.model_key = model_key
+        self.index_key = ""
+        self.fname = ""
+        self.fpath: Path | None = None
+        self.tokens: list[int] = []
+        self.gen = 0
+        self.offload_future: Future | None = None
+        self.prefetch_future: Future | None = None
+        self.inflight_payload: _HostCachePayload | None = None
+        self.persisted = False
+        self.last_error: BaseException | None = None
+
+
+def _atexit_shutdown_offloader(ref: weakref.ref) -> None:
+    obj = ref()
+    if obj is not None:
+        try:
+            obj.shutdown(wait=True)
+        except Exception:
+            pass
+
+
+class AsyncSessionOffloader:
+    """Bounded async NVMe offload & prefetch engine built on `DiskKVCacheStore` for tool-waiting agents.
+
+    Uses `ThreadPoolExecutor(max_workers=2)` running pure C++ ARM64 NEON + Apple LZFSE/LZ4
+    compression/decompression (releasing the GIL and touching ZERO Metal GPU streams in workers):
+      - `offload_async(session_id, cache, tokens) -> Future`: snapshots cache to CPU host buffer,
+        persists atomically via `DiskKVCacheStore`, and frees GPU/host buffers once persisted.
+      - `prefetch_async(session_id) -> Future`: begins NVMe read + NEON decompression in background
+        ahead of the agent's next decode turn.
+      - `await_restore(session_id) -> cache`: thread-safe restore that awaits any in-flight prefetch,
+        handles restore-during-offload races cleanly (returning exact in-memory copy or waiting for
+        offload completion), or restores synchronously on miss.
+      - `shutdown()` + weakref `atexit` hook guarantees zero leaked threads or temp files.
+    """
+
+    def __init__(
+        self,
+        disk_store: DiskKVCacheStore | str | os.PathLike,
+        *,
+        model_key: Any = "default",
+        max_workers: int = 2,
+        arena_pool: SharedArenaPool | None = None,
+    ) -> None:
+        if isinstance(disk_store, DiskKVCacheStore):
+            self.disk_store = disk_store
+            self._owns_disk_store = False
+        else:
+            self.disk_store = DiskKVCacheStore(disk_store)
+            self._owns_disk_store = True
+        self.model_key = model_key
+        self.arena_pool = arena_pool
+        self._max_workers = max(1, int(max_workers))
+        self._pool = ThreadPoolExecutor(max_workers=self._max_workers, thread_name_prefix="q4kv-offload")
+        self._lock = threading.RLock()
+        self._sessions: dict[str, _OffloadSessionRecord] = {}
+        self._inflight_by_key: dict[str, tuple[Future, int]] = {}
+        self._key_gen = 0
+        self._closed = False
+        self._active_tmps: set[Path] = set()
+        atexit.register(_atexit_shutdown_offloader, weakref.ref(self))
+
+    @staticmethod
+    def _session_index_key(model_key: Any, session_id: str, tokens: Sequence[int]) -> str:
+        h = hashlib.blake2b(digest_size=16)
+        h.update(b"Q4SESS:")
+        h.update(str(model_key).encode("utf-8"))
+        h.update(b"\x00")
+        h.update(str(session_id).encode("utf-8"))
+        h.update(b"\x00")
+        if tokens:
+            h.update(_pack_tokens_i64(tokens))
+        return h.hexdigest()
+
+    def offload_async(
+        self,
+        session_id: str,
+        cache: list,
+        tokens: Sequence[int],
+        *,
+        cache_type: str = "user",
+        model_key: Any | None = None,
+        clear_cache: bool = False,
+    ) -> Future:
+        """Snapshot a tool-waiting agent's cache and persist it asynchronously to NVMe via
+        `DiskKVCacheStore`. When `clear_cache=True`, clears `cache` ONLY after the offload task
+        is successfully submitted so GPU buffers are never lost on closed/error offloaders."""
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("AsyncSessionOffloader has been shut down")
+
+        mkey = self.model_key if model_key is None else model_key
+        tok_list = [int(t) for t in tokens]
+        n_toks = len(tok_list)
+        idx_key = self._session_index_key(mkey, session_id, tok_list)
+        fname = f"{idx_key}_{n_toks}.q4kv"
+        fpath = self.disk_store.root / fname
+
+        # Snapshot on caller thread (owns MLX GPU stream) into pure CPU NumPy buffers
+        payload = _snapshot_cache_to_host_payload(
+            cache,
+            metadata={"session_id": str(session_id), "n_tokens": n_toks, "cache_type": str(cache_type)},
+        )
+
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("AsyncSessionOffloader has been shut down")
+            rec = self._sessions.get(session_id)
+            created_rec = rec is None
+            if rec is None:
+                rec = _OffloadSessionRecord(session_id, mkey)
+            prev_rec_fut = rec.offload_future
+            prev_key_ent = self._inflight_by_key.get(idx_key)
+            prev_key_fut = prev_key_ent[0] if prev_key_ent is not None else None
+            wait_futs: list[Future] = []
+            if prev_rec_fut is not None:
+                wait_futs.append(prev_rec_fut)
+            if prev_key_fut is not None and prev_key_fut is not prev_rec_fut:
+                wait_futs.append(prev_key_fut)
+            prev_idx_key = rec.index_key if (rec.index_key and rec.index_key != idx_key) else ""
+            my_gen = rec.gen + 1
+            self._key_gen += 1
+            my_key_gen = self._key_gen
+
+            def _do_offload() -> dict:
+                for wf in wait_futs:
+                    try:
+                        wf.result()
+                    except Exception:
+                        pass
+                tmp = fpath.with_name(
+                    f".{fpath.stem}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
+                )
+                with self._lock:
+                    self._active_tmps.add(tmp)
+                try:
+                    info = _write_host_payload_compressed(tmp, payload)
+                    # Canonical lock order: self._lock -> disk_store._lock
+                    with self._lock:
+                        active_keys = {r.index_key for r in self._sessions.values() if r.index_key}
+                        with self.disk_store._lock:
+                            os.replace(tmp, fpath)
+                            if prev_idx_key and prev_idx_key not in active_keys and prev_idx_key not in self._inflight_by_key:
+                                old_ent = self.disk_store._index.pop(prev_idx_key, None)
+                                if old_ent is not None:
+                                    old_fn = self.disk_store._safe_filename(old_ent.get("file", ""))
+                                    if old_fn is not None and old_fn != fname:
+                                        try:
+                                            (self.disk_store.root / old_fn).unlink(missing_ok=True)
+                                        except OSError:
+                                            pass
+                            self.disk_store._index[idx_key] = {
+                                "file": fname,
+                                "n_tokens": int(n_toks),
+                                "cache_type": str(cache_type),
+                                "session_id": str(session_id),
+                                "size": int(info["file_bytes"]),
+                                "atime": time.time(),
+                            }
+                            self.disk_store._evict_locked(protected_keys={idx_key} | active_keys)
+                            if idx_key not in self.disk_store._index or not fpath.is_file():
+                                raise RuntimeError(
+                                    f"Offloaded checkpoint {fname} for session {session_id!r} was evicted during persistence"
+                                )
+                            self.disk_store._save_index_locked()
+                        if rec.gen == my_gen:
+                            rec.persisted = True
+                            rec.inflight_payload = None
+                    info["session_id"] = session_id
+                    info["file"] = fname
+                    info["n_tokens"] = n_toks
+                    return info
+                except BaseException as exc:
+                    with self._lock:
+                        if rec.gen == my_gen:
+                            rec.last_error = exc
+                            rec.inflight_payload = None
+                            rec.persisted = False
+                    raise
+                finally:
+                    with self._lock:
+                        self._active_tmps.discard(tmp)
+                        cur_ent = self._inflight_by_key.get(idx_key)
+                        if cur_ent is not None and cur_ent[1] == my_key_gen:
+                            self._inflight_by_key.pop(idx_key, None)
+                    try:
+                        tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+            fut = self._pool.submit(_do_offload)
+            if created_rec:
+                self._sessions[session_id] = rec
+            rec.gen = my_gen
+            rec.model_key = mkey
+            rec.index_key = idx_key
+            rec.fname = fname
+            rec.fpath = fpath
+            rec.tokens = tok_list
+            rec.inflight_payload = payload
+            rec.prefetch_future = None
+            rec.persisted = False
+            rec.last_error = None
+            rec.offload_future = fut
+            self._inflight_by_key[idx_key] = (fut, my_key_gen)
+
+        if clear_cache:
+            cache.clear()
+        return fut
+
+    def prefetch_async(self, session_id: str) -> Future:
+        """Start background NVMe read + NEON/LZFSE decompression for `session_id` ahead of its
+        next decode turn. Safe even if an offload for `session_id` is still in flight!"""
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("AsyncSessionOffloader has been shut down")
+            rec = self._sessions.get(session_id)
+            if rec is None:
+                raise KeyError(f"Unknown offloaded session_id: {session_id!r}")
+            if rec.last_error is not None:
+                raise rec.last_error
+            if rec.prefetch_future is not None and not rec.prefetch_future.cancelled():
+                if not (rec.prefetch_future.done() and rec.prefetch_future.exception() is not None):
+                    return rec.prefetch_future
+                rec.prefetch_future = None
+
+            my_gen = rec.gen
+            in_mem = rec.inflight_payload
+            offload_fut = rec.offload_future
+            fpath = rec.fpath
+            idx_key = rec.index_key
+
+            def _do_prefetch() -> _HostCachePayload:
+                if in_mem is not None:
+                    return in_mem
+                if offload_fut is not None:
+                    offload_fut.result()
+                with self._lock:
+                    if rec.gen == my_gen and rec.last_error is not None:
+                        raise rec.last_error
+                if fpath is None or not fpath.is_file():
+                    raise FileNotFoundError(f"Offloaded checkpoint missing for session {session_id!r}: {fpath}")
+                payload = _read_compressed_to_host_payload(fpath)
+                with self.disk_store._lock:
+                    ent = self.disk_store._index.get(idx_key)
+                    if ent is not None:
+                        ent["atime"] = time.time()
+                return payload
+
+            pfut = self._pool.submit(_do_prefetch)
+            if rec.gen == my_gen:
+                rec.prefetch_future = pfut
+            return pfut
+
+    def await_restore(
+        self,
+        session_id: str,
+        *,
+        timeout: float | None = None,
+        as_live_paged: bool = False,
+        model_key: Any | None = None,
+    ) -> list:
+        """Await an in-flight prefetch (or restore synchronously on miss) and return the exact
+        restored MLX cache list. Handles restore-while-offload-in-flight cleanly without races."""
+        with self._lock:
+            rec = self._sessions.get(session_id)
+            if rec is None:
+                raise KeyError(f"Unknown offloaded session_id: {session_id!r}")
+            if rec.last_error is not None:
+                raise rec.last_error
+            my_gen = rec.gen
+            pfut = rec.prefetch_future
+            ofut = rec.offload_future
+            in_mem = rec.inflight_payload
+            fpath = rec.fpath
+            idx_key = rec.index_key
+            toks = list(rec.tokens)
+            mkey = rec.model_key if model_key is None else model_key
+
+        payload: _HostCachePayload
+        if pfut is not None:
+            try:
+                payload = pfut.result(timeout=timeout)
+            except TimeoutError:
+                # Keep rec.prefetch_future intact so caller can retry await_restore cleanly
+                raise
+            except BaseException:
+                with self._lock:
+                    if rec.gen == my_gen and rec.prefetch_future is pfut:
+                        rec.prefetch_future = None
+                raise
+            else:
+                with self._lock:
+                    if rec.gen == my_gen and rec.prefetch_future is pfut:
+                        rec.prefetch_future = None
+        elif in_mem is not None:
+            # Offload is still in flight; return exact in-memory snapshot immediately while
+            # letting the background offload finish cleanly to NVMe!
+            payload = in_mem
+        else:
+            if ofut is not None:
+                ofut.result(timeout=timeout)
+            with self._lock:
+                if rec.gen == my_gen and rec.last_error is not None:
+                    raise rec.last_error
+            if fpath is None or not fpath.is_file():
+                raise FileNotFoundError(f"Offloaded checkpoint missing for session {session_id!r}: {fpath}")
+            payload = _read_compressed_to_host_payload(fpath)
+            with self.disk_store._lock:
+                ent = self.disk_store._index.get(idx_key)
+                if ent is not None:
+                    ent["atime"] = time.time()
+
+        cache, _meta = _restore_host_payload_to_cache(payload)
+        if as_live_paged and self.arena_pool is not None and len(toks) >= PAGE_TOKS:
+            cache, _ = arena_page_cache(cache, mkey, toks, self.arena_pool, copy_cache=False)
+        return cache
+
+    def get_session_tokens(self, session_id: str) -> list[int] | None:
+        with self._lock:
+            rec = self._sessions.get(session_id)
+            return list(rec.tokens) if rec is not None else None
+
+    def evict_session(self, session_id: str, *, delete_disk: bool = False) -> None:
+        with self._lock:
+            rec = self._sessions.pop(session_id, None)
+        if rec is None:
+            return
+        if rec.offload_future is not None and not rec.offload_future.done():
+            try:
+                rec.offload_future.result()
+            except Exception:
+                pass
+        rec.inflight_payload = None
+        rec.prefetch_future = None
+        if delete_disk and rec.index_key:
+            # Canonical lock order (self._lock -> disk_store._lock): re-check that no newer
+            # session or in-flight offload now owns `rec.index_key` before unlinking from disk!
+            with self._lock:
+                owned_by_active = any(r.index_key == rec.index_key for r in self._sessions.values())
+                owned_by_inflight = rec.index_key in self._inflight_by_key
+                if not owned_by_active and not owned_by_inflight:
+                    with self.disk_store._lock:
+                        ent = self.disk_store._index.pop(rec.index_key, None)
+                        if ent is not None:
+                            fn = self.disk_store._safe_filename(ent.get("file", ""))
+                            if fn is not None:
+                                try:
+                                    (self.disk_store.root / fn).unlink(missing_ok=True)
+                                except OSError:
+                                    pass
+                        self.disk_store._save_index_locked()
+
+    def shutdown(self, wait: bool = True) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+        self._pool.shutdown(wait=wait, cancel_futures=False)
+        with self._lock:
+            if wait:
+                for tmp in list(self._active_tmps):
+                    try:
+                        tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                self._active_tmps.clear()
+            for rec in self._sessions.values():
+                rec.inflight_payload = None
+                rec.prefetch_future = None
+            self._sessions.clear()
+        if self._owns_disk_store:
+            self.disk_store.flush_and_close()
 
 
 # -------------------------------------------------------------------------
@@ -1374,14 +3905,21 @@ def save_compressed_cache(path: str | os.PathLike, prompt_cache, metadata: dict 
     manifest = json.dumps({"layers": layers_meta, "mtp": mtp_meta, "metadata": metadata or {}}).encode("utf-8")
     p = Path(path).expanduser().resolve()
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(f".{p.stem}.{os.getpid()}.tmp")
-    with open(tmp, "wb") as f:
-        f.write(_DISK_MAGIC)
-        f.write(struct.pack("<Q", len(manifest)))
-        f.write(manifest)
-        for b in blobs:
-            f.write(b)
-    os.replace(tmp, p)
+    tmp = p.with_name(f".{p.stem}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        with open(tmp, "wb") as f:
+            f.write(_DISK_MAGIC)
+            f.write(struct.pack("<Q", len(manifest)))
+            f.write(manifest)
+            for b in blobs:
+                f.write(b)
+        os.replace(tmp, p)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     comp_total = sum(len(b) for b in blobs)
     return {
         "raw_bytes": raw_total,
@@ -1596,10 +4134,59 @@ def _evict_superseded_hybrid_prefixes(lru, model_key, tokens: list[int]) -> int:
     return freed
 
 
-def install(server_mod, *, im_start_token: str = "<|im_start|>"):
+def _infer_active_kv_dtype(cache=None):
+    """Infer active QSA KV dtype (Q8 int8 vs FP16) from an existing cache or FASTQWEN4_KV_Q8 env."""
+    if cache is not None:
+        from . import fastqwen4
+        from mlx_lm.models.cache import CacheList
+        for c in cache:
+            if isinstance(c, LivePagedCacheList):
+                return c.arena.kv_dtype
+            if isinstance(c, CacheList) and len(c.caches) == 2:
+                return mx.int8 if isinstance(c.caches[0], fastqwen4.Q8KVCache) else mx.float16
+    return mx.int8 if os.environ.get("FASTQWEN4_KV_Q8", "0") == "1" else mx.float16
+
+
+def uninstall(server_mod) -> None:
+    """Restore all hooks patched by `install(server_mod)` cleanly (idempotent)."""
+    LRU = getattr(server_mod, "LRUPromptCache", None)
+    if LRU is not None:
+        if hasattr(LRU, "_fq4_orig_fetch"):
+            LRU.fetch_nearest_cache = LRU._fq4_orig_fetch
+        if hasattr(LRU, "_fq4_orig_insert"):
+            LRU.insert_cache = LRU._fq4_orig_insert
+        if hasattr(LRU, "_fq4_orig_trim_to"):
+            LRU.trim_to = LRU._fq4_orig_trim_to
+    gen_cls = next(
+        (c for c in vars(server_mod).values()
+         if isinstance(c, type) and hasattr(c, "_tokenize") and hasattr(c, "_serve_single")),
+        None,
+    )
+    if gen_cls is not None and hasattr(gen_cls, "_fq4_orig_tokenize"):
+        gen_cls._tokenize = gen_cls._fq4_orig_tokenize
+    if hasattr(server_mod, "_fq4_orig_stream_generate"):
+        server_mod.stream_generate = server_mod._fq4_orig_stream_generate
+    server_mod._fq4_checkpoints_installed = False
+    server_mod._fq4_checkpoints_batch_mode = False
+
+
+def install(server_mod, *, im_start_token: str = "<|im_start|>", batch_mode: bool = False):
     LRU = server_mod.LRUPromptCache
-    orig_fetch = LRU.fetch_nearest_cache
-    orig_insert = LRU.insert_cache
+    orig_fetch = getattr(LRU, "_fq4_orig_fetch", None)
+    if orig_fetch is None:
+        orig_fetch = LRU.fetch_nearest_cache
+        LRU._fq4_orig_fetch = orig_fetch
+    orig_insert = getattr(LRU, "_fq4_orig_insert", None)
+    if orig_insert is None:
+        orig_insert = LRU.insert_cache
+        LRU._fq4_orig_insert = orig_insert
+    orig_trim_to = getattr(LRU, "_fq4_orig_trim_to", None)
+    if orig_trim_to is None and hasattr(LRU, "trim_to"):
+        orig_trim_to = LRU.trim_to
+        LRU._fq4_orig_trim_to = orig_trim_to
+
+    server_mod._fq4_checkpoints_installed = True
+    server_mod._fq4_checkpoints_batch_mode = bool(batch_mode)
 
     def _get_disk_store(lru):
         if os.environ.get("FASTQWEN4_KV_PERSIST", "0") == "0":
@@ -1619,28 +4206,70 @@ def install(server_mod, *, im_start_token: str = "<|im_start|>"):
             object.__setattr__(lru, "_arena_pool", ap)
         return ap
 
+    def _get_radix_cache(lru):
+        if os.environ.get("FASTQWEN4_RADIX_CACHE", "1") == "0":
+            return None
+        rc = getattr(lru, "_radix_cache", None)
+        if rc is None:
+            max_n = int(os.environ.get("FASTQWEN4_RADIX_MAX_NODES", "256"))
+            max_gb = float(os.environ.get("FASTQWEN4_RADIX_MAX_GB", "32"))
+            rc = RadixPrefixCache(_get_arena_pool(lru), max_nodes=max_n, max_ram_gb=max_gb)
+            object.__setattr__(lru, "_radix_cache", rc)
+        return rc
+
     def fetch(self, model_key, tokens):
         tok_list = list(tokens)
         _tls.lru, _tls.model_key, _tls.tokens = self, model_key, tok_list
-        cache, rest = orig_fetch(self, model_key, tok_list)
+        # In batch_mode, BatchGenerator.insert_segments requires len(rest) >= 1.
+        # Querying tok_list[:-1] guarantees an exact LRU hit still leaves tok_list[-1] in rest!
+        if batch_mode and len(tok_list) > 1:
+            cache, rest = orig_fetch(self, model_key, tok_list[:-1])
+            rest = list(rest) + [tok_list[-1]]
+        else:
+            cache, rest = orig_fetch(self, model_key, tok_list)
+            if batch_mode and cache is not None and len(rest) == 0:
+                cache, rest = None, list(tok_list)
         ram_matched = (len(tok_list) - len(rest)) if cache is not None else 0
+        # All paths below (`orig_fetch`, `rc.longest_prefix_match`, `ds.find_longest_prefix`)
+        # return freshly cloned caches; avoid redundant double `clone_live_paged_cache`!
+        cache_is_fresh = True
+        active_kv_dtype = _infer_active_kv_dtype(cache)
+        # Check 4K-aligned RadixPrefixCache (shares SharedArenaPool across branches, FP16/Q8 separated!)
+        rc = _get_radix_cache(self)
+        if rc is not None and len(tok_list) >= PAGE_TOKS:
+            max_m = max(0, len(tok_list) - 1) if len(tok_list) > 1 else (0 if batch_mode else len(tok_list))
+            r_len, r_cache, r_rest = rc.longest_prefix_match(
+                tok_list,
+                model_key=model_key,
+                kv_dtype=active_kv_dtype,
+                max_len=max_m,
+            )
+            if r_cache is not None and r_len > ram_matched:
+                cache = r_cache
+                rest = r_rest
+                ram_matched = r_len
+                cache_is_fresh = True
         # Check NVMe `.q4kv` store when RAM missed or holds a shorter prefix than disk!
         ds = _get_disk_store(self)
         if ds is not None:
             se = getattr(_tls, "sys_end", 0)
             cand_lens = [se] if se > ram_matched else []
-            disk_cache, disk_len = ds.find_longest_prefix(model_key, tok_list, cand_lens)
+            search_toks = tok_list[:-1] if (batch_mode and len(tok_list) > 1) else tok_list
+            disk_cache, disk_len = ds.find_longest_prefix(model_key, search_toks, cand_lens)
             if disk_cache is not None and disk_len > ram_matched:
                 cache = disk_cache
                 rest = tok_list[disk_len:]
+                cache_is_fresh = True
                 # Promote loaded disk cache into SharedArenaPool for zero-copy reuse!
                 if os.environ.get("FASTQWEN4_ZERO_COPY_PAGED", "1") != "0" and disk_len >= PAGE_TOKS:
                     cache, _ = arena_page_cache(cache, model_key, tok_list[:disk_len], _get_arena_pool(self), copy_cache=False)
         if cache is not None:
-            if any(isinstance(c, LivePagedCacheList) for c in cache):
-                cache = clone_live_paged_cache(cache)
-            else:
+            if batch_mode and os.environ.get("FASTQWEN4_BATCH_PAGED", "0") != "1":
                 cache = materialize_paged_cache(cache)
+            elif any(isinstance(c, PagedLayerKV) for c in cache):
+                cache = materialize_paged_cache(cache)
+            elif (not cache_is_fresh) and any(isinstance(c, LivePagedCacheList) for c in cache):
+                cache = clone_live_paged_cache(cache)
         return cache, rest
 
     def insert(self, model, tokens, prompt_cache, *, cache_type="assistant", nbytes=None):
@@ -1671,6 +4300,9 @@ def install(server_mod, *, im_start_token: str = "<|im_start|>"):
                             nbytes += mc.nbytes
                         if fh is not None:
                             nbytes += fh.nbytes
+            rc = _get_radix_cache(self)
+            if rc is not None and len(tok_list) >= PAGE_TOKS:
+                rc.insert(tok_list, prompt_cache, model_key=model)
             ds = _get_disk_store(self)
             if ds is not None and cache_type in ("system", "user"):
                 ds.put_async(model, tok_list, prompt_cache, cache_type=cache_type)
@@ -1684,13 +4316,36 @@ def install(server_mod, *, im_start_token: str = "<|im_start|>"):
             mx.clear_cache()
         return res
 
+    def trim_to(self, *, n_sequences=None, n_bytes=None):
+        res = orig_trim_to(self, n_sequences=n_sequences, n_bytes=n_bytes)
+        rc = getattr(self, "_radix_cache", None)
+        if rc is not None:
+            if (n_sequences is not None and int(n_sequences) <= 0) or (n_bytes is not None and int(n_bytes) <= 0):
+                rc.clear()
+            else:
+                lim_nodes = None
+                if n_sequences is not None:
+                    lim_nodes = min(rc.max_nodes, max(0, int(n_sequences)))
+                lim_gb = None
+                if n_bytes is not None:
+                    rem_bytes = max(0, int(n_bytes) - int(getattr(self, "_n_bytes", 0)))
+                    lim_gb = rem_bytes / (1024 ** 3)
+                if lim_nodes is not None or lim_gb is not None:
+                    rc.evict_to(max_nodes=lim_nodes, max_ram_gb=lim_gb)
+        return res
+
     LRU.fetch_nearest_cache = fetch
     LRU.insert_cache = insert
+    if orig_trim_to is not None:
+        LRU.trim_to = trim_to
 
     # Record the system-prompt boundary computed by the server's own segmentation.
     gen_cls = next(c for c in vars(server_mod).values()
                    if isinstance(c, type) and hasattr(c, "_tokenize") and hasattr(c, "_serve_single"))
-    orig_tok = gen_cls._tokenize
+    orig_tok = getattr(gen_cls, "_fq4_orig_tokenize", None)
+    if orig_tok is None:
+        orig_tok = gen_cls._tokenize
+        gen_cls._fq4_orig_tokenize = orig_tok
 
     def tokenize(self, tokenizer, request, args):
         try:
@@ -1706,7 +4361,10 @@ def install(server_mod, *, im_start_token: str = "<|im_start|>"):
 
     gen_cls._tokenize = tokenize
 
-    orig_sg = server_mod.stream_generate
+    orig_sg = getattr(server_mod, "_fq4_orig_stream_generate", None)
+    if orig_sg is None:
+        orig_sg = server_mod.stream_generate
+        server_mod._fq4_orig_stream_generate = orig_sg
 
     def stream_generate(*, model, prompt, prompt_cache=None, prefill_step_size=2048, **kw):
         try:
@@ -1751,6 +4409,7 @@ def install(server_mod, *, im_start_token: str = "<|im_start|>"):
                         and int(st[0][0].offset) == cached - 1):
                     mtp_sess = _mtp_mod.MTPSession(mtp_head, mtp_cache=st[0], frontier_hidden=st[1])
             _mtp_mod.clear_cache_state(prompt_cache)
+        rc = _get_radix_cache(lru)
         for bi, (b, ctype) in enumerate(bounds):
             reserved_b = False
             # Keep intermediate system-prompt checkpoint compact (exact size b); reserve
@@ -1758,6 +4417,10 @@ def install(server_mod, *, im_start_token: str = "<|im_start|>"):
             target_cap = b if bi + 1 < len(bounds) else (len(full) + 4096)
             while pos < b:
                 e = min(pos + prefill_step_size, b)
+                if rc is not None:
+                    next_4k = ((pos // PAGE_TOKS) + 1) * PAGE_TOKS
+                    if pos < next_4k < e:
+                        e = next_4k
                 chunk = mx.array(full[pos:e], mx.int32)[None]
                 if mtp_sess is not None:
                     fastqwen4.CAPTURE_HIDDEN = True
@@ -1775,6 +4438,8 @@ def install(server_mod, *, im_start_token: str = "<|im_start|>"):
                 else:
                     mx.eval([c.state for c in prompt_cache])
                 pos = e
+                if rc is not None and pos < b and pos > 0 and (pos % PAGE_TOKS == 0):
+                    rc.insert(full[:pos], prompt_cache, model_key=_tls.model_key)
                 if not reserved_b and (b - pos) > 256:
                     fastqwen4.reserve_kv(prompt_cache, target_cap, step=4096)
                     if mtp_sess is not None:

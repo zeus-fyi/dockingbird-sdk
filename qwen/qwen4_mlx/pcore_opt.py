@@ -101,13 +101,17 @@ def make_rng():
 
 def neon_kv_compress(arr) -> bytes:
     """Zero-copy PEP 3118 ARM64 NEON vuzpq_u8 + Apple LZFSE/LZ4 compression of an mx.array/buffer."""
-    import mlx.core as mx
-    if isinstance(arr, mx.array):
-        arr = mx.contiguous(arr)
-        mx.eval(arr)
-        is_fp16 = (arr.dtype == mx.float16)
+    if isinstance(arr, np.ndarray):
+        arr = np.ascontiguousarray(arr)
+        is_fp16 = (arr.dtype == np.float16)
     else:
-        is_fp16 = getattr(arr, "dtype", None) == np.float16
+        import mlx.core as mx
+        if isinstance(arr, mx.array):
+            arr = mx.contiguous(arr, stream=mx.cpu)
+            mx.eval(arr)
+            is_fp16 = (arr.dtype == mx.float16)
+        else:
+            is_fp16 = getattr(arr, "dtype", None) == np.float16
     if _NATIVE is not None and hasattr(_NATIVE, "neon_kv_compress"):
         return _NATIVE.neon_kv_compress(arr, is_fp16)
     import zlib

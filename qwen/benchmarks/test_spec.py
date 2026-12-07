@@ -75,7 +75,9 @@ def main() -> None:
         }],
     }
     for name, msgs in prompts.items():
-        ids = tok.apply_chat_template(msgs, add_generation_prompt=True, reasoning_effort="off")
+        ids = tok.apply_chat_template(
+            msgs, add_generation_prompt=True, enable_thinking=False, reasoning_effort="off"
+        )
         sampler = make_sampler(0.0)
         G.generate_step = orig
         a, tps_a = run(model, tok, ids, 600, sampler)
@@ -99,7 +101,9 @@ def main() -> None:
             f"[{name}/greedy] speculative diverged from baseline at token {div} (lens {len(a)} vs {len(b)})"
         )
 
-    ids = tok.apply_chat_template(prompts["code-edit"], add_generation_prompt=True, reasoning_effort="off")
+    ids = tok.apply_chat_template(
+        prompts["code-edit"], add_generation_prompt=True, enable_thinking=False, reasoning_effort="off"
+    )
     G.generate_step = spec
     speculative.STATS.update(verify=0, drafted=0, accepted=0, mtp_verify=0, mtp_drafted=0, mtp_accepted=0)
     b, tps_b = run(model, tok, ids, 600, spec_make_sampler(1.0, 0.95, 0.0, 1, 20))
