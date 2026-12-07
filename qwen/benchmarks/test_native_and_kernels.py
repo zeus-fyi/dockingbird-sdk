@@ -1117,12 +1117,14 @@ def test_v11_adversarial_regressions() -> None:
     p_path, acc_d, fin, rlp = TS.tree_verify_accept(mx.stack([logits_row]*3, axis=0), [0, 1, 2], [-1, 0, 0], params, np.random.default_rng(7))
     assert 0 <= fin < 6 and len(rlp) == len(p_path)
 
-    # N4/N5/N6/N11 native guards
+    # N4/N5/N6/N11 native guards (flags=2 is now valid 0-bit FP32 4-plane NEON; flags=3 invalid)
     bad_odd = struct.pack("<IIQII", 0x564B3451, 1, 7, 4096, 1) + struct.pack("<I", 0x80000007) + b"1234567"
-    try:
-        nat.neon_kv_decompress(bad_odd); raise AssertionError("odd fp16 accepted")
-    except ValueError:
-        pass
+    bad_flg = struct.pack("<IIQII", 0x564B3451, 3, 8, 4096, 1) + struct.pack("<I", 0x80000008) + b"12345678"
+    for bad_p, msg in ((bad_odd, "odd fp16 accepted"), (bad_flg, "invalid flags=3 accepted")):
+        try:
+            nat.neon_kv_decompress(bad_p); raise AssertionError(msg)
+        except ValueError:
+            pass
     try:
         nat.neon_kv_compress(np.zeros((16, 16), dtype=np.float16).T, True); raise AssertionError("non-contig accepted")
     except (ValueError, BufferError):
@@ -1479,6 +1481,231 @@ def test_v13_kernels_q8_paged_and_batch() -> None:
     print("  PASS", flush=True)
 
 
+def test_v16_kernels_and_neon_fp32() -> None:
+    """v16 standalone tests: 0-bit lossless FP32 4-plane NEON offload (flags=2) + guardrails,
+    zero-spill Tree-Causal WY DeltaNet (dn_tree_wy_v16 + dn_tree_commit_v16), fused
+    o_proj_q8_hc + hc_mix_from_ss / hc_mix_final_from_ss, and shared-prefix Cascade paged QSA/Flash."""
+    print("[12/12] v16 kernels (0-bit FP32 NEON flags=2, Tree-WY DN, o_proj/HC ss_part, Cascade paged)...", flush=True)
+    import struct
+    import mlx.nn as nn
+    from mlx_lm.models.qwen4_exp import layers as QL
+    from qwen4_mlx import prompt_checkpoints as PC
+
+    # 1. 0-bit lossless FP32 4-plane NEON offload (flags=2) + strict header/arg/trailing-bytes guards
+    rng = np.random.default_rng(16)
+    # Realistic DeltaNet-like FP32 distribution (>= 64 KiB so flags=2 4-plane LZFSE activates)
+    arr_f32 = np.ascontiguousarray((rng.standard_normal((32, 128, 64)) * 0.25).astype(np.float32))
+    raw_f32 = arr_f32.tobytes()
+
+    c_explicit = nat.neon_kv_compress(arr_f32, is_fp32=True)
+    c_pos = nat.neon_kv_compress(arr_f32, False, True)
+    c_auto = nat.neon_kv_compress(arr_f32, False)
+    c_wrap = pcore_opt.neon_kv_compress(mx.array(arr_f32))
+    for label, blob in (("explicit", c_explicit), ("pos", c_pos), ("auto", c_auto), ("wrapper", c_wrap)):
+        magic, flags = struct.unpack_from("<II", blob, 0)
+        assert magic == 0x564B3451 and flags == 2, f"expected Q4KV flags=2 for {label}, got {(hex(magic), flags)}"
+        assert len(blob) < len(raw_f32), f"expected FP32 compression for {label}: {len(blob)} vs {len(raw_f32)}"
+        dec = nat.neon_kv_decompress(blob)
+        assert dec == raw_f32, f"FP32 NEON 4-plane round-trip not 0-bit exact ({label})"
+
+    # Mutual exclusion: is_fp16=True and is_fp32=True -> ValueError
+    try:
+        nat.neon_kv_compress(arr_f32, is_fp16=True, is_fp32=True)
+        raise AssertionError("is_fp16=True, is_fp32=True did not raise ValueError")
+    except ValueError:
+        pass
+
+    # Trailing-bytes rejection on both FP16 (flags=1) and FP32 (flags=2) Q4KV buffers
+    arr_f16 = np.ascontiguousarray((rng.standard_normal((32, 128, 64)) * 0.25).astype(np.float16))
+    c_f16 = nat.neon_kv_compress(arr_f16, True)
+    assert struct.unpack_from("<I", c_f16, 4)[0] == 1 and nat.neon_kv_decompress(c_f16) == arr_f16.tobytes()
+    for name, bad_trail in (("fp16_trail", c_f16 + b"\x00"), ("fp32_trail", c_explicit + b"\x01\x02")):
+        try:
+            nat.neon_kv_decompress(bad_trail)
+            raise AssertionError(f"trailing bytes accepted ({name})")
+        except ValueError:
+            pass
+
+    # Invalid flags=3 and unaligned FP32 raw_bytes (flags=2) rejected
+    bad_f32_align = struct.pack("<IIQII", 0x564B3451, 2, 7, 4096, 1) + struct.pack("<I", 0x80000007) + b"1234567"
+    bad_flags3 = struct.pack("<IIQII", 0x564B3451, 3, 8, 4096, 1) + struct.pack("<I", 0x80000008) + b"12345678"
+    for name, bad_hdr in (("fp32_unaligned", bad_f32_align), ("flags3", bad_flags3)):
+        try:
+            nat.neon_kv_decompress(bad_hdr)
+            raise AssertionError(f"bad header accepted ({name})")
+        except ValueError:
+            pass
+
+    # 2. Zero-spill Tree-Causal WY DeltaNet (dn_tree_wy_v16 + dn_tree_commit_v16) parity vs dn_decode_v4
+    mx.random.seed(160)
+
+    class _DummyDN16:
+        def __init__(self):
+            self.n_k, self.n_v, self.dk, self.dv = 16, 32, 128, 128
+            self.key_dim, self.value_dim = 2048, 4096
+            self.conv_dim, self.conv_kernel_size = 8192, 4
+            self.A_log = (mx.random.normal((32,)) * 0.2 - 1.0).astype(mx.float32)
+            self.dt_bias = (mx.random.normal((32,)) * 0.2).astype(mx.float32)
+            self.conv1d = nn.Conv1d(8192, 8192, 4, groups=8192, bias=False)
+            self.conv1d.weight = (mx.random.normal((8192, 4, 1)) * 0.2).astype(mx.float16)
+            self.norm = type("N", (), {"weight": (1.0 + 0.1 * mx.random.normal((128,))).astype(mx.float16), "eps": 1e-6, "activation": "silu"})()
+            _ip = nn.Linear(2048, 12352, bias=False)
+            _ip.weight = (_ip.weight * 0.5).astype(mx.float16)
+            _op = nn.Linear(4096, 2048, bias=False)
+            _op.weight = (_op.weight * 0.5).astype(mx.float16)
+            self.in_proj_fused = nn.QuantizedLinear.from_linear(_ip, group_size=64, bits=8)
+            self.out_proj = nn.QuantizedLinear.from_linear(_op, group_size=64, bits=8)
+            self._splits = [8192, 12288, 12320]
+            mx.eval(self.A_log, self.dt_bias, self.conv1d.weight, self.norm.weight,
+                    self.in_proj_fused.parameters(), self.out_proj.parameters())
+
+    d16 = _DummyDN16()
+    parents16 = [-1, 0, 0, 1]
+    x_tr = (mx.random.normal((1, len(parents16), 2048)) * 0.1).astype(mx.float16)
+    cs0 = (mx.random.normal((1, 3, 8192)) * 0.1).astype(mx.float16)
+    ss0 = (mx.random.normal((1, 32, 128, 128)) * 0.05).astype(mx.float32)
+    mx.eval(x_tr, cs0, ss0)
+    y_wy, _, U_wy, K_wy, G_wy = DK.dn_tree_wy_v16(d16, x_tr, cs0, ss0, mx.array(parents16, mx.int32))
+    s_path_a = DK.dn_tree_commit_v16(ss0, U_wy, K_wy, G_wy, mx.array([0, 1, 3], mx.int32))
+    s_path_b = DK.dn_tree_commit_v16(ss0, U_wy, K_wy, G_wy, mx.array([0, 2], mx.int32))
+    y0, c0, s0 = DK.dn_decode_v4(d16, x_tr[:, 0:1], cs0, ss0)
+    y1, c1, s1 = DK.dn_decode_v4(d16, x_tr[:, 1:2], c0, s0)
+    y3, c3, s3 = DK.dn_decode_v4(d16, x_tr[:, 3:4], c1, s1)
+    y2, c2, s2 = DK.dn_decode_v4(d16, x_tr[:, 2:3], c0, s0)
+    mx.eval(y_wy, s_path_a, s_path_b, y0, y1, y2, y3, s2, s3)
+    for ni, yref in ((0, y0), (1, y1), (2, y2), (3, y3)):
+        dy = float(mx.max(mx.abs(y_wy[:, ni : ni + 1].astype(mx.float32) - yref.astype(mx.float32))).item())
+        assert dy < 5e-3, f"dn_tree_wy_v16 node {ni} diff y={dy}"
+    assert float(mx.max(mx.abs(s_path_a - s3)).item()) < 5e-3, "dn_tree_commit_v16 path [0,1,3] mismatch"
+    assert float(mx.max(mx.abs(s_path_b - s2)).item()) < 5e-3, "dn_tree_commit_v16 path [0,2] mismatch"
+    del d16
+
+    # 3. Fused o_proj_q8_hc + hc_mix_from_ss / hc_mix_batch_from_ss / hc_mix_final_from_ss parity
+    class _FakeArgs16:
+        hc_count = 4
+        hidden_size = 2048
+        hc_lowrank = 256
+        rms_norm_eps = 1e-6
+
+    gr_c = QL.GatedResidual(_FakeArgs16(), use_combine=True)
+    gr_f = QL.GatedResidual(_FakeArgs16(), use_combine=False)
+    for g in (gr_c, gr_f):
+        g.input_mix_weight_down = nn.QuantizedLinear.from_linear(g.input_mix_weight_down, group_size=64, bits=8)
+        g.input_mix_weight_up = nn.QuantizedLinear.from_linear(g.input_mix_weight_up, group_size=64, bits=8)
+        for qm in (g.input_mix_weight_down, g.input_mix_weight_up):
+            qm.scales = qm.scales.astype(mx.float16)
+            qm.biases = qm.biases.astype(mx.float16)
+        g.hc_norm.weight = (1.0 + 0.05 * mx.random.normal((4 * 2048,))).astype(mx.float16)
+        assert HK.reorder_up_weights(g)
+        mx.eval(g.parameters())
+    assert HK.supported(gr_c) and HK.supported_batch(gr_c) and HK.supported_final(gr_f)
+
+    op8 = nn.QuantizedLinear(4096, 2048, bias=False, group_size=64, bits=8)
+    op8.scales = op8.scales.astype(mx.float16)
+    op8.biases = op8.biases.astype(mx.float16)
+    mx.eval(op8.parameters())
+    assert AK.supported_o_proj_q8_hc(op8)
+
+    for B_hc in (1, 4):
+        g_in = (mx.random.normal((1, B_hc, 4096)) * 0.25).astype(mx.float16)
+        h_in = (mx.random.normal((1, B_hc, 8192)) * 0.25).astype(mx.float16)
+        ij_in = mx.random.uniform(0.0, 2.0, (1, B_hc, 4)).astype(mx.float16)
+        hout, ss_p = AK.o_proj_q8_hc(op8, g_in, h_in, ij_in)
+        xo_ref = op8(g_in)
+        if B_hc == 1:
+            xm_ss, ij_ss = HK.hc_mix_from_ss(gr_c, hout, ss_p)
+            xm_ref, ij_ref, h_ref = HK.hc_mix(gr_c, h_in, xo_ref, ij_in)
+        else:
+            xm_ss, ij_ss = HK.hc_mix_batch_from_ss(gr_c, hout, ss_p)
+            xm_ref, ij_ref, h_ref = HK.hc_mix_batch(gr_c, h_in, xo_ref, ij_in)
+        fin_ss = HK.hc_mix_final_from_ss(gr_f, hout, ss_p)
+        fin_ref = HK.hc_mix_final(gr_f, h_in, xo_ref, ij_in)
+        mx.eval(hout, xm_ss, ij_ss, xm_ref, ij_ref, h_ref, fin_ss, fin_ref)
+        assert float(mx.max(mx.abs(hout.astype(mx.float32) - h_ref.astype(mx.float32))).item()) < 5e-3
+        assert float(mx.max(mx.abs(xm_ss.astype(mx.float32) - xm_ref.astype(mx.float32))).item()) < 5e-3
+        assert float(mx.max(mx.abs(ij_ss.astype(mx.float32) - ij_ref.astype(mx.float32))).item()) < 5e-3
+        assert float(mx.max(mx.abs(fin_ss.astype(mx.float32) - fin_ref.astype(mx.float32))).item()) < 5e-3
+
+    # 4. Shared-prefix Cascade paged QSA + FlashDecode + BatchPagedCacheList shared_pages / step_tail_lens
+    # Use 5 shared 4K pages (5120 > 4096 blocks) so qsa_topk_mb_paged_cascade runs the actual SMM cascade kernels!
+    mx.random.seed(161)
+    arena = PC.SharedPageArena(page_toks=4096, compress_ratio=4, kv_dtype=mx.float16)
+    handles = []
+    for pi in range(5):
+        kp = (mx.random.normal((1, 2, 4096, 256)) * 0.2).astype(mx.float16)
+        vp = (mx.random.normal((1, 2, 4096, 256)) * 0.2).astype(mx.float16)
+        ip = (mx.random.normal((1, 1, 1024, 128)) * 0.2).astype(mx.float16)
+        hp, _ = arena.intern_page(("v16", pi), kp, vp, ip)
+        handles.append(hp)
+
+    from mlx_lm.models.cache import KVCache
+    tk_a = KVCache(); tk_a.offset = 0; ti_a = F.CompactIdxCache(4)
+    lp_a = PC.LivePagedCacheList(arena, handles, tk_a, ti_a)
+    lp_b = lp_a.clone_zero_copy()
+    lp_a.tail_kv.update_and_fetch(
+        (mx.random.normal((1, 2, 24, 256)) * 0.2).astype(mx.float16),
+        (mx.random.normal((1, 2, 24, 256)) * 0.2).astype(mx.float16),
+    )
+    lp_a.tail_idx.values = (mx.random.normal((1, 1, 6, 128)) * 0.2).astype(mx.float16)
+    lp_a.tail_idx.offset = 24
+    lp_b.tail_kv.update_and_fetch(
+        (mx.random.normal((1, 2, 12, 256)) * 0.2).astype(mx.float16),
+        (mx.random.normal((1, 2, 12, 256)) * 0.2).astype(mx.float16),
+    )
+    lp_b.tail_idx.values = (mx.random.normal((1, 1, 3, 128)) * 0.2).astype(mx.float16)
+    lp_b.tail_idx.offset = 12
+    mx.eval(lp_a.tail_kv.keys, lp_a.tail_kv.values, lp_b.tail_kv.keys, lp_b.tail_kv.values)
+
+    bp = PC.BatchPagedCacheList.from_live_paged([lp_a, lp_b], arena=arena)
+    assert bp.shared_pages == 5 and bp.shared_page_ids is not None and bp.shared_page_ids.tolist() == [h.slot for h in handles]
+    assert bp.step_tail_lens(0, sync=True) == 0
+
+    iq_c = (mx.random.normal((2, 4, 1, 128)) * 0.2).astype(mx.float32)
+    q_c = (mx.random.normal((2, 16, 1, 256)) * 0.2).astype(mx.float16)
+    g_c = (mx.random.normal((1, 2, 4096)) * 0.2).astype(mx.float16)
+    mx.eval(iq_c, q_c, g_c)
+    top_ref = AK.qsa_topk_mb_paged(
+        iq_c, arena.arena_idx, bp.page_tables, bp.nb_arr, bp.base_blks,
+        idx_vals_tail=bp.idx_vals_tail, k=512, compress_ratio=4, max_nb=max(bp._nb_list),
+    )
+    top_casc = AK.qsa_topk_mb_paged_cascade(
+        iq_c, arena.arena_idx, bp.page_tables, bp.nb_arr, bp.base_blks,
+        shared_pages=bp.shared_pages, idx_vals_tail=bp.idx_vals_tail,
+        k=512, compress_ratio=4, max_nb=max(bp._nb_list), min_shared_pages=1,
+    )
+    out_dense_ref = AK.indexed_flash_decode_mb_paged(
+        q_c, arena.arena_k, arena.arena_v, bp.page_tables, g_c, None,
+        bp.kv_lens, bp.base_lens, keys_tail=bp.keys_tail, values_tail=bp.values_tail,
+        compress_ratio=4, max_kv_len=max(bp._kv_lens_list), token_budget=32768,
+    )
+    out_dense_casc = AK.indexed_flash_decode_mb_paged_cascade(
+        q_c, arena.arena_k, arena.arena_v, bp.page_tables, g_c, None,
+        bp.kv_lens, bp.base_lens, shared_pages=bp.shared_pages,
+        keys_tail=bp.keys_tail, values_tail=bp.values_tail,
+        compress_ratio=4, max_kv_len=max(bp._kv_lens_list), token_budget=32768,
+    )
+    out_sp_ref = AK.indexed_flash_decode_mb_paged(
+        q_c, arena.arena_k, arena.arena_v, bp.page_tables, g_c, top_ref,
+        bp.kv_lens, bp.base_lens, keys_tail=bp.keys_tail, values_tail=bp.values_tail,
+        compress_ratio=4, max_kv_len=max(bp._kv_lens_list), token_budget=2048,
+    )
+    out_sp_casc = AK.indexed_flash_decode_mb_paged_cascade(
+        q_c, arena.arena_k, arena.arena_v, bp.page_tables, g_c, top_casc,
+        bp.kv_lens, bp.base_lens, shared_pages=bp.shared_pages,
+        keys_tail=bp.keys_tail, values_tail=bp.values_tail,
+        compress_ratio=4, max_kv_len=max(bp._kv_lens_list), token_budget=2048,
+        force_sparse_union=True,
+    )
+    mx.eval(top_ref, top_casc, out_dense_ref, out_dense_casc, out_sp_ref, out_sp_casc)
+    assert mx.array_equal(top_ref, top_casc).item(), "qsa_topk_mb_paged_cascade mismatch vs qsa_topk_mb_paged"
+    assert float(mx.max(mx.abs(out_dense_ref.astype(mx.float32) - out_dense_casc.astype(mx.float32))).item()) < 2e-3
+    assert float(mx.max(mx.abs(out_sp_ref.astype(mx.float32) - out_sp_casc.astype(mx.float32))).item()) < 2e-3
+    del bp, lp_a, lp_b, handles
+    PC.BatchPagedCacheList.clear_shared_step_meta_cache()
+    mx.clear_cache()
+    print("  PASS", flush=True)
+
+
 def main() -> None:
     mx.set_cache_limit(int(os.environ.get("FASTQWEN4_CACHE_LIMIT_GB", "8")) * 1024**3)
     test_native_core()
@@ -1492,7 +1719,8 @@ def main() -> None:
     test_v11_adversarial_regressions()
     test_v12_kernels_and_longctx()
     test_v13_kernels_q8_paged_and_batch()
-    print("ALL 11 STANDALONE APPLE SILICON MLX + C++20 TESTS PASSED!")
+    test_v16_kernels_and_neon_fp32()
+    print("ALL 12 STANDALONE APPLE SILICON MLX + C++20 TESTS PASSED!")
 
 
 if __name__ == "__main__":

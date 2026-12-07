@@ -20,20 +20,14 @@ import mlx.nn as nn
 import numpy as np
 
 from .kernels import attn_kernel as AK
-
 from .kernels import dn_kernel as DK
-
 from . import fastqwen4
-
 from .kernels import hcmix_kernel as HK
-
 from .kernels import moe_kernel as MK
-
 from mlx_lm.layers.recurrent import gated_delta_update, normalize_qk
 from mlx_lm.models.qwen4_exp import layers as L
 try:
     from . import pcore_opt
-
 except Exception:
     pcore_opt = None
 
@@ -207,7 +201,7 @@ def _dn_tree_fallback(d, x: mx.array, conv_state: mx.array, ssm_state: mx.array,
 
 
 def _get_tree_compiled(layer):
-    """Lazily compile per-layer DeltaNet tree blocks (0 Python overhead across 30 layers)."""
+    """Lazily compile per-layer DeltaNet tree blocks (zero-spill Tree-Causal WY v16)."""
     fns = getattr(layer, "_tree_dn_fns", None)
     if fns is not None:
         return fns
@@ -218,15 +212,15 @@ def _get_tree_compiled(layer):
 
     def step_inj(h, px, pinj, cs, ss, parents_mx):
         x, inj, h1 = HK.hc_mix_batch(gra, h, px, pinj)
-        x_out, proj, states = DK.dn_tree_v11(d, x, cs, ss, parents_mx)
+        x_out, proj, U, K_wy, G_wy = DK.dn_tree_wy_v16(d, x, cs, ss, parents_mx)
         xm, injm, h2 = HK.hc_mix_batch(grm, h1, x_out, inj)
-        return h2, MK.moe_batch_q6(moe, xm), injm, proj, states
+        return h2, MK.moe_batch_q6(moe, xm), injm, proj, U, K_wy, G_wy
 
     def step_noinj(h, cs, ss, parents_mx):
         x, inj = HK.hc_mix_batch(gra, h)
-        x_out, proj, states = DK.dn_tree_v11(d, x, cs, ss, parents_mx)
+        x_out, proj, U, K_wy, G_wy = DK.dn_tree_wy_v16(d, x, cs, ss, parents_mx)
         xm, injm, h2 = HK.hc_mix_batch(grm, h, x_out, inj)
-        return h2, MK.moe_batch_q6(moe, xm), injm, proj, states
+        return h2, MK.moe_batch_q6(moe, xm), injm, proj, U, K_wy, G_wy
 
     fns = (mx.compile(step_inj), mx.compile(step_noinj))
     object.__setattr__(layer, "_tree_dn_fns", fns)
@@ -289,6 +283,9 @@ def tree_forward(
     """
     fastqwen4._flush_all_tails(cache)
     inner = model.model
+    ad = getattr(inner, "_loop_adapter", None)
+    if ad is not None and ad.enabled and ad.num_passes > 1:
+        raise ValueError("tree_forward does not support active loop_adapter (num_passes > 1)")
     S = int(ids.shape[1])
     depths, anc, kth_anc = _build_tree_tables(parents)
     parents_mx = mx.array(parents, mx.int32)
@@ -323,13 +320,23 @@ def tree_forward(
             d = layer.linear_attn
             cs = c[0] if c[0] is not None else mx.zeros((1, d.conv_kernel_size - 1, d.conv_dim), h.dtype)
             ss = c[1] if c[1] is not None else mx.zeros((1, d.n_v, d.dv, d.dk), mx.float32)
-            dn_fns = _get_tree_compiled(layer)
+            dn_fns = (
+                _get_tree_compiled(layer)
+                if (
+                    h.dtype == mx.float16
+                    and cs.dtype == mx.float16
+                    and S <= 16
+                    and MK.supported_batch_q6(layer.mlp, S)
+                )
+                else None
+            )
             if dn_fns is not None:
                 fn_inj, fn_noinj = dn_fns
                 if px is not None:
-                    h, px, pinj, proj, states = fn_inj(h, px, pinj, cs, ss, parents_mx)
+                    h, px, pinj, proj, U, K_wy, G_wy = fn_inj(h, px, pinj, cs, ss, parents_mx)
                 else:
-                    h, px, pinj, proj, states = fn_noinj(h, cs, ss, parents_mx)
+                    h, px, pinj, proj, U, K_wy, G_wy = fn_noinj(h, cs, ss, parents_mx)
+                cap_dn[li] = (cs, proj, ("wy", ss, U, K_wy, G_wy), d.conv_dim, int(d.conv_kernel_size) - 1)
             else:
                 if px is not None:
                     h = L._inject(h, px, pinj)
@@ -339,13 +346,17 @@ def tree_forward(
                 h = L._inject(h, x_out, inj)
                 xm, injm = layer.mlp_hyper_connection(h)
                 px, pinj = layer.mlp(xm), injm
-            cap_dn[li] = (cs, proj, states, d.conv_dim, int(d.conv_kernel_size) - 1)
+                cap_dn[li] = (cs, proj, states, d.conv_dim, int(d.conv_kernel_size) - 1)
             continue
 
         attn = layer.self_attn
         idxr = attn.indexer
         kv_cache, idx_cache = c[0], c[1]
-        att_fns = _get_tree_att_compiled(layer)
+        att_fns = (
+            _get_tree_att_compiled(layer)
+            if (h.dtype == mx.float16 and MK.supported_batch_q6(layer.mlp, S))
+            else None
+        )
         if att_fns is not None and px is not None:
             pre_att, post_att = att_fns
             h, inject, q, k, v, gate, iq, raw_k = pre_att(h, px, pinj, pos_mx)
@@ -469,6 +480,9 @@ def can_sparse_tree(model, cache: list, max_depth: int) -> bool:
     non-looped, and either stays strictly within the dense budget across all depths or does not
     straddle a 4-token QSA block completion inside the tree)."""
     inner = model.model
+    ad = getattr(inner, "_loop_adapter", None)
+    if ad is not None and ad.enabled and ad.num_passes > 1:
+        return False
     if len(cache) != len(inner.layers):
         return False
     fa = cache[inner.first_attention]
@@ -492,6 +506,9 @@ def can_sparse_tree(model, cache: list, max_depth: int) -> bool:
 def commit_tree(model, cache: list, cap: dict, path: list[int]) -> None:
     """Commit ONLY the accepted root-to-node path `path = [0, n_1, ..., n_m]` into `cache`."""
     inner = model.model
+    ad = getattr(inner, "_loop_adapter", None)
+    if ad is not None and ad.enabled and ad.num_passes > 1:
+        raise ValueError("commit_tree does not support active loop_adapter (num_passes > 1)")
     path_mx = mx.array(path, mx.int32)
     last = path[-1]
     kth_anc = cap["kth_anc"]
@@ -514,10 +531,14 @@ def commit_tree(model, cache: list, cap: dict, path: list[int]) -> None:
 
         if li in cap["dn"]:
             rec_dn = cap["dn"][li]
-            cs, proj, states, CD = rec_dn[0], rec_dn[1], rec_dn[2], rec_dn[3]
+            cs, proj, st_rec, CD = rec_dn[0], rec_dn[1], rec_dn[2], rec_dn[3]
             K1 = rec_dn[4] if len(rec_dn) > 4 else int(cs.shape[1])
-            # Exact new ssm_state = states[last:last+1] (O(1)!)
-            c[1] = states[last : last + 1]
+            if isinstance(st_rec, tuple) and len(st_rec) == 5 and st_rec[0] == "wy":
+                _, ss_in, U, K_wy, G_wy = st_rec
+                c[1] = DK.dn_tree_commit_v16(ss_in, U, K_wy, G_wy, path_mx)
+            else:
+                # Exact new ssm_state = states[last:last+1] (O(1)!)
+                c[1] = st_rec[last : last + 1]
             # Exact new conv_state = last K1 ancestors ending at `last`
             anc_nodes = [kth_anc(last, lag) for lag in range(K1 - 1, -1, -1)]
             parts = []
@@ -664,7 +685,6 @@ def tree_verify_accept(
     # Exact lossless tree speculative sampling!
     import random as _py_random
     from . import speculative as SP
-
 
     _native_mod = getattr(pcore_opt, "_NATIVE", None) if pcore_opt is not None else None
     _native_rng_cls = getattr(_native_mod, "SeededRng", None) if _native_mod is not None else None

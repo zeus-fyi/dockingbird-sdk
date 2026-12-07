@@ -20,12 +20,15 @@
 #include <dispatch/dispatch.h>
 #include <pthread/qos.h>
 #include <stdlib.h>
+#include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <new>
 #include <vector>
 
@@ -168,6 +171,15 @@ struct Interns {
     PyObject* s_kw_kv_len_arr = nullptr;
     PyObject* s_kw_base_len_arr = nullptr;
     PyObject* s_kw_lp_arr = nullptr;
+    // v16 fused ss_part & nopool attribute names
+    PyObject* s__fast2_ss = nullptr;
+    PyObject* s__fast2_pre_ss = nullptr;
+    PyObject* s__final_ss = nullptr;
+    PyObject* s__final_noinj = nullptr;
+    PyObject* s__mb_dn_ss_fn = nullptr;
+    PyObject* s__mb_att_pre_ss_fn = nullptr;
+    PyObject* s__mb_idx_step_nopool_fn = nullptr;
+    PyObject* s__mb_final_ss_fn = nullptr;
     PyObject* py_one = nullptr;
     PyObject* py_int[17] = {};
     PyObject* shape_1_B_m1[17] = {};
@@ -234,6 +246,14 @@ struct Interns {
         if (!(s_kw_kv_len_arr = mk("kv_len_arr"))) return false;
         if (!(s_kw_base_len_arr = mk("base_len_arr"))) return false;
         if (!(s_kw_lp_arr = mk("lp_arr"))) return false;
+        if (!(s__fast2_ss = mk("_fast2_ss"))) return false;
+        if (!(s__fast2_pre_ss = mk("_fast2_pre_ss"))) return false;
+        if (!(s__final_ss = mk("_final_ss"))) return false;
+        if (!(s__final_noinj = mk("_final_noinj"))) return false;
+        if (!(s__mb_dn_ss_fn = mk("_mb_dn_ss_fn"))) return false;
+        if (!(s__mb_att_pre_ss_fn = mk("_mb_att_pre_ss_fn"))) return false;
+        if (!(s__mb_idx_step_nopool_fn = mk("_mb_idx_step_nopool_fn"))) return false;
+        if (!(s__mb_final_ss_fn = mk("_mb_final_ss_fn"))) return false;
         if (!(py_one = PyLong_FromLong(1))) return false;
         for (int b = 0; b <= 16; ++b) {
             if (!(py_int[b] = PyLong_FromLong(b))) return false;
@@ -1333,13 +1353,16 @@ struct LayerSlot {
     PyObject* py_block_topk;
     // DeltaNet compiled step
     PyObject* fast2;
+    PyObject* dn_ss;
     // Attention compiled steps
     PyObject* pre_attn;
+    PyObject* pre_att_ss;
     PyObject* pool_block;
     PyObject* post_attn;
     // PLE fast / fallback
     PyObject* ple_embed_kv;
     PyObject* ple_tail;
+    PyObject* ple_tail_noinj;
     PyObject* ple_module;
     // Batch/verify compiled steps (v9)
     PyObject* cb_dn_inj;
@@ -1369,6 +1392,8 @@ struct DecodeRunnerObj {
     PyObject* tile_fn;
     PyObject* tile_reps;
     PyObject* final_fast;
+    PyObject* final_s1_ss;
+    PyObject* final_s1_noinj;
     PyObject* hc_mixer;
     PyObject* zx;
     PyObject* zi;
@@ -1389,9 +1414,9 @@ static int runner_traverse(DecodeRunnerObj* self, visitproc visit, void* arg) {
         for (int i = 0; i < self->n_layers; ++i) {
             auto& s = self->slots[i];
             Py_VISIT(s.py_R); Py_VISIT(s.py_block_topk);
-            Py_VISIT(s.fast2);
-            Py_VISIT(s.pre_attn); Py_VISIT(s.pool_block); Py_VISIT(s.post_attn);
-            Py_VISIT(s.ple_embed_kv); Py_VISIT(s.ple_tail); Py_VISIT(s.ple_module);
+            Py_VISIT(s.fast2); Py_VISIT(s.dn_ss);
+            Py_VISIT(s.pre_attn); Py_VISIT(s.pre_att_ss); Py_VISIT(s.pool_block); Py_VISIT(s.post_attn);
+            Py_VISIT(s.ple_embed_kv); Py_VISIT(s.ple_tail); Py_VISIT(s.ple_tail_noinj); Py_VISIT(s.ple_module);
             Py_VISIT(s.cb_dn_inj); Py_VISIT(s.cb_dn_noinj);
             Py_VISIT(s.cb_dn_inj_cap); Py_VISIT(s.cb_dn_noinj_cap);
             Py_VISIT(s.cb_dn_inj_all); Py_VISIT(s.cb_dn_noinj_all);
@@ -1399,7 +1424,8 @@ static int runner_traverse(DecodeRunnerObj* self, visitproc visit, void* arg) {
         }
     }
     Py_VISIT(self->embed_tokens); Py_VISIT(self->tile_fn); Py_VISIT(self->tile_reps);
-    Py_VISIT(self->final_fast); Py_VISIT(self->hc_mixer); Py_VISIT(self->zx); Py_VISIT(self->zi);
+    Py_VISIT(self->final_fast); Py_VISIT(self->final_s1_ss); Py_VISIT(self->final_s1_noinj);
+    Py_VISIT(self->hc_mixer); Py_VISIT(self->zx); Py_VISIT(self->zi);
     Py_VISIT(self->mx_array); Py_VISIT(self->mx_int32); Py_VISIT(self->mx_depends);
     Py_VISIT(self->qsa_topk); Py_VISIT(self->indexed_flash_decode);
     Py_VISIT(self->qsa_topk_paged); Py_VISIT(self->indexed_flash_decode_paged);
@@ -1416,9 +1442,9 @@ static int runner_clear(DecodeRunnerObj* self) {
         for (int i = 0; i < nl; ++i) {
             auto& s = old_slots[i];
             Py_XDECREF(s.py_R); Py_XDECREF(s.py_block_topk);
-            Py_XDECREF(s.fast2);
-            Py_XDECREF(s.pre_attn); Py_XDECREF(s.pool_block); Py_XDECREF(s.post_attn);
-            Py_XDECREF(s.ple_embed_kv); Py_XDECREF(s.ple_tail); Py_XDECREF(s.ple_module);
+            Py_XDECREF(s.fast2); Py_XDECREF(s.dn_ss);
+            Py_XDECREF(s.pre_attn); Py_XDECREF(s.pre_att_ss); Py_XDECREF(s.pool_block); Py_XDECREF(s.post_attn);
+            Py_XDECREF(s.ple_embed_kv); Py_XDECREF(s.ple_tail); Py_XDECREF(s.ple_tail_noinj); Py_XDECREF(s.ple_module);
             Py_XDECREF(s.cb_dn_inj); Py_XDECREF(s.cb_dn_noinj);
             Py_XDECREF(s.cb_dn_inj_cap); Py_XDECREF(s.cb_dn_noinj_cap);
             Py_XDECREF(s.cb_dn_inj_all); Py_XDECREF(s.cb_dn_noinj_all);
@@ -1434,7 +1460,8 @@ static int runner_clear(DecodeRunnerObj* self) {
     }
     self->n_ple = 0;
     Py_CLEAR(self->embed_tokens); Py_CLEAR(self->tile_fn); Py_CLEAR(self->tile_reps);
-    Py_CLEAR(self->final_fast); Py_CLEAR(self->hc_mixer); Py_CLEAR(self->zx); Py_CLEAR(self->zi);
+    Py_CLEAR(self->final_fast); Py_CLEAR(self->final_s1_ss); Py_CLEAR(self->final_s1_noinj);
+    Py_CLEAR(self->hc_mixer); Py_CLEAR(self->zx); Py_CLEAR(self->zi);
     Py_CLEAR(self->mx_array); Py_CLEAR(self->mx_int32); Py_CLEAR(self->mx_depends);
     Py_CLEAR(self->qsa_topk); Py_CLEAR(self->indexed_flash_decode);
     Py_CLEAR(self->qsa_topk_paged); Py_CLEAR(self->indexed_flash_decode_paged);
@@ -1458,6 +1485,20 @@ static inline bool list_n(PyObject* o, Py_ssize_t n, const char* what) {
     if (PyList_CheckExact(o) && PyList_GET_SIZE(o) >= n) return true;
     PyErr_Format(PyExc_TypeError, "%s must be a list of >= %zd items", what, n);
     return false;
+}
+
+static inline PyObject* get_opt_attr_ref(PyObject* obj, PyObject* name) {
+    if (!obj || obj == Py_None) return nullptr;
+    PyObject* v = PyObject_GetAttr(obj, name);
+    if (!v) {
+        if (PyErr_ExceptionMatches(PyExc_AttributeError)) PyErr_Clear();
+        return nullptr;
+    }
+    if (v == Py_None) {
+        Py_DECREF(v);
+        return nullptr;
+    }
+    return v;
 }
 
 static int runner_init(DecodeRunnerObj* self, PyObject* args, PyObject* /*kwds*/) {
@@ -1520,6 +1561,24 @@ static int runner_init(DecodeRunnerObj* self, PyObject* args, PyObject* /*kwds*/
     {
         PyObject* hm = PyDict_GetItemString(globals_dict, "hc_mixer");
         if (hm && hm != Py_None) { Py_INCREF(hm); self->hc_mixer = hm; }
+        auto get_dict_opt_any = [&](std::initializer_list<const char*> keys) -> PyObject* {
+            for (const char* k : keys) {
+                PyObject* v = PyDict_GetItemString(globals_dict, k);
+                if (v && v != Py_None) { Py_INCREF(v); return v; }
+            }
+            return nullptr;
+        };
+        PyObject* inner_obj = PyDict_GetItemString(globals_dict, "inner");
+        self->final_s1_ss = get_dict_opt_any({"final_ss", "final_s1_ss", "final_fast_ss", "_final_ss"});
+        if (!self->final_s1_ss && inner_obj) {
+            self->final_s1_ss = get_opt_attr_ref(inner_obj, G.s__final_ss);
+            if (PyErr_Occurred()) { runner_clear(self); return -1; }
+        }
+        self->final_s1_noinj = get_dict_opt_any({"final_noinj", "final_s1_noinj", "final_fast_noinj", "_final_noinj"});
+        if (!self->final_s1_noinj && inner_obj) {
+            self->final_s1_noinj = get_opt_attr_ref(inner_obj, G.s__final_noinj);
+            if (PyErr_Occurred()) { runner_clear(self); return -1; }
+        }
     }
     if (!(self->zx = get_dict_req("zx")) ||
         !(self->zi = get_dict_req("zi")) ||
@@ -1578,12 +1637,36 @@ static int runner_init(DecodeRunnerObj* self, PyObject* args, PyObject* /*kwds*/
             Py_INCREF(v);
             return v;
         };
+        auto opt_ref_any = [&](std::initializer_list<const char*> keys) -> PyObject* {
+            for (const char* k : keys) {
+                PyObject* v = PyDict_GetItemString(d, k);
+                if (v && v != Py_None) { Py_INCREF(v); return v; }
+            }
+            return nullptr;
+        };
+        PyObject* layer_obj = PyDict_GetItemString(d, "layer_obj");
+        if (!layer_obj) layer_obj = PyDict_GetItemString(d, "layer");
         s.fast2 = opt_ref("fast2");
+        if (s.is_linear) {
+            s.dn_ss = opt_ref_any({"dn_ss", "fast2_ss", "_fast2_ss"});
+            if (!s.dn_ss && layer_obj) {
+                s.dn_ss = get_opt_attr_ref(layer_obj, G.s__fast2_ss);
+                if (PyErr_Occurred()) { runner_clear(self); return -1; }
+            }
+        }
         s.pre_attn = opt_ref("pre_attn");
+        if (!s.is_linear) {
+            s.pre_att_ss = opt_ref_any({"pre_att_ss", "pre_attn_ss", "fast2_pre_ss", "_fast2_pre_ss"});
+            if (!s.pre_att_ss && layer_obj) {
+                s.pre_att_ss = get_opt_attr_ref(layer_obj, G.s__fast2_pre_ss);
+                if (PyErr_Occurred()) { runner_clear(self); return -1; }
+            }
+        }
         s.pool_block = opt_ref("pool_block");
         s.post_attn = opt_ref("post_attn");
         s.ple_embed_kv = opt_ref("ple_embed_kv");
         s.ple_tail = opt_ref("ple_tail");
+        s.ple_tail_noinj = opt_ref_any({"ple_tail_noinj", "_ple_tail_noinj"});
         s.ple_module = opt_ref("ple_module");
         s.cb_dn_inj = opt_ref("cb_dn_inj");
         s.cb_dn_noinj = opt_ref("cb_dn_noinj");
@@ -1736,8 +1819,20 @@ static bool run_s1_layer(
             PyRef clist(PyObject_GetAttr(c, G.s_cache));
             if (!clist || !list_n(clist.p, 4, "ArraysCache.cache")) return false;
             PyObject* c2 = PyList_GET_ITEM(clist.p, 2);
-            PyObject* pt_args[5] = {h.p, px.p, pinj.p, ple_kv[li].p, c2};
-            PyRef pt_out(PyObject_Vectorcall(sl.ple_tail, pt_args, 5, nullptr));
+            PyRef pt_out;
+            if (!pinj || !px) {
+                // v16 defensive guard: h ALREADY contains post-inject hout!
+                if (sl.ple_tail_noinj) {
+                    PyObject* pt_args[3] = {h.p, ple_kv[li].p, c2};
+                    pt_out.reset(PyObject_Vectorcall(sl.ple_tail_noinj, pt_args, 3, nullptr));
+                } else {
+                    PyObject* pt_args[5] = {h.p, self->zx, self->zi, ple_kv[li].p, c2};
+                    pt_out.reset(PyObject_Vectorcall(sl.ple_tail, pt_args, 5, nullptr));
+                }
+            } else {
+                PyObject* pt_args[5] = {h.p, px.p, pinj.p, ple_kv[li].p, c2};
+                pt_out.reset(PyObject_Vectorcall(sl.ple_tail, pt_args, 5, nullptr));
+            }
             if (!pt_out || !tuple_n(pt_out.p, 2, "ple_tail")) return false;
             h = PyRef::borrow(PyTuple_GET_ITEM(pt_out.p, 0));
             list_replace_item(clist.p, 2, PyTuple_GET_ITEM(pt_out.p, 1));
@@ -1745,9 +1840,11 @@ static bool run_s1_layer(
             px = PyRef::borrow(self->zx);
             pinj = PyRef::borrow(self->zi);
         } else {
-            PyObject* ij_args[3] = {h.p, px.p, pinj.p};
-            h.reset(PyObject_Vectorcall(self->l_inject, ij_args, 3, nullptr));
-            if (!h) return false;
+            if (px && pinj && !(px.p == self->zx && pinj.p == self->zi)) {
+                PyObject* ij_args[3] = {h.p, px.p, pinj.p};
+                h.reset(PyObject_Vectorcall(self->l_inject, ij_args, 3, nullptr));
+                if (!h) return false;
+            }
             px = PyRef::borrow(self->zx);
             pinj = PyRef::borrow(self->zi);
             PyObject* pm_args[3] = {h.p, ids, c};
@@ -1761,16 +1858,32 @@ static bool run_s1_layer(
     if (sl.is_linear) {
         PyRef clist(PyObject_GetAttr(c, G.s_cache));
         if (!clist || !list_n(clist.p, 2, "ArraysCache.cache")) return false;
-        PyObject* f_args[5] = {
-            h.p, px.p, pinj.p,
-            PyList_GET_ITEM(clist.p, 0),
-            PyList_GET_ITEM(clist.p, 1),
-        };
-        PyRef out(PyObject_Vectorcall(sl.fast2, f_args, 5, nullptr));
+        PyRef out;
+        if (!pinj && px && sl.dn_ss) {
+            PyObject* f_args[4] = {
+                h.p, px.p,
+                PyList_GET_ITEM(clist.p, 0),
+                PyList_GET_ITEM(clist.p, 1),
+            };
+            out.reset(PyObject_Vectorcall(sl.dn_ss, f_args, 4, nullptr));
+        } else {
+            if (!pinj || !px) {
+                px = PyRef::borrow(self->zx);
+                pinj = PyRef::borrow(self->zi);
+            }
+            PyObject* f_args[5] = {
+                h.p, px.p, pinj.p,
+                PyList_GET_ITEM(clist.p, 0),
+                PyList_GET_ITEM(clist.p, 1),
+            };
+            out.reset(PyObject_Vectorcall(sl.fast2, f_args, 5, nullptr));
+        }
         if (!out || !tuple_n(out.p, 5, "fast2")) return false;
         h = PyRef::borrow(PyTuple_GET_ITEM(out.p, 0));
-        px = PyRef::borrow(PyTuple_GET_ITEM(out.p, 1));
-        pinj = PyRef::borrow(PyTuple_GET_ITEM(out.p, 2));
+        PyObject* r1 = PyTuple_GET_ITEM(out.p, 1);
+        PyObject* r2 = PyTuple_GET_ITEM(out.p, 2);
+        px = (r1 == Py_None) ? PyRef() : PyRef::borrow(r1);
+        pinj = (r2 == Py_None) ? PyRef() : PyRef::borrow(r2);
         list_replace_item(clist.p, 0, PyTuple_GET_ITEM(out.p, 3));
         list_replace_item(clist.p, 1, PyTuple_GET_ITEM(out.p, 4));
         return true;
@@ -1783,8 +1896,18 @@ static bool run_s1_layer(
         return false;
     }
 
-    PyObject* pa_args[4] = {h.p, px.p, pinj.p, off_arr};
-    PyRef pa_out(PyObject_Vectorcall(sl.pre_attn, pa_args, 4, nullptr));
+    PyRef pa_out;
+    if (!pinj && px && sl.pre_att_ss) {
+        PyObject* pa_args[3] = {h.p, px.p, off_arr};
+        pa_out.reset(PyObject_Vectorcall(sl.pre_att_ss, pa_args, 3, nullptr));
+    } else {
+        if (!pinj || !px) {
+            px = PyRef::borrow(self->zx);
+            pinj = PyRef::borrow(self->zi);
+        }
+        PyObject* pa_args[4] = {h.p, px.p, pinj.p, off_arr};
+        pa_out.reset(PyObject_Vectorcall(sl.pre_attn, pa_args, 4, nullptr));
+    }
     if (!pa_out || !tuple_n(pa_out.p, 8, "pre_attn")) return false;
     h = PyRef::borrow(PyTuple_GET_ITEM(pa_out.p, 0));
     PyObject* inject = PyTuple_GET_ITEM(pa_out.p, 1);
@@ -2037,13 +2160,15 @@ static bool run_s1_layer(
     PyRef po_out(PyObject_Vectorcall(sl.post_attn, po_args, 3, nullptr));
     if (!po_out || !tuple_n(po_out.p, 3, "post_attn")) return false;
     h = PyRef::borrow(PyTuple_GET_ITEM(po_out.p, 0));
-    px = PyRef::borrow(PyTuple_GET_ITEM(po_out.p, 1));
-    pinj = PyRef::borrow(PyTuple_GET_ITEM(po_out.p, 2));
+    PyObject* r1 = PyTuple_GET_ITEM(po_out.p, 1);
+    PyObject* r2 = PyTuple_GET_ITEM(po_out.p, 2);
+    px = (r1 == Py_None) ? PyRef() : PyRef::borrow(r1);
+    pinj = (r2 == Py_None) ? PyRef() : PyRef::borrow(r2);
     return true;
 }
 
 static inline bool flush_delayed_hc(DecodeRunnerObj* self, PyRef& h, PyRef& px, PyRef& pinj, bool reset_to_zeros) {
-    if (px) {
+    if (px && pinj && !(px.p == self->zx && pinj.p == self->zi)) {
         PyObject* ij_args[3] = {h.p, px.p, pinj.p};
         h.reset(PyObject_Vectorcall(self->l_inject, ij_args, 3, nullptr));
         if (!h) return false;
@@ -2085,19 +2210,20 @@ static bool run_verify_layer(
             cs_hold = PyRef::borrow(cs);
             ss_hold = PyRef::borrow(ss);
         }
+        const bool has_inj = (px && pinj);
         PyObject* fn = nullptr;
         if (cap_dict) {
-            if (use_all) fn = px ? sl.cb_dn_inj_all : sl.cb_dn_noinj_all;
-            else fn = px ? sl.cb_dn_inj_cap : sl.cb_dn_noinj_cap;
+            if (use_all) fn = has_inj ? sl.cb_dn_inj_all : sl.cb_dn_noinj_all;
+            else fn = has_inj ? sl.cb_dn_inj_cap : sl.cb_dn_noinj_cap;
         } else {
-            fn = px ? sl.cb_dn_inj : sl.cb_dn_noinj;
+            fn = has_inj ? sl.cb_dn_inj : sl.cb_dn_noinj;
         }
         if (!fn) {
             PyErr_Format(PyExc_RuntimeError, "slot %d lacks cb_dn callable for verify_forward", li);
             return false;
         }
         PyRef out;
-        if (px) {
+        if (has_inj) {
             PyObject* f_args[5] = {h.p, px.p, pinj.p, cs, ss};
             out.reset(PyObject_Vectorcall(fn, f_args, 5, nullptr));
         } else {
@@ -2108,8 +2234,12 @@ static bool run_verify_layer(
         Py_ssize_t want_n = cap_dict ? (use_all ? 7 : 11) : 5;
         if (!tuple_n(out.p, want_n, "cb_dn")) return false;
         h = PyRef::borrow(PyTuple_GET_ITEM(out.p, 0));
-        px = PyRef::borrow(PyTuple_GET_ITEM(out.p, 1));
-        pinj = PyRef::borrow(PyTuple_GET_ITEM(out.p, 2));
+        {
+            PyObject* r1 = PyTuple_GET_ITEM(out.p, 1);
+            PyObject* r2 = PyTuple_GET_ITEM(out.p, 2);
+            px = (r1 == Py_None) ? PyRef() : PyRef::borrow(r1);
+            pinj = (r2 == Py_None) ? PyRef() : PyRef::borrow(r2);
+        }
         list_replace_item(clist.p, 0, PyTuple_GET_ITEM(out.p, 3));
         list_replace_item(clist.p, 1, PyTuple_GET_ITEM(out.p, 4));
         if (cap_dict) {
@@ -2141,14 +2271,19 @@ static bool run_verify_layer(
         PyErr_Format(PyExc_RuntimeError, "slot %d lacks cb_att_step callable for verify_forward", li);
         return false;
     }
-    PyObject* px_arg = px ? px.p : Py_None;
-    PyObject* pinj_arg = pinj ? pinj.p : Py_None;
+    const bool has_inj = (px && pinj);
+    PyObject* px_arg = has_inj ? px.p : Py_None;
+    PyObject* pinj_arg = has_inj ? pinj.p : Py_None;
     PyObject* a_args[6] = {h.p, px_arg, pinj_arg, off_arr, c, S_py};
     PyRef a_out(PyObject_Vectorcall(sl.cb_att_step, a_args, 6, nullptr));
     if (!a_out || !tuple_n(a_out.p, 3, "cb_att_step")) return false;
     h = PyRef::borrow(PyTuple_GET_ITEM(a_out.p, 0));
-    px = PyRef::borrow(PyTuple_GET_ITEM(a_out.p, 1));
-    pinj = PyRef::borrow(PyTuple_GET_ITEM(a_out.p, 2));
+    {
+        PyObject* r1 = PyTuple_GET_ITEM(a_out.p, 1);
+        PyObject* r2 = PyTuple_GET_ITEM(a_out.p, 2);
+        px = (r1 == Py_None) ? PyRef() : PyRef::borrow(r1);
+        pinj = (r2 == Py_None) ? PyRef() : PyRef::borrow(r2);
+    }
     return true;
 }
 
@@ -2242,8 +2377,10 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
     std::vector<PyRef> ple_kv(static_cast<size_t>(self->n_layers));
     std::vector<PyRef> ple_nc3(static_cast<size_t>(self->n_layers));
     if (capture_none && self->n_ple > 0) {
+        const int ple_limit = loop_spec ? core_start : self->n_layers;
         for (int pi = 0; pi < self->n_ple; ++pi) {
             int li = self->ple_layers[pi];
+            if (li >= ple_limit) continue;
             const auto& sl = self->slots[li];
             PyObject* c = PyList_GET_ITEM(cache, li);
             PyRef clist(PyObject_GetAttr(c, G.s_cache));
@@ -2442,13 +2579,47 @@ static PyObject* runner_forward(DecodeRunnerObj* self, PyObject* const* args, Py
     }
 
     if (capture_hidden && self->hc_mixer) {
-        PyObject* ij_args[3] = {h.p, px.p, pinj.p};
-        PyRef hm(PyObject_Vectorcall(self->l_inject, ij_args, 3, nullptr));
-        if (!hm) return nullptr;
-        PyObject* mx_args[1] = {hm.p};
-        PyRef out(PyObject_Vectorcall(self->hc_mixer, mx_args, 1, nullptr));
+        PyRef hm;
+        if (px && pinj && !(px.p == self->zx && pinj.p == self->zi)) {
+            PyObject* ij_args[3] = {h.p, px.p, pinj.p};
+            hm.reset(PyObject_Vectorcall(self->l_inject, ij_args, 3, nullptr));
+            if (!hm) return nullptr;
+        } else {
+            hm = PyRef::borrow(h.p);
+        }
+        PyRef out;
+        if (!pinj && px && self->final_s1_ss) {
+            PyObject* fin_args[2] = {h.p, px.p};
+            out.reset(PyObject_Vectorcall(self->final_s1_ss, fin_args, 2, nullptr));
+        } else if (!pinj && self->final_s1_noinj) {
+            PyObject* fin_args[1] = {h.p};
+            out.reset(PyObject_Vectorcall(self->final_s1_noinj, fin_args, 1, nullptr));
+        } else {
+            PyObject* mx_args[1] = {hm.p};
+            out.reset(PyObject_Vectorcall(self->hc_mixer, mx_args, 1, nullptr));
+        }
         if (!out) return nullptr;
         return PyTuple_Pack(2, out.p, hm.p);
+    }
+    if (!pinj) {
+        if (px && self->final_s1_ss) {
+            PyObject* fin_args[2] = {h.p, px.p};
+            return PyObject_Vectorcall(self->final_s1_ss, fin_args, 2, nullptr);
+        }
+        if (self->final_s1_noinj) {
+            PyObject* fin_args[1] = {h.p};
+            return PyObject_Vectorcall(self->final_s1_noinj, fin_args, 1, nullptr);
+        }
+        if (self->hc_mixer) {
+            PyObject* mx_args[1] = {h.p};
+            return PyObject_Vectorcall(self->hc_mixer, mx_args, 1, nullptr);
+        }
+        PyObject* fin_args[3] = {h.p, self->zx, self->zi};
+        return PyObject_Vectorcall(self->final_fast, fin_args, 3, nullptr);
+    }
+    if (!px) {
+        px = PyRef::borrow(self->zx);
+        pinj = PyRef::borrow(self->zi);
     }
     PyObject* fin_args[3] = {h.p, px.p, pinj.p};
     return PyObject_Vectorcall(self->final_fast, fin_args, 3, nullptr);
@@ -2669,7 +2840,7 @@ static PyObject* runner_verify_forward(DecodeRunnerObj* self, PyObject* const* a
         }
     }
 
-    if (px) {
+    if (px && pinj) {
         PyObject* ij_args[3] = {h.p, px.p, pinj.p};
         h.reset(PyObject_Vectorcall(self->l_inject, ij_args, 3, nullptr));
         if (!h) return nullptr;
@@ -3019,11 +3190,14 @@ struct BatchLayerSlot {
     PyObject* ple_tail_noinj;
     PyObject* dn_inj;
     PyObject* dn_noinj;
+    PyObject* dn_ss;
     PyObject* pre_att;
     PyObject* pre_noinj;
+    PyObject* pre_att_ss;
     PyObject* post_dense;
     PyObject* post_gated;
     PyObject* idx_step_fn;
+    PyObject* idx_step_nopool_fn;
     PyObject* idxr;
 };
 
@@ -3047,6 +3221,7 @@ struct BatchDecodeRunnerObj {
     PyObject* hc_mixer;
     PyObject* final_mb_inj;
     PyObject* final_mb_noinj;
+    PyObject* final_mb_ss;
     PyObject* mx_array;
     PyObject* mx_int32;
     PyObject* mx_float16;
@@ -3071,16 +3246,16 @@ static int mb_runner_traverse(BatchDecodeRunnerObj* self, visitproc visit, void*
             Py_VISIT(s.py_R); Py_VISIT(s.py_block_topk); Py_VISIT(s.py_token_budget);
             Py_VISIT(s.layer_obj); Py_VISIT(s.ple_module);
             Py_VISIT(s.ple_embed_kv); Py_VISIT(s.ple_tail_inj); Py_VISIT(s.ple_tail_noinj);
-            Py_VISIT(s.dn_inj); Py_VISIT(s.dn_noinj);
-            Py_VISIT(s.pre_att); Py_VISIT(s.pre_noinj);
+            Py_VISIT(s.dn_inj); Py_VISIT(s.dn_noinj); Py_VISIT(s.dn_ss);
+            Py_VISIT(s.pre_att); Py_VISIT(s.pre_noinj); Py_VISIT(s.pre_att_ss);
             Py_VISIT(s.post_dense); Py_VISIT(s.post_gated);
-            Py_VISIT(s.idx_step_fn); Py_VISIT(s.idxr);
+            Py_VISIT(s.idx_step_fn); Py_VISIT(s.idx_step_nopool_fn); Py_VISIT(s.idxr);
         }
     }
     Py_VISIT(self->embed_tokens); Py_VISIT(self->reshape_fn);
     Py_VISIT(self->tile_fn); Py_VISIT(self->tile_reps);
     Py_VISIT(self->l_inject); Py_VISIT(self->hc_mixer);
-    Py_VISIT(self->final_mb_inj); Py_VISIT(self->final_mb_noinj);
+    Py_VISIT(self->final_mb_inj); Py_VISIT(self->final_mb_noinj); Py_VISIT(self->final_mb_ss);
     Py_VISIT(self->mx_array); Py_VISIT(self->mx_int32); Py_VISIT(self->mx_float16);
     Py_VISIT(self->arrays_cache_type); Py_VISIT(self->cache_list_type);
     Py_VISIT(self->batch_kv_type); Py_VISIT(self->batch_q8_kv_type);
@@ -3103,10 +3278,10 @@ static int mb_runner_clear(BatchDecodeRunnerObj* self) {
             Py_XDECREF(s.py_R); Py_XDECREF(s.py_block_topk); Py_XDECREF(s.py_token_budget);
             Py_XDECREF(s.layer_obj); Py_XDECREF(s.ple_module);
             Py_XDECREF(s.ple_embed_kv); Py_XDECREF(s.ple_tail_inj); Py_XDECREF(s.ple_tail_noinj);
-            Py_XDECREF(s.dn_inj); Py_XDECREF(s.dn_noinj);
-            Py_XDECREF(s.pre_att); Py_XDECREF(s.pre_noinj);
+            Py_XDECREF(s.dn_inj); Py_XDECREF(s.dn_noinj); Py_XDECREF(s.dn_ss);
+            Py_XDECREF(s.pre_att); Py_XDECREF(s.pre_noinj); Py_XDECREF(s.pre_att_ss);
             Py_XDECREF(s.post_dense); Py_XDECREF(s.post_gated);
-            Py_XDECREF(s.idx_step_fn); Py_XDECREF(s.idxr);
+            Py_XDECREF(s.idx_step_fn); Py_XDECREF(s.idx_step_nopool_fn); Py_XDECREF(s.idxr);
         }
         std::free(old_slots);
     } else {
@@ -3120,7 +3295,7 @@ static int mb_runner_clear(BatchDecodeRunnerObj* self) {
     Py_CLEAR(self->embed_tokens); Py_CLEAR(self->reshape_fn);
     Py_CLEAR(self->tile_fn); Py_CLEAR(self->tile_reps);
     Py_CLEAR(self->l_inject); Py_CLEAR(self->hc_mixer);
-    Py_CLEAR(self->final_mb_inj); Py_CLEAR(self->final_mb_noinj);
+    Py_CLEAR(self->final_mb_inj); Py_CLEAR(self->final_mb_noinj); Py_CLEAR(self->final_mb_ss);
     Py_CLEAR(self->mx_array); Py_CLEAR(self->mx_int32); Py_CLEAR(self->mx_float16);
     Py_CLEAR(self->arrays_cache_type); Py_CLEAR(self->cache_list_type);
     Py_CLEAR(self->batch_kv_type); Py_CLEAR(self->batch_q8_kv_type);
@@ -3210,6 +3385,23 @@ static int mb_runner_init(BatchDecodeRunnerObj* self, PyObject* args, PyObject* 
     }
     self->final_mb_inj = get_opt("final_mb_inj");
     self->final_mb_noinj = get_opt("final_mb_noinj");
+    {
+        auto get_opt_any = [&](std::initializer_list<const char*> keys) -> PyObject* {
+            for (const char* k : keys) {
+                PyObject* v = PyDict_GetItemString(globals_dict, k);
+                if (v && v != Py_None) { Py_INCREF(v); return v; }
+            }
+            return nullptr;
+        };
+        self->final_mb_ss = get_opt_any({"final_mb_ss", "final_ss", "_mb_final_ss_fn", "mb_final_ss_fn"});
+        if (!self->final_mb_ss) {
+            PyObject* inner_obj = PyDict_GetItemString(globals_dict, "inner");
+            if (inner_obj) {
+                self->final_mb_ss = get_opt_attr_ref(inner_obj, G.s__mb_final_ss_fn);
+                if (PyErr_Occurred()) { mb_runner_clear(self); return -1; }
+            }
+        }
+    }
     if (!(self->mx_array = get_req("mx_array")) ||
         !(self->mx_int32 = get_req("mx_int32"))) {
         mb_runner_clear(self);
@@ -3270,6 +3462,13 @@ static int mb_runner_init(BatchDecodeRunnerObj* self, PyObject* args, PyObject* 
             Py_INCREF(v);
             return v;
         };
+        auto opt_ref_any = [&](std::initializer_list<const char*> keys) -> PyObject* {
+            for (const char* k : keys) {
+                PyObject* v = PyDict_GetItemString(d, k);
+                if (v && v != Py_None) { Py_INCREF(v); return v; }
+            }
+            return nullptr;
+        };
         s.layer_obj = opt_ref("layer_obj");
         s.ple_module = opt_ref("ple_module");
         s.ple_embed_kv = opt_ref("ple_embed_kv");
@@ -3277,21 +3476,42 @@ static int mb_runner_init(BatchDecodeRunnerObj* self, PyObject* args, PyObject* 
         s.ple_tail_noinj = opt_ref("ple_tail_noinj");
         s.dn_inj = opt_ref("dn_inj");
         s.dn_noinj = opt_ref("dn_noinj");
+        if (s.is_linear) {
+            s.dn_ss = opt_ref_any({"dn_ss", "_mb_dn_ss_fn", "mb_dn_ss_fn"});
+            if (!s.dn_ss && s.layer_obj) {
+                s.dn_ss = get_opt_attr_ref(s.layer_obj, G.s__mb_dn_ss_fn);
+                if (PyErr_Occurred()) { mb_runner_clear(self); return -1; }
+            }
+        }
         s.pre_att = opt_ref("pre_att");
         s.pre_noinj = opt_ref("pre_noinj");
+        if (!s.is_linear) {
+            s.pre_att_ss = opt_ref_any({"pre_att_ss", "pre_attn_ss", "_mb_att_pre_ss_fn", "mb_att_pre_ss_fn"});
+            if (!s.pre_att_ss && s.layer_obj) {
+                s.pre_att_ss = get_opt_attr_ref(s.layer_obj, G.s__mb_att_pre_ss_fn);
+                if (PyErr_Occurred()) { mb_runner_clear(self); return -1; }
+            }
+        }
         s.post_dense = opt_ref("post_dense");
         s.post_gated = opt_ref("post_gated");
         s.idx_step_fn = opt_ref("idx_step_fn");
+        if (!s.is_linear) {
+            s.idx_step_nopool_fn = opt_ref_any({"idx_step_nopool_fn", "_mb_idx_step_nopool_fn", "mb_idx_step_nopool_fn"});
+            if (!s.idx_step_nopool_fn && s.layer_obj) {
+                s.idx_step_nopool_fn = get_opt_attr_ref(s.layer_obj, G.s__mb_idx_step_nopool_fn);
+                if (PyErr_Occurred()) { mb_runner_clear(self); return -1; }
+            }
+        }
         s.idxr = opt_ref("idxr");
         if (PyErr_Occurred()) { mb_runner_clear(self); return -1; }
         if (s.has_ple && s.ple_embed_kv) {
             self->ple_layers[self->n_ple++] = i;
         }
         if ((s.is_linear ? (!s.dn_inj || !s.dn_noinj)
-                         : (!s.pre_att || !s.pre_noinj || !s.post_dense || !s.post_gated || !s.idxr || !s.layer_obj || s.R < 1)) ||
+                         : (!s.pre_att || !s.pre_noinj || !s.post_dense || !s.post_gated || !s.idxr || !s.layer_obj || s.R != 4)) ||
             (s.has_ple && !s.ple_module) ||
             (s.ple_embed_kv && (!s.ple_tail_inj || !s.ple_tail_noinj))) {
-            PyErr_Format(PyExc_ValueError, "slot %d lacks a required callable or has R < 1", i);
+            PyErr_Format(PyExc_ValueError, "slot %d lacks a required callable or has R != 4", i);
             mb_runner_clear(self);
             return -1;
         }
@@ -3609,10 +3829,14 @@ struct BatchStepCtx {
 };
 
 static inline bool mb_flush_delayed_hc(BatchDecodeRunnerObj* self, PyRef& h, PyRef& px, PyRef& pinj) {
-    if (px) {
+    if (px && pinj) {
         PyObject* ij_args[3] = {h.p, px.p, pinj.p};
         h.reset(PyObject_Vectorcall(self->l_inject, ij_args, 3, nullptr));
         if (!h) return false;
+        px.reset();
+        pinj.reset();
+    } else {
+        // v16 fused ss_part mode (px && !pinj): h ALREADY contains post-inject hout (zero extra dispatch!).
         px.reset();
         pinj.reset();
     }
@@ -3633,12 +3857,15 @@ static bool run_mb_layer(
             if (!clist || !list_n(clist.p, 4, "ArraysCache.cache (PLE)")) return false;
             PyObject* c2 = PyList_GET_ITEM(clist.p, 2);
             PyRef pt_out;
-            if (px) {
+            if (px && pinj) {
                 PyObject* pt_args[5] = {h.p, px.p, pinj.p, ple_kv[li].p, c2};
                 pt_out.reset(PyObject_Vectorcall(sl.ple_tail_inj, pt_args, 5, nullptr));
                 px.reset();
                 pinj.reset();
             } else {
+                // v16 defensive guard: if px && !pinj, h is ALREADY post-inject hout!
+                px.reset();
+                pinj.reset();
                 PyObject* pt_args[3] = {h.p, ple_kv[li].p, c2};
                 pt_out.reset(PyObject_Vectorcall(sl.ple_tail_noinj, pt_args, 3, nullptr));
             }
@@ -3676,26 +3903,34 @@ static bool run_mb_layer(
         PyObject* cs = PyList_GET_ITEM(clist, 0);
         PyObject* ss = PyList_GET_ITEM(clist, 1);
         PyRef out;
-        if (px) {
+        if (px && pinj) {
             PyObject* f_args[5] = {h.p, px.p, pinj.p, cs, ss};
             out.reset(PyObject_Vectorcall(sl.dn_inj, f_args, 5, nullptr));
+        } else if (px && !pinj && sl.dn_ss) {
+            PyObject* f_args[4] = {h.p, px.p, cs, ss};
+            out.reset(PyObject_Vectorcall(sl.dn_ss, f_args, 4, nullptr));
         } else {
             PyObject* f_args[3] = {h.p, cs, ss};
             out.reset(PyObject_Vectorcall(sl.dn_noinj, f_args, 3, nullptr));
         }
         if (!out || !tuple_n(out.p, 5, "mb_dn")) return false;
         h = PyRef::borrow(PyTuple_GET_ITEM(out.p, 0));
-        px = PyRef::borrow(PyTuple_GET_ITEM(out.p, 1));
-        pinj = PyRef::borrow(PyTuple_GET_ITEM(out.p, 2));
+        PyObject* r1 = PyTuple_GET_ITEM(out.p, 1);
+        PyObject* r2 = PyTuple_GET_ITEM(out.p, 2);
+        px = (r1 == Py_None) ? PyRef() : PyRef::borrow(r1);
+        pinj = (r2 == Py_None) ? PyRef() : PyRef::borrow(r2);
         list_replace_item(clist, 0, PyTuple_GET_ITEM(out.p, 3));
         list_replace_item(clist, 1, PyTuple_GET_ITEM(out.p, 4));
         return true;
     }
 
     PyRef pa_out;
-    if (px) {
+    if (px && pinj) {
         PyObject* pa_args[4] = {h.p, px.p, pinj.p, ctx.off_b};
         pa_out.reset(PyObject_Vectorcall(sl.pre_att, pa_args, 4, nullptr));
+    } else if (px && !pinj && sl.pre_att_ss) {
+        PyObject* pa_args[3] = {h.p, px.p, ctx.off_b};
+        pa_out.reset(PyObject_Vectorcall(sl.pre_att_ss, pa_args, 3, nullptr));
     } else {
         PyObject* pa_args[2] = {h.p, ctx.off_b};
         pa_out.reset(PyObject_Vectorcall(sl.pre_noinj, pa_args, 2, nullptr));
@@ -3721,8 +3956,10 @@ static bool run_mb_layer(
         PyRef pg_out(PyObject_Vectorcall(self->att_paged, pg_args, 13, nullptr));
         if (!pg_out || !tuple_n(pg_out.p, 3, "att_paged")) return false;
         h = PyRef::borrow(PyTuple_GET_ITEM(pg_out.p, 0));
-        px = PyRef::borrow(PyTuple_GET_ITEM(pg_out.p, 1));
-        pinj = PyRef::borrow(PyTuple_GET_ITEM(pg_out.p, 2));
+        PyObject* r1 = PyTuple_GET_ITEM(pg_out.p, 1);
+        PyObject* r2 = PyTuple_GET_ITEM(pg_out.p, 2);
+        px = (r1 == Py_None) ? PyRef() : PyRef::borrow(r1);
+        pinj = (r2 == Py_None) ? PyRef() : PyRef::borrow(r2);
         return true;
     }
 
@@ -3758,7 +3995,7 @@ static bool run_mb_layer(
     bool use_tail = false;
     PyRef tail_ref;
     Py_ssize_t kv_idx = 0;
-    if (is_compact_mb && kv_keys != Py_None) {
+    if (sl.R == 4 && is_compact_mb && kv_keys != Py_None) {
         PyRef idx_obj_ref;
         PyObject* idx_obj = kvd ? PyDict_GetItem(kvd, G.s__idx) : nullptr;
         if (!idx_obj) {
@@ -3820,12 +4057,25 @@ static bool run_mb_layer(
         if (PyObject_SetItem(tail->kv_k, sl1, k) < 0) return false;
         if (PyObject_SetItem(tail->kv_v, sl1, v) < 0) return false;
 
+        int32_t new_tnb[MB_MAX_B];
+        int32_t nb_c[MB_MAX_B];
+        bool any_pool = false;
+        for (int bi = 0; bi < ctx.B; ++bi) {
+            bool do_pool = (((static_cast<int64_t>(ctx.off_c[bi]) + 1) % sl.R) == 0);
+            if (do_pool) any_pool = true;
+            new_tnb[bi] = tail->tail_nb[bi] + (do_pool ? 1 : 0);
+            nb_c[bi] = tail->base_nb[bi] + new_tnb[bi];
+        }
+
         PyRef tnb_prev_arr;
         if (!ctx.tnb_cache.get_or_make(tail->tail_nb, ctx.B, false, self->mx_array, self->mx_int32, tnb_prev_arr)) {
             return false;
         }
         PyRef is_out;
-        if (sl.idx_step_fn) {
+        if (!any_pool && sl.idx_step_nopool_fn) {
+            PyObject* is_args[5] = {raw_k, tail->raw_ring, tail->idx_v, ctx.off_b, tnb_prev_arr.p};
+            is_out.reset(PyObject_Vectorcall(sl.idx_step_nopool_fn, is_args, 5, nullptr));
+        } else if (sl.idx_step_fn) {
             PyObject* is_args[5] = {raw_k, tail->raw_ring, tail->idx_v, ctx.off_b, tnb_prev_arr.p};
             is_out.reset(PyObject_Vectorcall(sl.idx_step_fn, is_args, 5, nullptr));
         } else {
@@ -3838,13 +4088,6 @@ static bool run_mb_layer(
         Py_ssize_t new_idx = tail->base_idx + new_len;
         PyObject* new_idx_py = ctx.get_idx_py(new_idx);
         if (!new_idx_py) return false;
-
-        int32_t new_tnb[MB_MAX_B];
-        int32_t nb_c[MB_MAX_B];
-        for (int bi = 0; bi < ctx.B; ++bi) {
-            new_tnb[bi] = tail->tail_nb[bi] + ((((static_cast<int64_t>(ctx.off_c[bi]) + 1) % sl.R) == 0) ? 1 : 0);
-            nb_c[bi] = tail->base_nb[bi] + new_tnb[bi];
-        }
 
         if (kvd) {
             if (PyDict_SetItem(kvd, G.s__idx, new_idx_py) < 0) return false;
@@ -3915,8 +4158,10 @@ static bool run_mb_layer(
         PyRef po_out(PyObject_Vectorcall(sl.post_gated, po_args, 3, nullptr));
         if (!po_out || !tuple_n(po_out.p, 3, "mb_post_gated")) return false;
         h = PyRef::borrow(PyTuple_GET_ITEM(po_out.p, 0));
-        px = PyRef::borrow(PyTuple_GET_ITEM(po_out.p, 1));
-        pinj = PyRef::borrow(PyTuple_GET_ITEM(po_out.p, 2));
+        PyObject* r1 = PyTuple_GET_ITEM(po_out.p, 1);
+        PyObject* r2 = PyTuple_GET_ITEM(po_out.p, 2);
+        px = (r1 == Py_None) ? PyRef() : PyRef::borrow(r1);
+        pinj = (r2 == Py_None) ? PyRef() : PyRef::borrow(r2);
         return true;
     }
 
@@ -3939,8 +4184,10 @@ static bool run_mb_layer(
     PyRef nt_out(PyObject_Vectorcall(self->att_nontail, nt_args, 18, nullptr));
     if (!nt_out || !tuple_n(nt_out.p, 3, "att_nontail")) return false;
     h = PyRef::borrow(PyTuple_GET_ITEM(nt_out.p, 0));
-    px = PyRef::borrow(PyTuple_GET_ITEM(nt_out.p, 1));
-    pinj = PyRef::borrow(PyTuple_GET_ITEM(nt_out.p, 2));
+    PyObject* r1 = PyTuple_GET_ITEM(nt_out.p, 1);
+    PyObject* r2 = PyTuple_GET_ITEM(nt_out.p, 2);
+    px = (r1 == Py_None) ? PyRef() : PyRef::borrow(r1);
+    pinj = (r2 == Py_None) ? PyRef() : PyRef::borrow(r2);
     return true;
 }
 
@@ -4372,7 +4619,7 @@ static PyObject* mb_runner_forward(BatchDecodeRunnerObj* self, PyObject* const* 
     }
 
     // 5. Final delayed inject + hyper_connection_mixer + reshape (B, 1, -1)
-    if (px) {
+    if (px && pinj) {
         if (self->final_mb_inj) {
             PyObject* fin_args[3] = {h.p, px.p, pinj.p};
             return PyObject_Vectorcall(self->final_mb_inj, fin_args, 3, nullptr);
@@ -4380,6 +4627,9 @@ static PyObject* mb_runner_forward(BatchDecodeRunnerObj* self, PyObject* const* 
         PyObject* ij_args[3] = {h.p, px.p, pinj.p};
         h.reset(PyObject_Vectorcall(self->l_inject, ij_args, 3, nullptr));
         if (!h) return nullptr;
+    } else if (px && !pinj && self->final_mb_ss) {
+        PyObject* fin_args[2] = {h.p, px.p};
+        return PyObject_Vectorcall(self->final_mb_ss, fin_args, 2, nullptr);
     } else if (self->final_mb_noinj) {
         PyObject* fin_args[1] = {h.p};
         return PyObject_Vectorcall(self->final_mb_noinj, fin_args, 1, nullptr);
@@ -4413,14 +4663,17 @@ static PyTypeObject BatchDecodeRunnerType = {
 };
 
 // =========================================================================
-// 6. ARM64 NEON vuzpq_u8 Byte-Plane Bitshuffle + Apple Compression (LZFSE/LZ4)
-//    Zero-copy PEP 3118 KV-cache compression/decompression across GCD P-cores:
-//    - float16 buffers: NEON vuzpq_u8 splits [lo mantissa | hi exp+sign]; raw lo +
-//      Apple LZFSE hi-plane (~1.17-1.4x lossless, ~5.4 GB/s enc, ~23 GB/s dec).
-//    - non-fp16 buffers (e.g. fp32 DeltaNet states): chunked Apple LZ4.
+// 6. ARM64 NEON Byte-Plane Bitshuffle + Apple Compression (LZFSE/LZ4)
+//    Zero-copy PEP 3118 KV-cache & state compression/decompression across GCD P-cores:
+//    - flags == 1 (float16): NEON vuzpq_u8 splits [lo mantissa | hi exp+sign]; raw lo +
+//      Apple LZFSE hi-plane (~1.17-1.4x lossless, L2-aligned 256/512 KiB chunks).
+//    - flags == 2 (float32): NEON vld4q_u8 splits [b0 | b1 | b2 | b3]; raw b0..b2 +
+//      Apple LZFSE b3 (sign+exp) (~1.16-1.17x 0-bit lossless, ~5 GB/s enc, ~50 GB/s dec).
+//    - flags == 0 (legacy/generic): chunked Apple LZ4.
 // =========================================================================
 
-static inline void neon_shuffle_fp16(const uint8_t* src, uint8_t* dst_lo, uint8_t* dst_hi, size_t n_half) {
+static inline void neon_shuffle_fp16(const uint8_t* __restrict src, uint8_t* __restrict dst_lo,
+                                     uint8_t* __restrict dst_hi, size_t n_half) {
     size_t i = 0;
     for (; i + 16 <= n_half; i += 16) {
         uint8x16_t a = vld1q_u8(src + i * 2);
@@ -4435,7 +4688,8 @@ static inline void neon_shuffle_fp16(const uint8_t* src, uint8_t* dst_lo, uint8_
     }
 }
 
-static inline void neon_unshuffle_fp16(const uint8_t* src_lo, const uint8_t* src_hi, uint8_t* dst, size_t n_half) {
+static inline void neon_unshuffle_fp16(const uint8_t* __restrict src_lo, const uint8_t* __restrict src_hi,
+                                       uint8_t* __restrict dst, size_t n_half) {
     size_t i = 0;
     for (; i + 16 <= n_half; i += 16) {
         uint8x16_t lo = vld1q_u8(src_lo + i);
@@ -4450,34 +4704,137 @@ static inline void neon_unshuffle_fp16(const uint8_t* src_lo, const uint8_t* src
     }
 }
 
+static inline void neon_shuffle_fp32(
+    const uint8_t* __restrict src,
+    uint8_t* __restrict dst_b0, uint8_t* __restrict dst_b1,
+    uint8_t* __restrict dst_b2, uint8_t* __restrict dst_b3,
+    size_t n_f32
+) {
+    size_t i = 0;
+    for (; i + 16 <= n_f32; i += 16) {
+        uint8x16x4_t v = vld4q_u8(src + i * 4);
+        vst1q_u8(dst_b0 + i, v.val[0]);
+        vst1q_u8(dst_b1 + i, v.val[1]);
+        vst1q_u8(dst_b2 + i, v.val[2]);
+        vst1q_u8(dst_b3 + i, v.val[3]);
+    }
+    for (; i < n_f32; ++i) {
+        dst_b0[i] = src[i * 4 + 0];
+        dst_b1[i] = src[i * 4 + 1];
+        dst_b2[i] = src[i * 4 + 2];
+        dst_b3[i] = src[i * 4 + 3];
+    }
+}
+
+static inline void neon_unshuffle_fp32(
+    const uint8_t* __restrict src_b0, const uint8_t* __restrict src_b1,
+    const uint8_t* __restrict src_b2, const uint8_t* __restrict src_b3,
+    uint8_t* __restrict dst,
+    size_t n_f32
+) {
+    size_t i = 0;
+    for (; i + 16 <= n_f32; i += 16) {
+        uint8x16x4_t v;
+        v.val[0] = vld1q_u8(src_b0 + i);
+        v.val[1] = vld1q_u8(src_b1 + i);
+        v.val[2] = vld1q_u8(src_b2 + i);
+        v.val[3] = vld1q_u8(src_b3 + i);
+        vst4q_u8(dst + i * 4, v);
+    }
+    for (; i < n_f32; ++i) {
+        dst[i * 4 + 0] = src_b0[i];
+        dst[i * 4 + 1] = src_b1[i];
+        dst[i * 4 + 2] = src_b2[i];
+        dst[i * 4 + 3] = src_b3[i];
+    }
+}
+
 struct Q4KVHeader {
     uint32_t magic;       // 'Q4KV' = 0x564B3451
-    uint32_t flags;       // bit 0 = fp16 split-plane LZFSE, else LZ4
+    uint32_t flags;       // 0 = LZ4, 1 = FP16 2-plane LZFSE, 2 = FP32 4-plane b3-LZFSE
     uint64_t raw_bytes;
     uint32_t chunk_bytes;
     uint32_t n_chunks;
 };
 static constexpr uint32_t Q4KV_MAGIC = 0x564B3451u;
 static constexpr uint32_t Q4KV_RAW_FLAG = 0x80000000u;
+static constexpr uint32_t Q4KV_FLAG_LZ4 = 0u;
+static constexpr uint32_t Q4KV_FLAG_FP16_2PLANE_LZFSE = 1u;
+static constexpr uint32_t Q4KV_FLAG_FP32_4PLANE_LZFSE = 2u;
 
-static PyObject* py_neon_kv_compress(PyObject*, PyObject* const* args, Py_ssize_t nargs) {
-    if (nargs < 1 || nargs > 2) {
-        PyErr_SetString(PyExc_TypeError, "neon_kv_compress(buf, is_fp16=True)");
+static inline size_t q4kv_worker_count(size_t n_chunks) {
+    if (n_chunks <= 1) return n_chunks;
+    static const size_t max_w = []() -> size_t {
+        long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+        if (ncpu < 1) return 8;
+        if (ncpu > 32) return 32;
+        return static_cast<size_t>(ncpu);
+    }();
+    return std::min(n_chunks, max_w);
+}
+
+static PyObject* py_neon_kv_compress(PyObject*, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) {
+    Py_ssize_t nkw = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
+    if (nargs < 1 || nargs > 3 || nargs + nkw > 3) {
+        PyErr_SetString(PyExc_TypeError, "neon_kv_compress(buf, is_fp16=True, is_fp32=None)");
         return nullptr;
     }
-    int is_fp16 = (nargs >= 2) ? PyObject_IsTrue(args[1]) : 1;
+    PyObject* buf_obj = args[0];
+    PyObject* fp16_obj = (nargs >= 2) ? args[1] : nullptr;
+    PyObject* fp32_obj = (nargs >= 3) ? args[2] : nullptr;
+    for (Py_ssize_t k = 0; k < nkw; ++k) {
+        PyObject* kw = PyTuple_GET_ITEM(kwnames, k);
+        PyObject* val = args[nargs + k];
+        if (PyUnicode_CompareWithASCIIString(kw, "is_fp16") == 0) {
+            if (fp16_obj != nullptr) {
+                PyErr_SetString(PyExc_TypeError, "neon_kv_compress() got multiple values for argument 'is_fp16'");
+                return nullptr;
+            }
+            fp16_obj = val;
+        } else if (PyUnicode_CompareWithASCIIString(kw, "is_fp32") == 0) {
+            if (fp32_obj != nullptr) {
+                PyErr_SetString(PyExc_TypeError, "neon_kv_compress() got multiple values for argument 'is_fp32'");
+                return nullptr;
+            }
+            fp32_obj = val;
+        } else {
+            PyErr_Format(PyExc_TypeError, "neon_kv_compress() got an unexpected keyword argument '%U'", kw);
+            return nullptr;
+        }
+    }
+
+    int is_fp32_mode = -1;  // -1 = auto (None/omitted), 0 = False, 1 = True
+    if (fp32_obj != nullptr && fp32_obj != Py_None) {
+        int v = PyObject_IsTrue(fp32_obj);
+        if (v < 0) return nullptr;
+        is_fp32_mode = v ? 1 : 0;
+    }
+    int is_fp16 = (fp16_obj != nullptr) ? PyObject_IsTrue(fp16_obj) : (is_fp32_mode == 1 ? 0 : 1);
     if (is_fp16 < 0) return nullptr;
+    if (fp16_obj != nullptr && is_fp16 == 1 && is_fp32_mode == 1) {
+        PyErr_SetString(PyExc_ValueError, "neon_kv_compress: is_fp16=True and is_fp32=True are mutually exclusive");
+        return nullptr;
+    }
 
     PyBufferGuard guard;
-    if (guard.acquire(args[0], PyBUF_STRIDES | PyBUF_ND) < 0) return nullptr;
+    if (guard.acquire(buf_obj, PyBUF_STRIDES | PyBUF_ND | PyBUF_FORMAT) < 0) return nullptr;
     if (!PyBuffer_IsContiguous(&guard.view, 'C')) {
         PyErr_SetString(PyExc_ValueError, "neon_kv_compress requires a C-contiguous buffer");
         return nullptr;
     }
     const uint8_t* src = static_cast<const uint8_t*>(guard.view.buf);
     const size_t raw_bytes = static_cast<size_t>(guard.view.len);
-    const bool use_fp16 = (is_fp16 != 0) && (raw_bytes >= 65536) && ((raw_bytes & 1u) == 0);
-    const size_t chunk_bytes = 4u * 1024u * 1024u;
+    const bool use_fp16 = (is_fp16 != 0) && (raw_bytes >= 65536u) && ((raw_bytes & 1u) == 0u);
+    const bool auto_fp32 = (guard.view.itemsize == 4) ||
+                           (guard.view.format != nullptr &&
+                            (guard.view.format[0] == 'f' ||
+                             (guard.view.format[0] == '<' && guard.view.format[1] == 'f')));
+    const bool want_fp32 = (is_fp16 == 0) && ((is_fp32_mode == 1) || (is_fp32_mode < 0 && auto_fp32));
+    const bool use_fp32 = want_fp32 && (raw_bytes >= 65536u) && ((raw_bytes & 3u) == 0u);
+    const uint32_t codec_flags = use_fp16 ? Q4KV_FLAG_FP16_2PLANE_LZFSE
+                                          : (use_fp32 ? Q4KV_FLAG_FP32_4PLANE_LZFSE : Q4KV_FLAG_LZ4);
+    // Adaptive L2-aligned chunking (both 256 KiB and 512 KiB are multiples of 64 bytes).
+    const size_t chunk_bytes = (raw_bytes < (32u << 20)) ? (256u << 10) : (512u << 10);
     const size_t n_chunks = raw_bytes ? ((raw_bytes - 1u) / chunk_bytes + 1u) : 0u;
     if (n_chunks > UINT32_MAX) {
         PyErr_SetString(PyExc_OverflowError, "buffer too large for Q4KV format");
@@ -4499,34 +4856,71 @@ static PyObject* py_neon_kv_compress(PyObject*, PyObject* const* args, Py_ssize_
         auto* pl = payloads.data();
         auto* ms = meta_sz.data();
         auto* p_err = &err_flag;
+        const size_t max_chunk_len = std::min(chunk_bytes, raw_bytes);
+        const compression_algorithm alg = (codec_flags == Q4KV_FLAG_LZ4) ? COMPRESSION_LZ4 : COMPRESSION_LZFSE;
+        const size_t scratch_sz = compression_encode_scratch_buffer_size(alg);
+        const size_t plane_sz = (codec_flags == Q4KV_FLAG_FP16_2PLANE_LZFSE)
+                                    ? (max_chunk_len / 2u)
+                                    : ((codec_flags == Q4KV_FLAG_FP32_4PLANE_LZFSE) ? (max_chunk_len / 4u) : 0u);
+        std::atomic<size_t> next_chunk(0);
+        auto* p_next = &next_chunk;
+        const size_t n_workers = q4kv_worker_count(n_chunks);
         dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
-        dispatch_apply(n_chunks, q, ^(size_t c) {
+        dispatch_apply(n_workers, q, ^(size_t /*w*/) {
             try {
-                size_t off = c * chunk_bytes;
-                size_t len = (off + chunk_bytes <= raw_bytes) ? chunk_bytes : (raw_bytes - off);
-                if (use_fp16) {
-                    size_t hlen = len / 2;
-                    std::vector<uint8_t> lo(hlen), hi(hlen), hi_c(hlen + 65536);
-                    neon_shuffle_fp16(src + off, lo.data(), hi.data(), hlen);
-                    size_t csz = compression_encode_buffer(hi_c.data(), hi_c.size(), hi.data(), hlen, nullptr, COMPRESSION_LZFSE);
-                    if (csz > 0 && csz < hlen) {
-                        pl[c].resize(hlen + csz);
-                        std::memcpy(pl[c].data(), lo.data(), hlen);
-                        std::memcpy(pl[c].data() + hlen, hi_c.data(), csz);
-                        ms[c] = static_cast<uint32_t>(hlen + csz);
+                std::vector<uint8_t> scratch(scratch_sz);
+                std::vector<uint8_t> plane_buf(plane_sz);
+                void* scratch_ptr = scratch.empty() ? nullptr : static_cast<void*>(scratch.data());
+                for (;;) {
+                    if (p_err->load(std::memory_order_relaxed) != 0) break;
+                    size_t c = p_next->fetch_add(1, std::memory_order_relaxed);
+                    if (c >= n_chunks) break;
+                    size_t off = c * chunk_bytes;
+                    size_t len = (off + chunk_bytes <= raw_bytes) ? chunk_bytes : (raw_bytes - off);
+                    if (codec_flags == Q4KV_FLAG_FP16_2PLANE_LZFSE) {
+                        size_t hlen = len / 2u;
+                        pl[c].resize(len);
+                        neon_shuffle_fp16(src + off, pl[c].data(), plane_buf.data(), hlen);
+                        size_t csz = compression_encode_buffer(
+                            pl[c].data() + hlen, hlen, plane_buf.data(), hlen, scratch_ptr, COMPRESSION_LZFSE);
+                        if (csz > 0 && csz < hlen) {
+                            pl[c].resize(hlen + csz);
+                            ms[c] = static_cast<uint32_t>(hlen + csz);
+                        } else {
+                            std::memcpy(pl[c].data(), src + off, len);
+                            ms[c] = Q4KV_RAW_FLAG | static_cast<uint32_t>(len);
+                        }
+                    } else if (codec_flags == Q4KV_FLAG_FP32_4PLANE_LZFSE) {
+                        size_t qlen = len / 4u;
+                        size_t raw3 = qlen * 3u;
+                        pl[c].resize(len);
+                        neon_shuffle_fp32(
+                            src + off,
+                            pl[c].data(),
+                            pl[c].data() + qlen,
+                            pl[c].data() + 2u * qlen,
+                            plane_buf.data(),
+                            qlen);
+                        size_t csz = compression_encode_buffer(
+                            pl[c].data() + raw3, qlen, plane_buf.data(), qlen, scratch_ptr, COMPRESSION_LZFSE);
+                        if (csz > 0 && csz < qlen) {
+                            pl[c].resize(raw3 + csz);
+                            ms[c] = static_cast<uint32_t>(raw3 + csz);
+                        } else {
+                            std::memcpy(pl[c].data(), src + off, len);
+                            ms[c] = Q4KV_RAW_FLAG | static_cast<uint32_t>(len);
+                        }
                     } else {
-                        pl[c].assign(src + off, src + off + len);
-                        ms[c] = Q4KV_RAW_FLAG | static_cast<uint32_t>(len);
-                    }
-                } else {
-                    std::vector<uint8_t> buf(len + 65536);
-                    size_t csz = compression_encode_buffer(buf.data(), buf.size(), src + off, len, nullptr, COMPRESSION_LZ4);
-                    if (csz > 0 && csz < len) {
-                        pl[c].assign(buf.data(), buf.data() + csz);
-                        ms[c] = static_cast<uint32_t>(csz);
-                    } else {
-                        pl[c].assign(src + off, src + off + len);
-                        ms[c] = Q4KV_RAW_FLAG | static_cast<uint32_t>(len);
+                        pl[c].resize(len);
+                        size_t csz = compression_encode_buffer(
+                            pl[c].data(), len, src + off, len, scratch_ptr, COMPRESSION_LZ4);
+                        if (csz > 0 && csz < len) {
+                            pl[c].resize(csz);
+                            ms[c] = static_cast<uint32_t>(csz);
+                        } else {
+                            std::memcpy(pl[c].data(), src + off, len);
+                            ms[c] = Q4KV_RAW_FLAG | static_cast<uint32_t>(len);
+                        }
                     }
                 }
             } catch (const std::bad_alloc&) {
@@ -4546,9 +4940,18 @@ static PyObject* py_neon_kv_compress(PyObject*, PyObject* const* args, Py_ssize_
         return nullptr;
     }
 
-    size_t total_payload = 0;
-    for (size_t c = 0; c < n_chunks; ++c) total_payload += payloads[c].size();
     const size_t hdr_bytes = sizeof(Q4KVHeader) + n_chunks * sizeof(uint32_t);
+    std::vector<size_t> woffs;
+    size_t total_payload = 0;
+    try {
+        woffs.resize(n_chunks);
+    } catch (const std::bad_alloc&) {
+        return PyErr_NoMemory();
+    }
+    for (size_t c = 0; c < n_chunks; ++c) {
+        woffs[c] = hdr_bytes + total_payload;
+        total_payload += payloads[c].size();
+    }
     if (total_payload > static_cast<size_t>(PY_SSIZE_T_MAX) - hdr_bytes) {
         return PyErr_NoMemory();
     }
@@ -4557,7 +4960,7 @@ static PyObject* py_neon_kv_compress(PyObject*, PyObject* const* args, Py_ssize_
     uint8_t* dst = reinterpret_cast<uint8_t*>(PyBytes_AS_STRING(out_obj));
     Q4KVHeader hdr{
         Q4KV_MAGIC,
-        use_fp16 ? 1u : 0u,
+        codec_flags,
         static_cast<uint64_t>(raw_bytes),
         static_cast<uint32_t>(chunk_bytes),
         static_cast<uint32_t>(n_chunks),
@@ -4565,13 +4968,25 @@ static PyObject* py_neon_kv_compress(PyObject*, PyObject* const* args, Py_ssize_
     std::memcpy(dst, &hdr, sizeof(hdr));
     if (n_chunks > 0) {
         std::memcpy(dst + sizeof(hdr), meta_sz.data(), n_chunks * sizeof(uint32_t));
-    }
-    size_t woff = hdr_bytes;
-    for (size_t c = 0; c < n_chunks; ++c) {
-        if (!payloads[c].empty()) {
-            std::memcpy(dst + woff, payloads[c].data(), payloads[c].size());
-            woff += payloads[c].size();
+        Py_BEGIN_ALLOW_THREADS
+        if (n_chunks >= 8 && total_payload >= (1u << 20)) {
+            const auto* pl = payloads.data();
+            const auto* wo = woffs.data();
+            dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
+            dispatch_apply(n_chunks, q, ^(size_t c) {
+                if (!pl[c].empty()) {
+                    std::memcpy(dst + wo[c], pl[c].data(), pl[c].size());
+                }
+            });
+        } else {
+            for (size_t c = 0; c < n_chunks; ++c) {
+                if (!payloads[c].empty()) {
+                    std::memcpy(dst + woffs[c], payloads[c].data(), payloads[c].size());
+                }
+            }
         }
+        payloads.clear();
+        Py_END_ALLOW_THREADS
     }
     return out_obj;
 }
@@ -4591,13 +5006,18 @@ static PyObject* py_neon_kv_decompress(PyObject*, PyObject* const* args, Py_ssiz
     const size_t src_len = static_cast<size_t>(guard.view.len);
     Q4KVHeader hdr{};
     std::memcpy(&hdr, src, sizeof(hdr));
-    if (hdr.magic != Q4KV_MAGIC || (hdr.flags & ~1u) != 0 || hdr.chunk_bytes == 0 || hdr.chunk_bytes > (64u << 20)) {
+    if (hdr.magic != Q4KV_MAGIC || hdr.flags > Q4KV_FLAG_FP32_4PLANE_LZFSE ||
+        hdr.chunk_bytes == 0 || hdr.chunk_bytes > (64u << 20)) {
         PyErr_SetString(PyExc_ValueError, "bad Q4KV header magic, flags, or chunk size");
         return nullptr;
     }
-    const bool use_fp16 = (hdr.flags & 1u) != 0;
-    if (use_fp16 && ((hdr.raw_bytes & 1u) != 0 || (hdr.chunk_bytes & 1u) != 0)) {
+    const uint32_t codec_flags = hdr.flags;
+    if (codec_flags == Q4KV_FLAG_FP16_2PLANE_LZFSE && ((hdr.raw_bytes & 1u) != 0 || (hdr.chunk_bytes & 1u) != 0)) {
         PyErr_SetString(PyExc_ValueError, "Q4KV fp16 stream requires even raw_bytes and chunk_bytes");
+        return nullptr;
+    }
+    if (codec_flags == Q4KV_FLAG_FP32_4PLANE_LZFSE && ((hdr.raw_bytes & 3u) != 0 || (hdr.chunk_bytes & 3u) != 0)) {
+        PyErr_SetString(PyExc_ValueError, "Q4KV fp32 stream requires 4-byte aligned raw_bytes and chunk_bytes");
         return nullptr;
     }
     if (hdr.raw_bytes > static_cast<uint64_t>(PY_SSIZE_T_MAX)) {
@@ -4606,11 +5026,12 @@ static PyObject* py_neon_kv_decompress(PyObject*, PyObject* const* args, Py_ssiz
     }
     const uint64_t expect_chunks = hdr.raw_bytes ? ((hdr.raw_bytes - 1u) / hdr.chunk_bytes + 1u) : 0u;
     const size_t n_chunks = hdr.n_chunks;
-    const size_t hdr_bytes = sizeof(Q4KVHeader) + n_chunks * sizeof(uint32_t);
-    if (static_cast<uint64_t>(n_chunks) != expect_chunks || hdr_bytes > src_len) {
+    if (static_cast<uint64_t>(n_chunks) != expect_chunks ||
+        n_chunks > (src_len - sizeof(Q4KVHeader)) / sizeof(uint32_t)) {
         PyErr_SetString(PyExc_ValueError, "corrupt Q4KV chunk table");
         return nullptr;
     }
+    const size_t hdr_bytes = sizeof(Q4KVHeader) + n_chunks * sizeof(uint32_t);
 
     std::vector<uint32_t> meta_sz;
     std::vector<size_t> c_offs;
@@ -4621,15 +5042,43 @@ static PyObject* py_neon_kv_decompress(PyObject*, PyObject* const* args, Py_ssiz
         return PyErr_NoMemory();
     }
     if (n_chunks > 0) std::memcpy(meta_sz.data(), src + sizeof(hdr), n_chunks * sizeof(uint32_t));
+    const size_t cb = hdr.chunk_bytes;
+    const size_t rb = static_cast<size_t>(hdr.raw_bytes);
     size_t pos = hdr_bytes;
     for (size_t c = 0; c < n_chunks; ++c) {
-        uint32_t sz = meta_sz[c] & ~Q4KV_RAW_FLAG;
+        size_t off = c * cb;
+        size_t len = (off + cb <= rb) ? cb : (rb - off);
+        uint32_t m = meta_sz[c];
+        uint32_t sz = m & ~Q4KV_RAW_FLAG;
         c_offs[c] = pos;
         if (sz > src_len - pos) {
             PyErr_SetString(PyExc_ValueError, "truncated Q4KV chunk payload");
             return nullptr;
         }
+        if (m & Q4KV_RAW_FLAG) {
+            if (sz != len) {
+                PyErr_SetString(PyExc_ValueError, "corrupt Q4KV raw chunk size");
+                return nullptr;
+            }
+        } else if (codec_flags == Q4KV_FLAG_FP16_2PLANE_LZFSE) {
+            if (sz <= len / 2u) {
+                PyErr_SetString(PyExc_ValueError, "corrupt Q4KV fp16 chunk size");
+                return nullptr;
+            }
+        } else if (codec_flags == Q4KV_FLAG_FP32_4PLANE_LZFSE) {
+            if (sz <= (len / 4u) * 3u) {
+                PyErr_SetString(PyExc_ValueError, "corrupt Q4KV fp32 chunk size");
+                return nullptr;
+            }
+        } else if (len > 0 && sz == 0) {
+            PyErr_SetString(PyExc_ValueError, "corrupt Q4KV lz4 chunk size");
+            return nullptr;
+        }
         pos += sz;
+    }
+    if (pos != src_len) {
+        PyErr_SetString(PyExc_ValueError, "trailing bytes in Q4KV compressed buffer");
+        return nullptr;
     }
 
     PyObject* out_obj = PyBytes_FromStringAndSize(nullptr, static_cast<Py_ssize_t>(hdr.raw_bytes));
@@ -4642,29 +5091,56 @@ static PyObject* py_neon_kv_decompress(PyObject*, PyObject* const* args, Py_ssiz
         const auto* ms = meta_sz.data();
         const auto* co = c_offs.data();
         auto* p_err = &err_flag;
-        const size_t cb = hdr.chunk_bytes;
-        const size_t rb = static_cast<size_t>(hdr.raw_bytes);
+        const size_t max_chunk_len = std::min(cb, rb);
+        const compression_algorithm alg = (codec_flags == Q4KV_FLAG_LZ4) ? COMPRESSION_LZ4 : COMPRESSION_LZFSE;
+        const size_t scratch_sz = compression_decode_scratch_buffer_size(alg);
+        const size_t plane_sz = (codec_flags == Q4KV_FLAG_FP16_2PLANE_LZFSE)
+                                    ? (max_chunk_len / 2u + 1u)
+                                    : ((codec_flags == Q4KV_FLAG_FP32_4PLANE_LZFSE)
+                                           ? (max_chunk_len / 4u + 1u)
+                                           : (max_chunk_len + 1u));
+        std::atomic<size_t> next_chunk(0);
+        auto* p_next = &next_chunk;
+        const size_t n_workers = q4kv_worker_count(n_chunks);
         dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
-        dispatch_apply(n_chunks, q, ^(size_t c) {
+        dispatch_apply(n_workers, q, ^(size_t /*w*/) {
             try {
-                size_t off = c * cb;
-                size_t len = (off + cb <= rb) ? cb : (rb - off);
-                uint32_t m = ms[c];
-                uint32_t sz = m & ~Q4KV_RAW_FLAG;
-                const uint8_t* cp = src + co[c];
-                if (m & Q4KV_RAW_FLAG) {
-                    if (sz != len) { p_err->store(1, std::memory_order_relaxed); return; }
-                    if (len > 0) std::memcpy(dst + off, cp, len);
-                } else if (use_fp16) {
-                    size_t hlen = len / 2;
-                    if (sz <= hlen) { p_err->store(1, std::memory_order_relaxed); return; }
-                    std::vector<uint8_t> hi(hlen);
-                    size_t dec = compression_decode_buffer(hi.data(), hlen, cp + hlen, sz - hlen, nullptr, COMPRESSION_LZFSE);
-                    if (dec != hlen) { p_err->store(1, std::memory_order_relaxed); return; }
-                    neon_unshuffle_fp16(cp, hi.data(), dst + off, hlen);
-                } else {
-                    size_t dec = compression_decode_buffer(dst + off, len, cp, sz, nullptr, COMPRESSION_LZ4);
-                    if (dec != len) { p_err->store(1, std::memory_order_relaxed); return; }
+                std::vector<uint8_t> scratch(scratch_sz);
+                std::vector<uint8_t> plane_buf(plane_sz);
+                void* scratch_ptr = scratch.empty() ? nullptr : static_cast<void*>(scratch.data());
+                for (;;) {
+                    if (p_err->load(std::memory_order_relaxed) != 0) break;
+                    size_t c = p_next->fetch_add(1, std::memory_order_relaxed);
+                    if (c >= n_chunks) break;
+                    size_t off = c * cb;
+                    size_t len = (off + cb <= rb) ? cb : (rb - off);
+                    uint32_t m = ms[c];
+                    uint32_t sz = m & ~Q4KV_RAW_FLAG;
+                    const uint8_t* cp = src + co[c];
+                    if (m & Q4KV_RAW_FLAG) {
+                        if (sz != len) { p_err->store(1, std::memory_order_relaxed); break; }
+                        if (len > 0) std::memcpy(dst + off, cp, len);
+                    } else if (codec_flags == Q4KV_FLAG_FP16_2PLANE_LZFSE) {
+                        size_t hlen = len / 2u;
+                        if (sz <= hlen) { p_err->store(1, std::memory_order_relaxed); break; }
+                        size_t dec = compression_decode_buffer(
+                            plane_buf.data(), hlen + 1u, cp + hlen, sz - hlen, scratch_ptr, COMPRESSION_LZFSE);
+                        if (dec != hlen) { p_err->store(1, std::memory_order_relaxed); break; }
+                        neon_unshuffle_fp16(cp, plane_buf.data(), dst + off, hlen);
+                    } else if (codec_flags == Q4KV_FLAG_FP32_4PLANE_LZFSE) {
+                        size_t qlen = len / 4u;
+                        size_t raw3 = qlen * 3u;
+                        if (sz <= raw3) { p_err->store(1, std::memory_order_relaxed); break; }
+                        size_t dec = compression_decode_buffer(
+                            plane_buf.data(), qlen + 1u, cp + raw3, sz - raw3, scratch_ptr, COMPRESSION_LZFSE);
+                        if (dec != qlen) { p_err->store(1, std::memory_order_relaxed); break; }
+                        neon_unshuffle_fp32(cp, cp + qlen, cp + 2u * qlen, plane_buf.data(), dst + off, qlen);
+                    } else {
+                        size_t dec = compression_decode_buffer(
+                            plane_buf.data(), len + 1u, cp, sz, scratch_ptr, COMPRESSION_LZ4);
+                        if (dec != len) { p_err->store(1, std::memory_order_relaxed); break; }
+                        if (len > 0) std::memcpy(dst + off, plane_buf.data(), len);
+                    }
                 }
             } catch (const std::bad_alloc&) {
                 p_err->store(2, std::memory_order_relaxed);
@@ -4695,10 +5171,10 @@ static PyMethodDef module_methods[] = {
      "Apply Apple Silicon P-core QoS scheduling hint (QOS_CLASS_USER_INTERACTIVE) to calling thread."},
     {"neon_accept", as_pycfunc(py_neon_accept), METH_FASTCALL,
      "Zero-copy PEP 3118 ARMv8.2-FP16 NEON + Apple GCD speculative verification."},
-    {"neon_kv_compress", as_pycfunc(py_neon_kv_compress), METH_FASTCALL,
-     "Zero-copy PEP 3118 ARM64 NEON vuzpq_u8 + Apple LZFSE/LZ4 parallel KV compression."},
+    {"neon_kv_compress", as_pycfunc(py_neon_kv_compress), METH_FASTCALL | METH_KEYWORDS,
+     "Zero-copy PEP 3118 ARM64 NEON (FP16 2-plane / FP32 4-plane) + Apple LZFSE/LZ4 parallel compression."},
     {"neon_kv_decompress", as_pycfunc(py_neon_kv_decompress), METH_FASTCALL,
-     "Parallel Apple GCD + LZFSE/LZ4 + ARM64 NEON vzipq_u8 KV decompression."},
+     "Parallel Apple GCD + LZFSE/LZ4 + ARM64 NEON (FP16 2-plane / FP32 4-plane) decompression."},
     {nullptr, nullptr, 0, nullptr},
 };
 

@@ -18,18 +18,12 @@ import os
 import mlx.core as mx
 
 from .kernels import attn_kernel as AK
-
 from .kernels import dn_kernel as DK
-
 from .kernels import hcmix_kernel as HK
-
 from .kernels import moe_kernel as MK
-
 from .kernels import ple_kernel as PK
-
 try:
     from .kernels import sample_kernel as SK
-
 except Exception:
     SK = None
 from mlx_lm.models.cache import BatchKVCache
@@ -56,7 +50,6 @@ def _get_native():
         return None
     if not _NATIVE_CHECKED:
         from . import fastqwen4
-
         mod = fastqwen4._NATIVE
         if mod is None:
             mod = fastqwen4._load_native_checked()
@@ -93,7 +86,6 @@ class _BatchKVTail:
 
 def _ensure_mb_tail(c, kv_cache: BatchKVCache, idx_cache, off_list: list[int], lp_list: list[int], R: int):
     from . import fastqwen4
-
     nat = _get_native()
     use_nat_tail = (nat is not None and hasattr(nat, "BatchKVTail"))
     tail = getattr(c, "_mb_tail", None)
@@ -147,45 +139,99 @@ def _ensure_mb_tail(c, kv_cache: BatchKVCache, idx_cache, off_list: list[int], l
     return tail
 
 
+def _ensure_mb_emit_flags(inner) -> None:
+    if getattr(inner, "_mb_emit_flags_set", False):
+        return
+    layers = getattr(inner, "layers", None) or ()
+    n_layers = len(layers)
+    for li, layer in enumerate(layers):
+        next_is_ple = (li + 1 < n_layers and getattr(layers[li + 1], "ple", None) is not None)
+        if li + 1 == n_layers:
+            next_mixer = inner.hyper_connection_mixer
+            next_ok = HK.supported_final(next_mixer) and getattr(next_mixer, "_v16_q8_ok", False)
+        else:
+            next_mixer = layers[li + 1].attn_hyper_connection
+            next_ok = HK.supported_batch(next_mixer) and getattr(next_mixer, "_v16_q8_ok", False)
+        emit_hc_ss = (
+            (not next_is_ple)
+            and MK.supported_q6(layer.mlp)
+            and MK.supported_batch_q6(layer.mlp, 2)
+            and next_ok
+        )
+        object.__setattr__(layer, "_mb_emit_hc_ss", bool(emit_hc_ss))
+    object.__setattr__(inner, "_mb_emit_flags_set", True)
+
+
 def _get_mb_dn_compiled(layer):
+    emit_hc_ss = bool(getattr(layer, "_mb_emit_hc_ss", False))
     fns = getattr(layer, "_mb_dn_fns", None)
-    if fns is not None:
+    if fns is not None and (
+        getattr(layer, "_mb_dn_fns_emit", None) == emit_hc_ss
+        or not hasattr(layer, "attn_hyper_connection")
+    ):
         return fns
     gra, grm, d, moe = layer.attn_hyper_connection, layer.mlp_hyper_connection, layer.linear_attn, layer.mlp
+    grm_ss_ok = DK.supported_v4(d) and HK.supported_batch(grm) and getattr(grm, "_v16_q8_ok", False)
+    gra_ss_ok = HK.supported_batch(gra) and getattr(gra, "_v16_q8_ok", False)
+
+    def _dn_body(h1, x, inj, cs, ss):
+        if grm_ss_ok:
+            h2, ss_p, ncs, nss = DK.dn_decode_mb_v11_hc(d, x, cs, ss, h1, inj)
+            xm, injm = HK.hc_mix_batch_from_ss(grm, h2, ss_p)
+        else:
+            x_out, ncs, nss = DK.dn_decode_mb_v11(d, x, cs, ss)
+            xm, injm, h2 = HK.hc_mix_batch(grm, h1, x_out, inj)
+        if emit_hc_ss:
+            h3, ss3 = MK.moe_batch_q6_hc(moe, xm, h2, injm)
+            return h3, ss3, None, ncs, nss
+        return h2, MK.moe_batch_q6(moe, xm), injm, ncs, nss
 
     def step_inj(h, px, pinj, cs, ss):
         x, inj, h1 = HK.hc_mix_batch(gra, h, px, pinj)
-        x_out, ncs, nss = DK.dn_decode_mb_v11(d, x, cs, ss)
-        xm, injm, h2 = HK.hc_mix_batch(grm, h1, x_out, inj)
-        return h2, MK.moe_batch_q6(moe, xm), injm, ncs, nss
+        return _dn_body(h1, x, inj, cs, ss)
 
     def step_noinj(h, cs, ss):
         x, inj = HK.hc_mix_batch(gra, h)
-        x_out, ncs, nss = DK.dn_decode_mb_v11(d, x, cs, ss)
-        xm, injm, h2 = HK.hc_mix_batch(grm, h, x_out, inj)
-        return h2, MK.moe_batch_q6(moe, xm), injm, ncs, nss
+        return _dn_body(h, x, inj, cs, ss)
 
     fns = (mx.compile(step_inj), mx.compile(step_noinj))
     object.__setattr__(layer, "_mb_dn_fns", fns)
+    object.__setattr__(layer, "_mb_dn_fns_emit", emit_hc_ss)
+    if gra_ss_ok:
+        def step_ss(h, ss_p, cs, ss):
+            x, inj = HK.hc_mix_batch_from_ss(gra, h, ss_p)
+            return _dn_body(h, x, inj, cs, ss)
+
+        object.__setattr__(layer, "_mb_dn_ss_fn", mx.compile(step_ss))
+    else:
+        object.__setattr__(layer, "_mb_dn_ss_fn", None)
     return fns
 
 
 def _get_mb_att_compiled(layer):
+    emit_hc_ss = bool(getattr(layer, "_mb_emit_hc_ss", False))
     fns = getattr(layer, "_mb_att_fns", None)
-    if fns is not None:
+    if fns is not None and (
+        getattr(layer, "_mb_att_fns_emit", None) == emit_hc_ss
+        or not hasattr(layer, "attn_hyper_connection")
+    ):
         return fns
     gra, grm, attn, moe = layer.attn_hyper_connection, layer.mlp_hyper_connection, layer.self_attn, layer.mlp
     idxr = attn.indexer
     idx_split = idxr.n_heads * idxr.head_dim
     use_pre_mb = AK.supported_attn_pre_v11(attn)
+    use_qkvi_q8 = AK.supported_qkvi_proj_mb_q8(attn)
+    grm_ss_ok = HK.supported_batch(grm) and getattr(grm, "_v16_q8_ok", False)
+    gra_ss_ok = HK.supported_batch(gra) and getattr(gra, "_v16_q8_ok", False)
+    use_o_proj_hc = AK.supported_o_proj_q8_hc(attn.o_proj) and grm_ss_ok
 
-    def pre_att(h, px, pinj, off_b):
-        x, inject, h1 = HK.hc_mix_batch(gra, h, px, pinj)
+    def _pre_body(h1, x, inject, off_b):
+        qkvi = AK.qkvi_proj_mb_q8(attn, x) if use_qkvi_q8 else attn.qkvi_proj(x)
         if use_pre_mb:
-            q, k, v, gate, iq, raw_k = AK.attn_pre_mb_v12(attn, attn.qkvi_proj(x), off_b)
+            q, k, v, gate, iq, raw_k = AK.attn_pre_mb_v12(attn, qkvi, off_b)
             return h1, inject, q, k, v, gate, iq, raw_k
         B = x.shape[1]
-        q, k, v, iqk = mx.split(attn.qkvi_proj(x), attn._splits, axis=-1)
+        q, k, v, iqk = mx.split(qkvi, attn._splits, axis=-1)
         q, gate = mx.split(q.reshape(B, 1, attn.n_heads, -1), 2, axis=-1)
         gate = gate.reshape(1, B, -1)
         q = mx.fast.rope(
@@ -207,57 +253,68 @@ def _get_mb_att_compiled(layer):
         raw_k = iqk[..., idx_split:].reshape(B, 1, 1, idxr.head_dim)
         return h1, inject, q, k, v, gate, iq, raw_k
 
+    def pre_att(h, px, pinj, off_b):
+        x, inject, h1 = HK.hc_mix_batch(gra, h, px, pinj)
+        return _pre_body(h1, x, inject, off_b)
+
     def pre_att_noinj(h, off_b):
         x, inject = HK.hc_mix_batch(gra, h)
-        if use_pre_mb:
-            q, k, v, gate, iq, raw_k = AK.attn_pre_mb_v12(attn, attn.qkvi_proj(x), off_b)
-            return h, inject, q, k, v, gate, iq, raw_k
-        B = x.shape[1]
-        q, k, v, iqk = mx.split(attn.qkvi_proj(x), attn._splits, axis=-1)
-        q, gate = mx.split(q.reshape(B, 1, attn.n_heads, -1), 2, axis=-1)
-        gate = gate.reshape(1, B, -1)
-        q = mx.fast.rope(
-            attn.q_norm(q).transpose(0, 2, 1, 3),
-            attn.rope.dims, traditional=attn.rope.traditional, base=attn.rope.base,
-            scale=attn.rope.scale, offset=off_b,
-        )
-        k = mx.fast.rope(
-            attn.k_norm(k.reshape(B, 1, attn.n_kv_heads, -1)).transpose(0, 2, 1, 3),
-            attn.rope.dims, traditional=attn.rope.traditional, base=attn.rope.base,
-            scale=attn.rope.scale, offset=off_b,
-        )
-        v = v.reshape(B, 1, attn.n_kv_heads, -1).transpose(0, 2, 1, 3)
-        iq = mx.fast.rope(
-            idxr.q_layernorm(iqk[..., :idx_split].reshape(B, 1, idxr.n_heads, idxr.head_dim)).transpose(0, 2, 1, 3),
-            idxr.rope.dims, traditional=idxr.rope.traditional, base=idxr.rope.base,
-            scale=idxr.rope.scale, offset=off_b,
-        ).astype(mx.float32)
-        raw_k = iqk[..., idx_split:].reshape(B, 1, 1, idxr.head_dim)
-        return h, inject, q, k, v, gate, iq, raw_k
+        return _pre_body(h, x, inject, off_b)
+
+    def _post_body(h1, gated, inject):
+        if use_o_proj_hc:
+            h2, ss_p = AK.o_proj_q8_hc(attn.o_proj, gated, h1, inject)
+            xm, injm = HK.hc_mix_batch_from_ss(grm, h2, ss_p)
+        else:
+            xa = attn.o_proj(gated)
+            xm, injm, h2 = HK.hc_mix_batch(grm, h1, xa, inject)
+        if emit_hc_ss:
+            h3, ss3 = MK.moe_batch_q6_hc(moe, xm, h2, injm)
+            return h3, ss3, None
+        return h2, MK.moe_batch_q6(moe, xm), injm
 
     def post_att_dense(h1, out, gate, inject):
         B = gate.shape[1]
         # out: [B, Hq, 1, D] -> [1, B, 4096]
         gated = out.transpose(2, 0, 1, 3).reshape(1, B, -1) * mx.sigmoid(gate)
-        xa = attn.o_proj(gated)
-        xm, injm, h2 = HK.hc_mix_batch(grm, h1, xa, inject)
-        return h2, MK.moe_batch_q6(moe, xm), injm
+        return _post_body(h1, gated, inject)
 
     def post_att_gated(h1, gated, inject):
-        xa = attn.o_proj(gated)
-        xm, injm, h2 = HK.hc_mix_batch(grm, h1, xa, inject)
-        return h2, MK.moe_batch_q6(moe, xm), injm
+        return _post_body(h1, gated, inject)
 
     fns = (mx.compile(pre_att), mx.compile(pre_att_noinj), mx.compile(post_att_dense), mx.compile(post_att_gated))
     object.__setattr__(layer, "_mb_att_fns", fns)
+    object.__setattr__(layer, "_mb_att_fns_emit", emit_hc_ss)
+    if gra_ss_ok:
+        def pre_att_ss(h, ss_p, off_b):
+            x, inject = HK.hc_mix_batch_from_ss(gra, h, ss_p)
+            return _pre_body(h, x, inject, off_b)
+
+        object.__setattr__(layer, "_mb_att_pre_ss_fn", mx.compile(pre_att_ss))
+    else:
+        object.__setattr__(layer, "_mb_att_pre_ss_fn", None)
     return fns
 
 
 def _get_mb_final_compiled(inner):
     fns = getattr(inner, "_mb_final_fns", None)
-    if fns is not None:
+    if fns is not None and hasattr(inner, "_mb_final_ss_fn"):
         return fns
     hm = inner.hyper_connection_mixer
+    if HK.supported_final(hm) and getattr(hm, "_v16_q8_ok", False):
+        def final_inj(h, px, pinj):
+            return HK.hc_mix_final(hm, h, px, pinj).reshape(h.shape[1], 1, -1)
+
+        def final_noinj(h):
+            return HK.hc_mix_final(hm, h).reshape(h.shape[1], 1, -1)
+
+        def final_ss(h, ss_p):
+            return HK.hc_mix_final_from_ss(hm, h, ss_p).reshape(h.shape[1], 1, -1)
+
+        fns = (mx.compile(final_inj), mx.compile(final_noinj))
+        object.__setattr__(inner, "_mb_final_fns", fns)
+        object.__setattr__(inner, "_mb_final_ss_fn", mx.compile(final_ss))
+        return fns
 
     def final_inj(h, px, pinj):
         return hm(L._inject(h, px, pinj)).reshape(h.shape[1], 1, -1)
@@ -267,6 +324,7 @@ def _get_mb_final_compiled(inner):
 
     fns = (mx.compile(final_inj), mx.compile(final_noinj))
     object.__setattr__(inner, "_mb_final_fns", fns)
+    object.__setattr__(inner, "_mb_final_ss_fn", None)
     return fns
 
 
@@ -376,7 +434,8 @@ def _run_mb_att_paged(
     attn = layer.self_attn
     idxr = attn.indexer
     R = int(idxr.compress_ratio)
-    B = int(c.batch_size)
+    if R != 4:
+        raise ValueError(f"_run_mb_att_paged requires compress_ratio == 4 (got {R})")
     tl_list = c._tail_lens
     c.ensure_tail_cap(max(tl_list) + 1)
 
@@ -385,40 +444,34 @@ def _run_mb_att_paged(
     else:
         k_in, v_in = k, v
 
-    if min(tl_list) == max(tl_list):
-        tl0 = tl_list[0]
-        c.keys_tail[:, :, tl0 : tl0 + 1, :] = k_in
-        c.values_tail[:, :, tl0 : tl0 + 1, :] = v_in
-    else:
-        for bi, tl in enumerate(tl_list):
-            c.keys_tail[bi : bi + 1, :, tl : tl + 1, :] = k_in[bi : bi + 1]
-            c.values_tail[bi : bi + 1, :, tl : tl + 1, :] = v_in[bi : bi + 1]
+    tl_arg = tl_list if (tl_list and min(tl_list) == max(tl_list)) else c.tail_lens_arr
+    c.keys_tail, c.values_tail = AK.paged_kv_scatter_mb(
+        c.keys_tail, c.values_tail, k_in, v_in, tl_arg
+    )
 
-    tb_prev = mx.array(c._tail_blks, mx.int32)
+    any_pool = any((o + 1) % R == 0 for o in c._kv_lens_list)
     new_ring, new_idx_v = AK.idx_step_mb_v12(
-        idxr, raw_k, c.raw_idx_ring, c.idx_vals_tail, off_b, tb_prev
+        idxr, raw_k, c.raw_idx_ring, c.idx_vals_tail, off_b, c.tb_prev,
+        any_pool=any_pool,
     )
     c.raw_idx_ring = new_ring
     c.idx_vals_tail = new_idx_v
-    c._tail_lens = [tl + 1 for tl in tl_list]
-
-    if any(tl >= c.arena.page_toks for tl in c._tail_lens):
-        c.promote_full_tails()
-    else:
-        c._rebuild_meta(sync=False)
+    c.step_tail_lens(1, auto_promote=True, sync=False)
 
     max_kv = max(c._kv_lens_list, default=0)
     if use_sparse and max_kv > int(idxr.token_budget):
-        top = AK.qsa_topk_mb_paged(
+        top = AK.qsa_topk_mb_paged_cascade(
             iq, c.arena.arena_idx, c.page_tables, c.nb_arr, c.base_blks,
+            shared_pages=c.shared_pages,
             idx_vals_tail=c.idx_vals_tail, k=idxr.block_topk, compress_ratio=R,
             max_nb=max(c._nb_list, default=0),
         )
     else:
         top = None
-    gated = AK.indexed_flash_decode_mb_paged(
+    gated = AK.indexed_flash_decode_mb_paged_cascade(
         q, c.arena.arena_k, c.arena.arena_v, c.page_tables, gate, top,
         c.kv_lens, c.base_lens,
+        shared_pages=c.shared_pages,
         keys_tail=c.keys_tail, values_tail=c.values_tail,
         compress_ratio=R, max_kv_len=max_kv, token_budget=idxr.token_budget,
     )
@@ -427,15 +480,20 @@ def _run_mb_att_paged(
 
 def _get_mb_idx_step_compiled(layer):
     fn = getattr(layer, "_mb_idx_step_fn", None)
-    if fn is not None:
+    if fn is not None and getattr(layer, "_mb_idx_step_nopool_fn", None) is not None:
         return fn
     idxr = layer.self_attn.indexer
 
     def step_idx(raw_k, raw_ring, idx_v, off_b, tnb_prev):
         return AK.idx_step_mb_v12(idxr, raw_k, raw_ring, idx_v, off_b, tnb_prev)
 
+    def step_idx_nopool(raw_k, raw_ring, idx_v, off_b, tnb_prev):
+        return AK.idx_step_mb_v12(idxr, raw_k, raw_ring, idx_v, off_b, tnb_prev, any_pool=False)
+
     fn = mx.compile(step_idx)
+    fn_nopool = mx.compile(step_idx_nopool)
     object.__setattr__(layer, "_mb_idx_step_fn", fn)
+    object.__setattr__(layer, "_mb_idx_step_nopool_fn", fn_nopool)
     return fn
 
 
@@ -446,16 +504,29 @@ def _build_mb_native_runner(inner):
     layers = getattr(inner, "layers", None)
     if not layers:
         return None
-    if not HK.supported_batch(layers[0].attn_hyper_connection):
-        return None
-    mlp0 = layers[0].mlp
-    if not MK.supported_batch_q6(mlp0, 2):
-        return None
-    top_k = max(int(getattr(mlp0, "top_k", 1)), 1)
-    max_B = min(16, 512 // top_k)
-    if max_B < 2 or not MK.supported_batch_q6(mlp0, max_B):
-        return None
+    max_B = 16
+    for layer in layers:
+        if not (
+            HK.supported_batch(layer.attn_hyper_connection)
+            and HK.supported_batch(layer.mlp_hyper_connection)
+        ):
+            return None
+        mlp = layer.mlp
+        if not MK.supported_batch_q6(mlp, 2):
+            return None
+        top_k = max(int(getattr(mlp, "top_k", 1)), 1)
+        layer_max_B = min(16, 512 // top_k)
+        while layer_max_B >= 2 and not MK.supported_batch_q6(mlp, layer_max_B):
+            layer_max_B -= 1
+        if layer_max_B < 2:
+            return None
+        max_B = min(max_B, layer_max_B)
+        if layer.layer_type != "linear_attention":
+            idxr_l = getattr(getattr(layer, "self_attn", None), "indexer", None)
+            if idxr_l is None or int(getattr(idxr_l, "compress_ratio", 0)) != 4:
+                return None
 
+    _ensure_mb_emit_flags(inner)
     slots = []
     for layer in layers:
         is_lin = (layer.layer_type == "linear_attention")
@@ -478,6 +549,7 @@ def _build_mb_native_runner(inner):
                 "ple_tail_noinj": ple_fns[2] if ple_fns is not None else None,
                 "dn_inj": fn_inj,
                 "dn_noinj": fn_noinj,
+                "dn_ss": getattr(layer, "_mb_dn_ss_fn", None),
             })
         else:
             pre_att, pre_noinj, post_dense, post_gated = _get_mb_att_compiled(layer)
@@ -498,14 +570,16 @@ def _build_mb_native_runner(inner):
                 "ple_tail_noinj": ple_fns[2] if ple_fns is not None else None,
                 "pre_att": pre_att,
                 "pre_noinj": pre_noinj,
+                "pre_ss": getattr(layer, "_mb_att_pre_ss_fn", None),
+                "pre_att_ss": getattr(layer, "_mb_att_pre_ss_fn", None),
                 "post_dense": post_dense,
                 "post_gated": post_gated,
                 "idx_step_fn": idx_step_fn,
+                "idx_step_nopool_fn": getattr(layer, "_mb_idx_step_nopool_fn", None),
                 "idxr": idxr,
             })
 
     from . import fastqwen4
-
     from mlx_lm.models.cache import ArraysCache, CacheList
     final_inj, final_noinj = _get_mb_final_compiled(inner)
     globals_dict = {
@@ -516,6 +590,7 @@ def _build_mb_native_runner(inner):
         "hc_mixer": inner.hyper_connection_mixer,
         "final_mb_inj": final_inj,
         "final_mb_noinj": final_noinj,
+        "final_mb_ss": getattr(inner, "_mb_final_ss_fn", None),
         "mx_array": mx.array,
         "mx_int32": mx.int32,
         "mx_float16": mx.float16,
@@ -561,6 +636,9 @@ def _check_mb_slot(layer, c, B: int) -> bool:
     else:
         if c is None:
             return False
+        idxr = getattr(getattr(layer, "self_attn", None), "indexer", None)
+        if idxr is None or int(getattr(idxr, "compress_ratio", 0)) != 4:
+            return False
         if getattr(c, "_is_batch_paged", False):
             return int(c.batch_size) == B and getattr(c, "_right_padding", None) is None
         if not hasattr(c, "caches") or len(c.caches) < 2 or not isinstance(c[0], BatchKVCache):
@@ -590,10 +668,13 @@ def supported_mb(inner, ids: mx.array, cache) -> bool:
     B, S = int(ids.shape[0]), int(ids.shape[1])
     if not (2 <= B <= 16 and S == 1):
         return False
-    if not HK.supported_batch(inner.layers[0].attn_hyper_connection):
-        return False
-    if not MK.supported_batch_q6(inner.layers[0].mlp, B):
-        return False
+    for layer in inner.layers:
+        if not (
+            HK.supported_batch(layer.attn_hyper_connection)
+            and HK.supported_batch(layer.mlp_hyper_connection)
+            and MK.supported_batch_q6(layer.mlp, B)
+        ):
+            return False
     ad = getattr(inner, "_loop_adapter", None)
     ad = ad if (ad is not None and ad.enabled and ad.num_passes > 1) else None
     n_layers = len(inner.layers)
@@ -615,6 +696,9 @@ def supported_mb(inner, ids: mx.array, cache) -> bool:
 
 def _run_mb_layer(layer, c, ids, h, px, pinj, B, off_b, off_list, lp_list, use_sparse, dense_mask, run_ple, step_meta, ple_pre=None):
     if run_ple and layer.ple is not None:
+        if px is not None and pinj is None:
+            # h is already post-inject hout (px holds ss_part); flush is a NO-OP on h!
+            px = None
         if ple_pre is not None:
             kv_ple, nc3_ple, tail_inj, tail_noinj = ple_pre
             if px is not None:
@@ -635,7 +719,14 @@ def _run_mb_layer(layer, c, ids, h, px, pinj, B, off_b, off_list, lp_list, use_s
     if layer.layer_type == "linear_attention":
         fn_inj, fn_noinj = _get_mb_dn_compiled(layer)
         if px is not None:
-            h, px, pinj, ncs, nss = fn_inj(h, px, pinj, c[0], c[1])
+            if pinj is None:
+                fn_ss = getattr(layer, "_mb_dn_ss_fn", None)
+                if fn_ss is not None:
+                    h, px, pinj, ncs, nss = fn_ss(h, px, c[0], c[1])
+                else:
+                    h, px, pinj, ncs, nss = fn_noinj(h, c[0], c[1])
+            else:
+                h, px, pinj, ncs, nss = fn_inj(h, px, pinj, c[0], c[1])
         else:
             h, px, pinj, ncs, nss = fn_noinj(h, c[0], c[1])
         c[0], c[1] = ncs, nss
@@ -647,7 +738,14 @@ def _run_mb_layer(layer, c, ids, h, px, pinj, B, off_b, off_list, lp_list, use_s
     pre_att, pre_noinj, post_dense, post_gated = _get_mb_att_compiled(layer)
 
     if px is not None:
-        h, inject, q, k, v, gate, iq, raw_k = pre_att(h, px, pinj, off_b)
+        if pinj is None:
+            pre_ss = getattr(layer, "_mb_att_pre_ss_fn", None)
+            if pre_ss is not None:
+                h, inject, q, k, v, gate, iq, raw_k = pre_ss(h, px, off_b)
+            else:
+                h, inject, q, k, v, gate, iq, raw_k = pre_noinj(h, off_b)
+        else:
+            h, inject, q, k, v, gate, iq, raw_k = pre_att(h, px, pinj, off_b)
     else:
         h, inject, q, k, v, gate, iq, raw_k = pre_noinj(h, off_b)
 
@@ -663,7 +761,8 @@ def _run_mb_layer(layer, c, ids, h, px, pinj, B, off_b, off_list, lp_list, use_s
     R = int(idxr.compress_ratio)
     is_compact_mb = bool(getattr(idx_cache, "_is_batch_compact_idx", False))
     use_tail = (
-        is_compact_mb
+        R == 4
+        and is_compact_mb
         and kv_cache.keys is not None
         and (use_sparse or int(kv_cache._idx) >= _MB_TAIL_MIN_CTX or getattr(c, "_mb_tail", None) is not None)
     )
@@ -679,13 +778,21 @@ def _run_mb_layer(layer, c, ids, h, px, pinj, B, off_b, off_list, lp_list, use_s
         if tnb_prev_arr is None:
             tnb_prev_arr = mx.array(tail.tail_nb, mx.int32)
             step_meta["tnb_cache"][tnb_key] = tnb_prev_arr
-        new_raw_ring, new_idx_v = AK.idx_step_mb_v12(
-            idxr, raw_k, tail.raw_ring, tail.idx_v, off_b, tnb_prev_arr
-        )
-        new_tail_nb = [
-            tnb + (1 if ((o + 1) % R == 0) else 0)
-            for tnb, o in zip(tail.tail_nb, off_list)
-        ]
+        any_pool = any((o + 1) % R == 0 for o in off_list)
+        idx_step_fn = _get_mb_idx_step_compiled(layer)
+        if any_pool:
+            new_raw_ring, new_idx_v = idx_step_fn(
+                raw_k, tail.raw_ring, tail.idx_v, off_b, tnb_prev_arr
+            )
+            new_tail_nb = [
+                tnb + (1 if ((o + 1) % R == 0) else 0)
+                for tnb, o in zip(tail.tail_nb, off_list)
+            ]
+        else:
+            new_raw_ring, new_idx_v = layer._mb_idx_step_nopool_fn(
+                raw_k, tail.raw_ring, tail.idx_v, off_b, tnb_prev_arr
+            )
+            new_tail_nb = tail.tail_nb
         new_len = pos + 1
         new_idx = tail.base_idx + new_len
         new_off_arr = step_meta["new_off_arr"]
@@ -744,6 +851,7 @@ def batched_decode_forward(inner, ids: mx.array, cache: list) -> mx.array:
 
 
 def _batched_decode_forward_py(inner, ids: mx.array, cache: list) -> mx.array:
+    _ensure_mb_emit_flags(inner)
     B = int(ids.shape[0])
     ad = getattr(inner, "_loop_adapter", None)
     ad = ad if (ad is not None and ad.enabled and ad.num_passes > 1) else None
@@ -825,36 +933,37 @@ def _batched_decode_forward_py(inner, ids: mx.array, cache: list) -> mx.array:
         is_post = (ad.mixer_position == "post")
         use_taps = (ad.mixer_source == "layer_tap")
 
+        def _flush_mb(h_, px_, pinj_):
+            if px_ is not None and pinj_ is not None:
+                return L._inject(h_, px_, pinj_)
+            return h_
+
         for li in range(cs):
             h, px, pinj = _run_mb_layer(
                 inner.layers[li], cache[li], ids, h, px, pinj,
                 B, off_b, off_list, lp_list, use_sparse, dense_mask, True, step_meta,
                 ple_pre=ple_pre_map.get(li),
             )
-        if px is not None:
-            h = L._inject(h, px, pinj)
-            px = pinj = None
+        h = _flush_mb(h, px, pinj)
+        px = pinj = None
         anchor = h
 
         taps_prev = {}
         for li in range(cs, ce):
             if use_taps and not is_post and li in mx_set:
-                if px is not None:
-                    h = L._inject(h, px, pinj)
-                    px = pinj = None
+                h = _flush_mb(h, px, pinj)
+                px = pinj = None
                 taps_prev[li] = h
             h, px, pinj = _run_mb_layer(
                 inner.layers[li], cache[li], ids, h, px, pinj,
                 B, off_b, off_list, lp_list, use_sparse, dense_mask, False, step_meta,
             )
             if use_taps and is_post and li in mx_set:
-                if px is not None:
-                    h = L._inject(h, px, pinj)
-                    px = pinj = None
+                h = _flush_mb(h, px, pinj)
+                px = pinj = None
                 taps_prev[li] = h
-        if px is not None:
-            h = L._inject(h, px, pinj)
-            px = pinj = None
+        h = _flush_mb(h, px, pinj)
+        px = pinj = None
         s_first = s_prev = s_penult = h
 
         for p in range(1, T):
@@ -864,9 +973,8 @@ def _batched_decode_forward_py(inner, ids: mx.array, cache: list) -> mx.array:
             base_slot = n_layers + (p - 1) * core_len
             for li in range(cs, ce):
                 if not is_post and li in mx_set:
-                    if px is not None:
-                        h = L._inject(h, px, pinj)
-                        px = pinj = None
+                    h = _flush_mb(h, px, pinj)
+                    px = pinj = None
                     if use_taps:
                         taps_cur[li] = h
                     h = ad.apply_mixer(p, li, h, taps_prev[li] if use_taps else s_prev)
@@ -875,15 +983,13 @@ def _batched_decode_forward_py(inner, ids: mx.array, cache: list) -> mx.array:
                     B, off_b, off_list, lp_list, use_sparse, dense_mask, False, step_meta,
                 )
                 if is_post and li in mx_set:
-                    if px is not None:
-                        h = L._inject(h, px, pinj)
-                        px = pinj = None
+                    h = _flush_mb(h, px, pinj)
+                    px = pinj = None
                     if use_taps:
                         taps_cur[li] = h
                     h = ad.apply_mixer(p, li, h, taps_prev[li] if use_taps else s_prev)
-            if px is not None:
-                h = L._inject(h, px, pinj)
-                px = pinj = None
+            h = _flush_mb(h, px, pinj)
+            px = pinj = None
             s_penult = s_prev
             s_prev = h
             if use_taps:
@@ -899,23 +1005,27 @@ def _batched_decode_forward_py(inner, ids: mx.array, cache: list) -> mx.array:
 
     if not is_paged_mb and kv0 is not None:
         object.__setattr__(kv0, "_mb_py_meta", (B, idx_now + 1, step_meta["kv_len_list"], lp_list, lp_arr))
+    final_inj, final_noinj = _get_mb_final_compiled(inner)
     if px is not None:
-        h = L._inject(h, px, pinj)
-    out_h = inner.hyper_connection_mixer(h)
-    return out_h.reshape(B, 1, -1)
+        if pinj is None:
+            final_ss = getattr(inner, "_mb_final_ss_fn", None)
+            if final_ss is not None:
+                return final_ss(h, px)
+            return final_noinj(h)
+        return final_inj(h, px, pinj)
+    return final_noinj(h)
 
 
 def install_batch_fast_step() -> None:
     """Patch mlx_lm.generate.GenerationBatch._step so multi-agent decoding:
       1) Keeps [B, 248320] logsumexp 100% LAZY (zero wasted GPU logsumexp/sort);
-      2) Uses fused `sample_kernel.q8_lm_head_sample_mb` for B in (2, 3) (reads 540 MB
-         8-bit lm_head ONCE instead of B times: 2.30x-3.08x faster);
+      2) Uses fused `sample_kernel.q8_lm_head_sample_mb` across ALL B = 1..16 (zero-logits
+         greedy path + single-pass fused lm_head + ordmax + exact Metal sampler);
       3) Uses `sample_kernel.sample_mb` for ALL uniform AND heterogeneous per-stream
          samplers across B = 1..16 (3.5x-20.7x faster), strictly falling back on custom samplers."""
     import importlib
     import mlx_lm.sample_utils as _su
     from . import speculative as _sp
-
 
     G = importlib.import_module("mlx_lm.generate")
     if getattr(G.GenerationBatch._step, "_fq4_patched", False):
@@ -931,7 +1041,10 @@ def install_batch_fast_step() -> None:
                 continue
             p = getattr(s, "_spec_params", None)
             if p is None and hasattr(_sp, "_SAMPLER_PARAMS"):
-                p = _sp._SAMPLER_PARAMS.get(s)
+                try:
+                    p = _sp._SAMPLER_PARAMS.get(s)
+                except TypeError:
+                    p = None
             if p is None and hasattr(_sp, "_extract_sampler_params"):
                 p = _sp._extract_sampler_params(s)
             if p is None:
@@ -969,18 +1082,23 @@ def install_batch_fast_step() -> None:
         if len(params_list) != B:
             all_known = False
 
-        # Fast path 1 (B in {2, 3}): fused 8-bit lm_head + ordmax + exact Metal sampler
-        # reads the 540 MB 8-bit lm_head ONCE instead of B times!
+        # Fast path 1 (1 <= B <= 16): fused 8-bit lm_head + zero-logits greedy / exact Metal sampler
+        # reads the 540 MB 8-bit lm_head ONCE and avoids writing [B, V] logits on greedy paths!
         inner_m = getattr(self.model, "model", None)
         lm_head = getattr(self.model, "lm_head", None)
-        tie = bool(getattr(getattr(getattr(self.model, "args", None), "text", None), "tie_word_embeddings", False))
+        args_m = getattr(self.model, "args", None)
+        tie = bool(
+            getattr(args_m, "tie_word_embeddings", False)
+            or getattr(getattr(args_m, "text", None), "tie_word_embeddings", False)
+        )
         sampled = None
         logits = None
         if (
             all_known
             and SK is not None
-            and 2 <= B <= 3
+            and 1 <= B <= 16
             and inner_m is not None
+            and hasattr(inner_m, "hyper_connection_mixer")
             and lm_head is not None
             and not tie
             and getattr(lm_head, "bits", None) == 8
@@ -988,7 +1106,31 @@ def install_batch_fast_step() -> None:
         ):
             h_out = inner_m(inputs[:, None], cache=self.prompt_cache)
             if SK.supported_q8_lm_head_mb(lm_head, h_out, params_list):
-                sampled, logits = SK.q8_lm_head_sample_mb(lm_head, h_out, params_list)
+                all_greedy = all(
+                    p is None or not (float(p.get("temp") or 0.0) >= 1e-6)
+                    for p in params_list
+                )
+                is_b1_pure_temp = False
+                if B == 1 and not all_greedy:
+                    p0 = params_list[0]
+                    t0 = float(p0.get("temp") or 0.0)
+                    tp0 = float(p0.get("top_p") or 0.0)
+                    mp0 = float(p0.get("min_p") or 0.0)
+                    tk0 = int(p0.get("top_k") or 0)
+                    v_lmh = int(lm_head.scales.shape[0])
+                    is_b1_pure_temp = (
+                        t0 >= 0.05
+                        and not (0.0 < tp0 < 1.0)
+                        and not (0.0 < mp0 <= 1.0)
+                        and not (0 < tk0 < v_lmh)
+                    )
+                ret_logits = not (all_greedy or is_b1_pure_temp)
+                sampled, logits = SK.q8_lm_head_sample_mb(
+                    lm_head, h_out, params_list, return_logits=ret_logits
+                )
+                if logits is None:
+                    # Keep logits & logprobs 100% lazy (zero GPU work unless consumer reads response.logprobs).
+                    logits = lm_head(h_out)[:, -1, :]
             else:
                 logits = lm_head(h_out)[:, -1, :]
 
