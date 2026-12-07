@@ -22,7 +22,7 @@ Activation details live on the [activate](activate.md) page.
 ## Before you start
 
 - The items on [prerequisites](prerequisites.md) pass their checks: `docker version`, `docker buildx version`, and `/usr/bin/git --version` (the one-step script installs `uv` automatically if it is missing).
-- A license key obtained after signing up with your email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) (free for non-commercial personal usage). The release index serves active license keys only.
+- A Dockingbird license key. Personal, non-commercial use is free indefinitely. To get a key, verify your email in [Dockingbird Account](https://dockingbird.zeus.fyi/account/) and choose **Email my license key**. Use the key from the second email at the install prompt.
 
 ## One-step install script (macOS & Linux)
 
@@ -82,7 +82,7 @@ Copy and paste this script into your terminal (or save it to `install-dockingbir
   }
   trap cleanup EXIT INT TERM
 
-  printf "Paste your Dockingbird license key (from https://dockingbird.zeus.fyi/account/) and press Enter: " >/dev/tty
+  printf "Paste your Dockingbird license key and press Enter: " >/dev/tty
   stty -echo </dev/tty
   IFS= read -r KEY </dev/tty
   stty echo </dev/tty
@@ -131,7 +131,7 @@ If a shell reports `dockingbird: command not found` after installing, run `uv to
 
 ## 1. Manual install on a Mac
 
-Copy your key from your sign-up email (or your [account portal](https://dockingbird.zeus.fyi/account/)), then run the line below.
+Copy your key from your license-key email or password manager, then run the line below.
 uv gets the key through its environment, so your shell history never holds it.
 The record of the install keeps the index address and leaves the key out.
 
@@ -214,7 +214,7 @@ If you installed the stub, run `uv tool uninstall dockingbird`, then run the ins
 The index serves active license keys only.
 A wrong key or an inactive license gives uv an authentication error, and no `dockingbird` command appears.
 The error text is uv's own and is not a Dockingbird message, so it has no message id.
-Copy the key from your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/) again and run the install line again.
+Copy the current key from your license-key email or password manager and retry. If you lost the key, [replace it in your account](../guides/licensing.md#get-or-replace-your-license-key).
 
 ## When it fails
 

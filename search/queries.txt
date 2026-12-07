@@ -38,6 +38,7 @@ make a repository ready with init	docs/getting-started/first-run.md|docs/quickst
 how do I stop everything	docs/guides/daily-loop.md
 start a task and wait for its result	docs/guides/delegating-tasks.md
 is dockingbird free for personal use	docs/faq.md|docs/getting-started/install.md|docs/concepts/licensing-model.md
+how do I replace my lost license key	docs/guides/licensing.md#get-or-replace-your-license-key
 how do I sign up and get a license key	docs/getting-started/install.md|docs/getting-started/activate.md|docs/faq.md
 add a second mac over ssh	examples/two-macs-ssh/README.md|docs/guides/hosts.md
 update while agents are running	examples/update-with-agents-running/README.md|docs/guides/updates.md

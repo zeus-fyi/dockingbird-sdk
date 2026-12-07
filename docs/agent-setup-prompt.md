@@ -62,7 +62,7 @@ Stop on any fail. Show the owner the entry the prerequisites page names for it, 
 4. Hand the key steps to the owner
 Ask the owner which repository to set up, and which topology this is: one Mac, two Macs over ssh, a cloud VM or
 a team fleet. Then ask the owner to run these two steps at their own terminal:
-  the install line for this platform from docs/getting-started/install.md, with the key from their sign-up email or account portal on dockingbird.zeus.fyi (free for non-commercial personal usage);
+  the install line for this platform from docs/getting-started/install.md, with the license key from their password manager or the email sent after they choose **Email my license key** in Dockingbird Account (free indefinitely for personal, non-commercial use);
   dockingbird license activate, which asks for the key at a hidden prompt.
 Never ask for the key: a key pasted into this chat lands in your transcript. Go on once the owner says both ran.
 

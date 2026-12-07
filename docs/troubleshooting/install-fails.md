@@ -23,7 +23,7 @@ This page follows the install from the first command to the first `dockingbird c
 | uv | `uv --version` prints a version | `brew install uv` on a Mac |
 | git at `/usr/bin/git` | `/usr/bin/git --version` prints a version | Install git |
 | Docker Desktop, or Docker Engine with buildx on Linux | `docker version` and `docker buildx version` print versions | Install Docker |
-| Your license key | Sign up with email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) (free for non-commercial personal usage) | See [SUPPORT.md](../../SUPPORT.md) |
+| Your license key | Verify your email in [Dockingbird Account](https://dockingbird.zeus.fyi/account/) and choose **Email my license key** | See [SUPPORT.md](../../SUPPORT.md) |
 
 The install is done when uv exits 0 and this command prints a version.
 
@@ -53,7 +53,7 @@ A wrong, truncated or revoked key makes the release index answer with an HTTP 40
 
 The fix has three checks.
 
-1. Copy the key from your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/) again. The `pbpaste` in the command reads whatever is on the clipboard, so a link or a copied sentence in its place fails.
+1. Copy the current key from the license-key email or your password manager. The `pbpaste` in the command reads whatever is on the clipboard, so a link or a copied sentence in its place fails.
 2. On Linux, run `read -rs UV_INDEX_ZEUSFYI_PASSWORD`, paste the key, press Enter, and use `"$UV_INDEX_ZEUSFYI_PASSWORD"` in place of `"$(pbpaste)"`. Run `unset UV_INDEX_ZEUSFYI_PASSWORD` when uv is done.
 3. If the key is right and the 401 stays, the license may have ended. Check your [account portal](https://dockingbird.zeus.fyi/account/) or see [SUPPORT.md](../../SUPPORT.md).
 

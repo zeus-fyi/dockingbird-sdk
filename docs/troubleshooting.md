@@ -28693,7 +28693,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### LICENSE_SHOWN
 
-When: You ran `dockingbird license status`. It says whether this computer is licensed, with the plan, its seats and the day its term ends, then how many computers one seat may link, this computer's name, the day its lease ends and its last check-in with the license server; or what keeps the license from being used and what to run next. `--refresh` asks the license server first. After `dockingbird license activate`, and above the list of `dockingbird license activations`, its line says how many computers are linked of the computers the license's seats admit, or, with an older license program, how many seats are in use.
+When: You ran `dockingbird license status`. It says whether this computer is licensed, with the plan, its seats and any term end date, then how many computers one seat may link, this computer's name, the day its lease ends and its last check-in with the license server; or what keeps the license from being used and what to run next. `--refresh` asks the license server first. After `dockingbird license activate`, and above the list of `dockingbird license activations`, its line says how many computers are linked of the computers the license's seats admit, or, with an older license program, how many seats are in use.
 
 ```text
 Licensed: {plan}, {seats:seat|seats}, {term}.
@@ -28843,7 +28843,7 @@ Exit status: 0 (done).
 
 ### LICENSE_TRIAL_STARTED
 
-When: You ran `dockingbird license trial`: this computer's trial started, and the line says until when.
+When: The legacy `dockingbird license trial` command reports its own end date here. For individual, non-commercial use, get a free Personal license with no end date from [Dockingbird Account](https://dockingbird.zeus.fyi/account/).
 
 ```text
 The trial started on this computer: {plan}, {term}.
@@ -29117,7 +29117,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### LICENSE_KEY_INVALID
 
-When: The key you pasted or piped isn't one the license authority knows, or isn't a key at all: `ZF-` then five groups of five letters or digits. It is never shown.
+When: The key you pasted or piped isn't one the license authority knows, or has the wrong format. A key starts with `ZF-` followed by five groups of five letters or digits. Copy the current key from your license-key email and paste it at the activation prompt.
 
 ```text
 {publisher} doesn't know that license key; nothing changed.
@@ -29137,7 +29137,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### LICENSE_TRIAL_USED
 
-When: You ran `dockingbird license trial`, and this computer has had its trial. Activate it with a key instead.
+When: The legacy `dockingbird license trial` command found a previous trial on this computer. For personal, non-commercial use, get your free key from [Dockingbird Account](https://dockingbird.zeus.fyi/account/) and run `dockingbird license activate`.
 
 ```text
 This computer has had its trial already.
@@ -29150,7 +29150,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### LICENSE_TRIAL_ALREADY_LICENSED
 
-When: You ran `dockingbird license trial`, and this computer already has a verified non-trial license. Nothing changed, so your existing license stays intact; check it with `dockingbird license status`.
+When: The legacy `dockingbird license trial` command found an existing license on this computer. Run `dockingbird license status` to see its plan.
 
 ```text
 This computer already has a {plan} license, so no trial was started.
@@ -29205,7 +29205,7 @@ Exit status: 1 (a problem Dockingbird printed).
 
 ### LICENSE_TERMS
 
-When: You activated this computer or started a trial: the line says where the terms you use Dockingbird under are.
+When: Dockingbird shows the link to its license terms after activation. The legacy trial command prints the same link.
 
 ```text
 You use Dockingbird under its terms: {link}

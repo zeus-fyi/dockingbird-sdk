@@ -14,17 +14,27 @@ commands:
 
 # Licensing
 
-Take a seat, read it, free it, move it to a new laptop, give it back. Each of those is one command under `dockingbird license`, and each is below with the line it prints when it worked. After them come offline behavior and a table of every license message. Dockingbird is free for non-commercial personal usage after signing up with email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi), with commercial and team seats available through Zeusfyi. Licensing is enforced (`zeusfyi-license 0.1.6`, `LICENSE_GATE_ENFORCED = 1`): new agent starts require an active license, while running agents and commands that inspect, sync, or stop work are never gated.
+Take a seat, read it, free it, move it to a new laptop, give it back. Each of those is one command under `dockingbird license`, and each is below with the line it prints when it worked. After them come offline behavior and a table of every license message. Licensing is enforced (`zeusfyi-license 0.1.6`, `LICENSE_GATE_ENFORCED = 1`): new agent starts require an active license, while running agents and commands that inspect, sync, or stop work are never gated.
+
+## Get or replace your license key
+
+A Personal license is free indefinitely for individual, non-commercial use. It covers one person on up to three computers. Commercial use requires a commercial license from Zeusfyi.
+
+1. Open [Dockingbird Account](https://dockingbird.zeus.fyi/account/) and enter your email address.
+2. Enter the eight-digit sign-in code in the same browser to verify your email.
+3. Choose **Email my license key**. The key arrives in a separate email. You can also copy it from the page while it is displayed. Save it in your password manager.
+
+If you lose your key, check the license-key email or your password manager. To replace it, open your account, choose **Rotate key**, then **Confirm rotation**. The old key stops working immediately. The portal displays the replacement once and emails it to your verified address. Your linked computers keep their slots.
 
 ## Before you start
 
 - Dockingbird is installed. Check with `dockingbird --version`, which prints a version. If it is not, see [install fails](../troubleshooting/install-fails.md).
-- You have your license key from your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/). Dockingbird never prints it back.
+- You have your saved license key or the license-key email.
 - The computer can reach the license server. The first `dockingbird license` command or enforced agent start downloads the pinned `zeusfyi-license` (`0.1.6`) binary and its notices from it, so an offline first run stops with `LICENSE_AUTHORITY_UNAVAILABLE` or `LICENSE_CLIENT_UNAVAILABLE`.
 
 ## What a seat is
 
-A seat is one person. That person may link up to three computers simultaneously, for example a laptop, a desktop and a cloud VM. A license with 10 seats admits 30 computers. Attempting to link a 4th computer on a 1-seat license is refused (`LICENSE_SEATS_FULL` / `SEATS_FULL`), naming the 3 linked computers so you can release one with `dockingbird license activations --release ID` or from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi).
+A seat is one person. That person may link up to three computers simultaneously, for example a laptop, a desktop and a cloud VM. A license with 10 seats admits 30 computers. Attempting to link a 4th computer on a 1-seat license is refused (`LICENSE_SEATS_FULL` / `SEATS_FULL`), naming the 3 linked computers so you can release one with `dockingbird license activations --release ID` or from [Dockingbird Account](https://dockingbird.zeus.fyi/account/).
 
 A second Dockingbird home on the same computer shares that computer's link. Agents, containers and repos are never counted. A computer rebuilt with a new identifier counts as a new computer each time. That covers a re-imaged VM, a cloud instance recreated on each deploy, and a container or CI runner with no machine id.
 
@@ -60,7 +70,7 @@ Two options help a scripted install. `--label TEXT` names this computer in the l
 dockingbird license status
 ```
 
-This reads the license file on the computer and uses no network. It shows the state, the plan, the seats and the end of the term. Then it shows how many computers one seat may link, this computer's label, the end of its lease and the last check-in.
+This reads the license file on the computer and uses no network. It shows the state, the plan, the seats and any term end date. A Personal license has no end date. Then it shows how many computers one seat may link, this computer's label, the end of its lease and the last check-in.
 
 ```bash
 dockingbird license status --refresh
@@ -95,7 +105,7 @@ The list above gives each computer an id. Pass the id of the computer you want t
 The seat of activation {id} is free again.
 ```
 
-Use this for a laptop that was lost or wiped. You can also release a linked computer from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi). A seat that nobody frees stops counting after 90 days.
+Use this for a laptop that was lost or wiped. You can also release a linked computer from [Dockingbird Account](https://dockingbird.zeus.fyi/account/). A seat that nobody frees stops counting after 90 days.
 
 ## Move a seat to a new laptop
 
@@ -104,7 +114,7 @@ You change laptops, and the license already links three computers. The seat move
 1. On the old laptop, if you still have it, run `dockingbird license deactivate`. Skip this step when the old laptop is lost.
 2. On the new laptop, install Dockingbird as the [install guide](../getting-started/install.md) describes.
 3. Run `dockingbird license activate` on the new laptop. With the old link still held, it prints `LICENSE_SEATS_FULL` (`SEATS_FULL`) and names every linked computer with its id.
-4. Free the old laptop with `dockingbird license activations --release ID` (or from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi)), then run `dockingbird license activate` again.
+4. Free the old laptop with `dockingbird license activations --release ID` (or from [Dockingbird Account](https://dockingbird.zeus.fyi/account/)), then run `dockingbird license activate` again.
 
 Run `dockingbird license status --refresh` on the new laptop to confirm. If the old laptop is still on, the same command there prints `This computer's seat was freed from another computer.` and the next step `dockingbird license activate`.
 
@@ -126,7 +136,7 @@ This computer no longer uses a seat of the license.
 
 `dockingbird license status` needs no network, so it works anywhere. A command that asks the license server, such as `--refresh`, `activations` or `deactivate`, prints `LICENSE_AUTHORITY_UNAVAILABLE` when the server is out of reach. It exits 1 and changes nothing.
 
-Without a check-in the license keeps working for its lease, so an offline computer or an outage at the license server interrupts nothing. When a new agent starts more than a day after the last check-in, Dockingbird checks in automatically (a failed check-in never stops a start while the lease holds). The status screen names the stage the computer is in.
+Without a check-in the license keeps working for its lease, so an offline computer or an outage at the license server interrupts nothing. When a new agent starts more than a day after the last check-in, Dockingbird checks in automatically (a failed check-in never stops a start while the lease holds). All linked computers check in to refresh their offline lease, including those on a Personal license. Renewal messages apply only to licenses with a fixed term.
 
 | What status prints | What it means | What you run |
 |---|---|---|
@@ -165,7 +175,7 @@ Four more ids mean the license program is missing or damaged: `LICENSE_CLIENT_DA
 |---|---|
 | [LICENSE_REFUSED](../troubleshooting.md#license_refused) | New agent start refused (`NO_LICENSE`, `EXPIRED`, `REVOKED`, offline past lease, or freed seat). Follow the printed command (`activate`, `status --refresh`, or `update`). |
 | [LICENSE_KEY_IN_ARGV](../troubleshooting.md#license_key_in_argv) | Paste the key when asked. |
-| [LICENSE_KEY_INVALID](../troubleshooting.md#license_key_invalid) | Check the key from your sign-up email or account portal on `dockingbird.zeus.fyi`. |
+| [LICENSE_KEY_INVALID](../troubleshooting.md#license_key_invalid) | Use your latest license-key email or [replace a lost key](#get-or-replace-your-license-key). |
 | [LICENSE_SEATS_FULL](../troubleshooting.md#license_seats_full) | Free a computer with `--release ID` or from `dockingbird.zeus.fyi`. |
 | [LICENSE_UPDATE_NEEDS_LICENSE](../troubleshooting.md#license_update_needs_license) | Activate, then update again. |
 | [LICENSE_AUTHORITY_UNAVAILABLE](../troubleshooting.md#license_authority_unavailable) | Get online and run the command again. |

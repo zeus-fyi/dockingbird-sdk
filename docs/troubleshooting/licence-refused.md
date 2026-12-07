@@ -18,7 +18,7 @@ This page tells each license failure as a story. The stories are a key that is n
 ## Before you start
 
 - Dockingbird is installed. Check with `dockingbird --version`.
-- You know which license key this computer should use. It is in your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/) (free for non-commercial personal usage).
+- You know which license key this computer should use. Use the most recent license-key email or your saved copy.
 - `dockingbird license status` runs. It reads the license file on this computer and works offline.
 
 ## 1. The key is not taken
@@ -34,7 +34,7 @@ You run `dockingbird license activate` and paste the key. Two messages stop it b
 Check it, then: dockingbird license activate
 ```
 
-Copy the key again from your sign-up email or [account portal](https://dockingbird.zeus.fyi/account/) and run the command again.
+Copy the key from your latest license-key email and retry. If you lost the key, [replace it in your account](../guides/licensing.md#get-or-replace-your-license-key).
 
 ## 2. Seats are full
 
@@ -45,7 +45,7 @@ Every computer this license admits is linked, so this one can't join.
 Free one: dockingbird license activations --release ID
 ```
 
-Under those lines the command names each linked computer, the one seen longest ago first, with its id. Pick the computer you no longer use and free it (you can also release a linked computer from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi)).
+Under those lines the command names each linked computer, the one seen longest ago first, with its id. Pick the computer you no longer use and free it (you can also release a linked computer from [Dockingbird Account](https://dockingbird.zeus.fyi/account/)).
 
 ```bash
 dockingbird license activations --release ID

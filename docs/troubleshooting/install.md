@@ -57,7 +57,7 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`HELP_ADDED_COMMANDS`](../troubleshooting.md#help_added_commands) | You ran `dockingbird -h` in a home where configs you added with `dockingbird config add` provide commands. |
 | [`LICENSE_SHOWN`](../troubleshooting.md#license_shown) | You ran `dockingbird license status`. |
 | [`LICENSE_ACTIVATED`](../troubleshooting.md#license_activated) | You ran `dockingbird license activate` and pasted or piped your key: this computer is now linked to that license, and the line under it says how many computers are linked (with an older license program, how many seats are in use). |
-| [`LICENSE_TRIAL_STARTED`](../troubleshooting.md#license_trial_started) | You ran `dockingbird license trial`: this computer's trial started, and the line says until when. |
+| [`LICENSE_TRIAL_STARTED`](../troubleshooting.md#license_trial_started) | The legacy `dockingbird license trial` command reports its own end date here. |
 | [`LICENSE_RELEASED`](../troubleshooting.md#license_released) | You ran `dockingbird license deactivate`: this computer's seat is free for another computer, and its license is gone from it. |
 | [`LICENSE_ACTIVATIONS`](../troubleshooting.md#license_activations) | You ran `dockingbird license activations` with your key: one line for each computer linked to the license, with the day it was activated and the day it was last seen, and how to free one with `--release`. |
 | [`LICENSE_ACTIVATION_RELEASED`](../troubleshooting.md#license_activation_released) | You ran `dockingbird license activations --release` with an activation's id: that computer no longer uses a seat, and the list that follows is without it. |
@@ -71,13 +71,13 @@ Find a message id below to see when Dockingbird prints that message. Add `--verb
 | [`LICENSE_AUTHORITY_UNAVAILABLE`](../troubleshooting.md#license_authority_unavailable) | Dockingbird couldn't reach the license server, to download its license program or for a `dockingbird license` action. |
 | [`LICENSE_AUTHORITY_REFUSED`](../troubleshooting.md#license_authority_refused) | A `dockingbird license` action didn't work for a reason Dockingbird has no words of its own for, so the line shows what the license program said. |
 | [`LICENSE_SEATS_FULL`](../troubleshooting.md#license_seats_full) | You ran `dockingbird license activate`, and the license's seats already link every computer they admit: its seats times the computers each seat may link. |
-| [`LICENSE_KEY_INVALID`](../troubleshooting.md#license_key_invalid) | The key you pasted or piped isn't one the license authority knows, or isn't a key at all: `ZF-` then five groups of five letters or digits. |
-| [`LICENSE_TRIAL_USED`](../troubleshooting.md#license_trial_used) | You ran `dockingbird license trial`, and this computer has had its trial. |
-| [`LICENSE_TRIAL_ALREADY_LICENSED`](../troubleshooting.md#license_trial_already_licensed) | You ran `dockingbird license trial`, and this computer already has a verified non-trial license. |
+| [`LICENSE_KEY_INVALID`](../troubleshooting.md#license_key_invalid) | The key you pasted or piped isn't one the license authority knows, or has the wrong format. |
+| [`LICENSE_TRIAL_USED`](../troubleshooting.md#license_trial_used) | The legacy `dockingbird license trial` command found a previous trial on this computer. |
+| [`LICENSE_TRIAL_ALREADY_LICENSED`](../troubleshooting.md#license_trial_already_licensed) | The legacy `dockingbird license trial` command found an existing license on this computer. |
 | [`LICENSE_KEY_IN_ARGV`](../troubleshooting.md#license_key_in_argv) | You typed a license key on the command line, where other programs and your shell history can read it. |
 | [`LICENSE_SEAT_STILL_HELD`](../troubleshooting.md#license_seat_still_held) | You ran `dockingbird clean --all`, and the license server didn't answer, so this computer still uses a seat. |
 | [`LICENSE_UPDATE_NEEDS_LICENSE`](../troubleshooting.md#license_update_needs_license) | `dockingbird update` (or `--check`) on an install from the release index found no activation on this computer: the index serves new versions only to an activated computer, with the download token its activation came with. |
-| [`LICENSE_TERMS`](../troubleshooting.md#license_terms) | You activated this computer or started a trial: the line says where the terms you use Dockingbird under are. |
+| [`LICENSE_TERMS`](../troubleshooting.md#license_terms) | Dockingbird shows the link to its license terms after activation. |
 | [`LICENSE_OPTION_INVALID`](../troubleshooting.md#license_option_invalid) | You gave `dockingbird license` a `--label`, `--accept-terms` or `--release` value the license program doesn't take: a label is letters, digits, `-` and `.`, a terms version the same and `_`, an activation's id letters, digits, `-` and `_`. |
 | [`LICENSE_KEY_PROMPT`](../troubleshooting.md#license_key_prompt) | You ran `dockingbird license activate` or `activations` in a terminal: paste your license key; it isn't shown as you paste it. |
 | [`DOCS_NO_RESULTS`](../troubleshooting.md#docs_no_results) | You ran `dockingbird docs` or `dockingbird ask` and no section in the bundled documentation matched the words you gave. |

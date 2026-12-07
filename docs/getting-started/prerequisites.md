@@ -19,7 +19,7 @@ When all four checks pass, go on to [install](install.md).
 ## Before you start
 
 You need a terminal on the computer that will run Dockingbird, and a license key.
-Sign up with your email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) (or open your [account portal](https://dockingbird.zeus.fyi/account/)) to get your key — Dockingbird is free for non-commercial personal usage, with commercial and team seats available through Zeusfyi.
+For individual, non-commercial use, verify your email in [Dockingbird Account](https://dockingbird.zeus.fyi/account/) and choose **Email my license key**. The Personal license is free and has no expiration date. Commercial and team seats are available through Zeusfyi.
 
 ## Supported computers
 

@@ -38,7 +38,7 @@ See [the sync model](concepts/sync-model.md).
 
 ## Can my colleague use my key?
 No. A seat is one person, who may link up to three computers simultaneously, so a colleague needs a seat of their own.
-A fourth computer on a one-seat license is refused at activation (`LICENSE_SEATS_FULL` / `SEATS_FULL`) naming the 3 linked computers so you can release one with `dockingbird license activations --release ID` or from your account portal on [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi), and the key is never shown or printed.
+A fourth computer on a one-seat license is refused at activation (`LICENSE_SEATS_FULL` / `SEATS_FULL`) naming the 3 linked computers so you can release one with `dockingbird license activations --release ID` or from [Dockingbird Account](https://dockingbird.zeus.fyi/account/), and the CLI keeps your key hidden.
 See [what a seat is](guides/licensing.md#what-a-seat-is).
 
 ## Why is the first start slow, and how much disk does it take?
@@ -67,12 +67,12 @@ Then install Dockingbird on the new laptop and run `dockingbird license activate
 See [move your seat](../examples/move-your-seat/README.md).
 
 ## Is Dockingbird free for personal use, and how do I get a key?
-Yes. Dockingbird is free for personal, non-commercial use — there is no time-limited trial needed.
-Sign up with your email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) (and manage your key at [dockingbird.zeus.fyi/account/](https://dockingbird.zeus.fyi/account/)) to get your license key, then install and run `dockingbird license activate`.
+Yes. A Personal license is free indefinitely for individual, non-commercial use on up to three computers.
+Open [Dockingbird Account](https://dockingbird.zeus.fyi/account/), enter your email address, verify it with the eight-digit sign-in code, and choose **Email my license key**. Use the key in the second email to install and activate Dockingbird.
 See [install](getting-started/install.md).
 
 ## What happens when the computer is offline or the term ends?
-`dockingbird license status` reads a file on the computer and needs no network, and without a check-in the license keeps working for its lease.
+Personal licenses have no end date. Each linked computer checks in to refresh its offline lease. Run `dockingbird license status` offline to see when that lease ends.
 Licensing is enforced (`zeusfyi-license 0.1.6`): a revoked, suspended, or expired (past grace) license refuses new agent starts (`LICENSE_REFUSED`) and cannot download updates or the GUI, while `sync`, `stop`, `clean`, `status`, `results`, `read`, `inbox`, `serve`, `update`, `login`, `ui`, and running agents are never gated so you always keep access to your work.
 See [offline behavior](guides/licensing.md#offline-behavior-and-day-counts).
 

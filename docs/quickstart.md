@@ -49,11 +49,11 @@ You need all five of these. [Prerequisites](getting-started/prerequisites.md) gi
 - Docker Desktop, which includes the buildx plugin. Docker Engine on Linux needs the `docker-buildx-plugin` package.
 - [uv](https://docs.astral.sh/uv/). On a Mac, `brew install uv` installs it.
 - git at `/usr/bin/git`.
-- A license key after you sign up with email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) (free for non-commercial personal usage).
+- A Dockingbird license key. Personal, non-commercial use is free indefinitely. Verify your email in [Dockingbird Account](https://dockingbird.zeus.fyi/account/) and choose **Email my license key**.
 
 ## 1. Install and activate
 
-Copy your license key from your sign-up email (or your [account portal](https://dockingbird.zeus.fyi/account/)).
+Copy your license key from your license-key email or password manager.
 
 ### One-step install script (macOS & Linux)
 
@@ -113,7 +113,7 @@ Paste this `sh` script into your terminal (or save it and run `sh install-dockin
   }
   trap cleanup EXIT INT TERM
 
-  printf "Paste your Dockingbird license key (from https://dockingbird.zeus.fyi/account/) and press Enter: " >/dev/tty
+  printf "Paste your Dockingbird license key and press Enter: " >/dev/tty
   stty -echo </dev/tty
   IFS= read -r KEY </dev/tty
   stty echo </dev/tty
@@ -148,7 +148,7 @@ If you ran the script above, open a new terminal and jump straight to [step 3](#
 
 ### Manual install (step by step)
 
-On a Mac, copy the key from your sign-up email (or your [account portal](https://dockingbird.zeus.fyi/account/)), then run:
+On a Mac, copy the key from your license-key email or password manager, then run:
 
 ```bash
 UV_INDEX_ZEUSFYI_USERNAME=license UV_INDEX_ZEUSFYI_PASSWORD="$(pbpaste)" uv tool install dockingbird --index zeusfyi=https://license.zeus.fyi/simple/
@@ -174,7 +174,7 @@ dockingbird license activate
 
 Dockingbird asks for the key and does not show it. `pbpaste | dockingbird license activate` also works.
 A key typed on the command line is refused with exit 2.
-Need a key? Sign up with your email at [dockingbird.zeus.fyi](https://dockingbird.zeus.fyi) — Dockingbird is free for non-commercial personal usage.
+Need a key? [Get or replace your license key](guides/licensing.md#get-or-replace-your-license-key).
 
 One seat is one person, who may link up to three computers.
 [Activate](getting-started/activate.md) explains seats and the refusals.
