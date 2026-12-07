@@ -45,6 +45,7 @@ def build() -> Path:
         "-undefined",
         "dynamic_lookup",
         str(SRC),
+        "-lcompression",
         "-o",
         str(tmp),
     ]
