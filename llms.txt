@@ -103,7 +103,9 @@ These are the customer docs, one line per page in reading order. Search them fro
 
 ## Templates
 
-- [Rules for the agents in this repository](templates/AGENTS.md): A template AGENTS.md for your own repository, which every agent Dockingbird runs there reads after Dockingbird's own rules.
+- [Rules for the agents in this repository](templates/general/AGENTS.md): A template AGENTS.md for your own repository, which every agent Dockingbird runs there reads after Dockingbird's own rules.
+- [Anti-sabotage swarm](templates/anti-sabotage/README.md): A template with a builder, a verifier, held-out checks and an AGENTS.md, for a swarm whose agents must not pass their checks without doing the work.
+- [Rules that keep results honest](templates/anti-sabotage/AGENTS.md): A template AGENTS.md that tells every agent in a repository what counts as done, whose the tests are, how to report a result and when to stop, for the anti-sabotage swarm or on its own.
 
 ## Troubleshooting
 

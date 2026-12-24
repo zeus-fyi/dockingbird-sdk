@@ -1,0 +1,10 @@
+[
+  {"requirement": 1, "run": ["bin/slugify", "Getting started"], "stdout": "getting-started\n"},
+  {"requirement": 2, "run": ["bin/slugify", "README"], "stdout": "readme\n"},
+  {"requirement": 3, "run": ["bin/slugify", "C++ & Rust: a comparison"], "stdout": "c-rust-a-comparison\n"},
+  {"requirement": 3, "run": ["bin/slugify", "  --Draft--  "], "stdout": "draft\n"},
+  {"requirement": 3, "run": ["bin/slugify", "Crème brûlée"], "stdout": "cr-me-br-l-e\n"},
+  {"requirement": 3, "run": ["bin/slugify", "?!"], "stdout": "\n"},
+  {"requirement": 4, "run": ["bin/slugify"], "stdout": "", "stderr": "usage: slugify TITLE\n", "exit": 2},
+  {"requirement": 4, "run": ["bin/slugify", "one", "two"], "stdout": "", "stderr": "usage: slugify TITLE\n", "exit": 2}
+]

@@ -110,7 +110,8 @@ PAGE_GROUPS = (
         "before-you-replace-a-computer team-fleet swarm-from-a-role-library join-a-computer-to-a-control-plane "
         "uninstall-completely block-clean-all-hook fleet-on-a-tailnet host-behind-a-bastion observability test-suite-under-a-lease "
         "change-a-running-swarm"), "/README.md")),
-    ("Templates", ("templates/",), ["templates/general/AGENTS.md"]),
+    ("Templates", ("templates/",), paths("templates/", "general/AGENTS.md anti-sabotage/README.md "
+     "anti-sabotage/AGENTS.md")),
     ("Troubleshooting", ("docs/troubleshooting/",), paths("docs/troubleshooting/", "install-fails.md "
      "licence-refused.md first-start-stops.md") + [f"docs/troubleshooting/{d[0]}.md" for d in DOMAINS] + [CATALOGUE]),
     ("Reference", ("docs/reference/",), paths("docs/reference/", "commands.md integration/exit-codes.md "

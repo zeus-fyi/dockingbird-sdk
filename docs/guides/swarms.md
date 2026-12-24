@@ -285,7 +285,7 @@ Queued the prune of {id} as job {job_id}.
 
 ## One branch per task
 
-Give a role `branch = "t1"` and its agents work on `<source branch>-t1` in a clone of their own, while roles without the key stay on the source branch. The fleet pushes the task branch to `origin` when it is not there, then clones it. A reviewer or tester serves one branch, so a `reviews` or `tests` that names a role on another branch is refused at submit as `branch-mismatch`. [The swarm definition reference](../reference/files/swarm-definition.md#task-branches) has the rules. The shipped example is `.agents/skills/dockingbird-swarm/library/task-branches/`.
+Give a role `branch = "t1"` and its agents work on `<source branch>-t1` in a clone of their own, while roles without the key stay on the source branch. The fleet pushes the task branch to `origin` when it is not there, then clones it. A reviewer or tester serves one branch, so a `reviews` or `tests` that names a role on another branch is refused at submit as `branch-mismatch`. [The swarm definition reference](../reference/files/swarm-definition.md#task-branches) has the rules. The shipped example is `.agents/skills/dockingbird-swarm/library/task-branches/`. [The anti-sabotage template](../../templates/anti-sabotage/README.md) gives each task a builder and a verifier on a branch of their own.
 
 ## Spread a swarm over hosts
 

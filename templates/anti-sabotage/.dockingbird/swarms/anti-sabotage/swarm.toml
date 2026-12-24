@@ -1,0 +1,70 @@
+# A swarm in which no agent decides whether its own work passes. Each task has a
+# builder and a verifier on a branch of their own. The verifier runs checks that
+# the builder has not seen, and you merge from the lines it sends.
+#
+# Copy it to .dockingbird/swarms/anti-sabotage/swarm.toml in your repo, with the
+# roles .dockingbird/roles/builder.toml and .dockingbird/roles/verifier.toml and
+# their texts. Write your repository below and your tasks in tasks/, commit and
+# push, then run from the repository's top:
+#   dockingbird fleet submit anti-sabotage --key KEY \
+#     --set base="$(git rev-parse HEAD)"
+# The swarm definition reference, docs/reference/files/swarm-definition.md, has
+# every key. The project's slug comes from .dockingbird/project.toml.
+
+schema = 1
+priority = "P2"
+
+# Where the work starts. No agent works on this branch: every role below names a
+# task branch.
+[source]
+repository = "example-org/example-app"
+branch = "main"
+
+# base: the full id of the commit the work starts from. The verifier reads the
+# task file and compares the change at this commit, so a builder cannot edit
+# what it is judged by. It has no default: a submit without it is refused, and
+# so is fleet describe, which takes no values.
+[params]
+base = { type = "text", max_chars = 64 }
+
+# Task 1, tasks/1.md. Its branch is main-KEY-1, with the submit's --key in it. A
+# submit with a new key makes new branches, which hold nothing of the last try.
+[[role]]
+name = "build-1"
+use = "builder"
+count = 1
+branch = "{{swarm}}-1"
+# It may message its verifier and its parent. No builder reaches another.
+send_to = ["verify-1"]
+env = { TASK = "1", BASE_COMMIT = "{{base}}" }
+
+[[role]]
+name = "verify-1"
+use = "verifier"
+count = 1
+branch = "{{swarm}}-1"
+# The ledger takes an approval from a role that reviews and a test result from a
+# role that tests, so no line of a builder's can enter it.
+reviews = ["build-1"]
+tests = ["build-1"]
+send_to = ["build-1"]
+env = { TASK = "1", BASE_COMMIT = "{{base}}" }
+
+# Task 2, tasks/2.md. Copy a pair for each further task and change its number.
+[[role]]
+name = "build-2"
+use = "builder"
+count = 1
+branch = "{{swarm}}-2"
+send_to = ["verify-2"]
+env = { TASK = "2", BASE_COMMIT = "{{base}}" }
+
+[[role]]
+name = "verify-2"
+use = "verifier"
+count = 1
+branch = "{{swarm}}-2"
+reviews = ["build-2"]
+tests = ["build-2"]
+send_to = ["build-2"]
+env = { TASK = "2", BASE_COMMIT = "{{base}}" }
