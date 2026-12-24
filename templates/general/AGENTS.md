@@ -9,7 +9,7 @@ commands:
   - dockingbird start --agent-md
 ---
 
-> Part of the Dockingbird customer docs. The index for agents is [llms.txt](../llms.txt).
+> Part of the Dockingbird customer docs. The index for agents is [llms.txt](../../llms.txt).
 
 # Rules for the agents in this repository
 

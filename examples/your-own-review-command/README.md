@@ -12,7 +12,7 @@ commands:
 
 > Part of the Dockingbird customer docs. The index for agents is [llms.txt](../../llms.txt).
 
-Goal: add a `dockingbird review "task"` command that starts a Claude agent on the bus, hands it your review skill and role text, and returns a list of fixes. You write one config, run it in one repo, then register it for every repo. The guide behind it is [your-own-commands.md](../../docs/guides/your-own-commands.md), and every key is in [the app config reference](../../docs/reference/files/app-config.md). The file below grows from the template in [templates/.dockingbird/app.toml](../../templates/.dockingbird/app.toml), plus its `context` key.
+Goal: add a `dockingbird review "task"` command that starts a Claude agent on the bus, hands it your review skill and role text, and returns a list of fixes. You write one config, run it in one repo, then register it for every repo. The guide behind it is [your-own-commands.md](../../docs/guides/your-own-commands.md), and every key is in [the app config reference](../../docs/reference/files/app-config.md). The file below grows from the template in [templates/general/.dockingbird/app.toml](../../templates/general/.dockingbird/app.toml), plus its `context` key.
 
 ## Before you start
 

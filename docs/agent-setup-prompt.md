@@ -39,7 +39,7 @@ case), show the owner its "Next step:", and report it.
 
 2. Read first
 Read these files of this repository: llms.txt, docs/quickstart.md, docs/getting-started/prerequisites.md and
-templates/AGENTS.md. Once the owner names the topology in step 4, read its page too:
+templates/general/AGENTS.md. Once the owner names the topology in step 4, read its page too:
   one Mac              examples/one-mac/README.md
   two Macs over ssh    examples/two-macs-ssh/README.md
   a cloud VM           examples/cloud-vm-gcloud/README.md

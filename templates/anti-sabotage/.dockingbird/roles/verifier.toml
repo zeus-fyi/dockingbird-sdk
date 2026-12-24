@@ -1,0 +1,25 @@
+# The role that decides whether a commit passes. Copy it to
+# .dockingbird/roles/verifier.toml in your repo with its two texts,
+# verifier/brief.md and verifier/rules.md. A swarm's [[role]] takes it with
+# use = "verifier". The role and connection files reference,
+# docs/reference/files/roles-and-connections.md, has every key.
+
+# Name another tool here, such as codex, and a model of another vendor checks
+# the builder's work.
+harness = "claude"
+# model and effort: left out here. The project file's [roles.verifier] gives
+# them, else its [roles.reviewer], else your organisation's store.
+brief = "verifier/brief.md"
+instructions = "verifier/rules.md"
+# The folder of checks that no builder sees, read-only for the agent at
+# /dockingbird/folders/held-out. Record it once in each home the swarm may run
+# in: dockingbird connect held-out --folder PATH
+connections = ["held-out"]
+workspace = "repo"
+# Messages and files. The set has no tool that publishes a commit, so the agent
+# that judges the work cannot change it.
+tools = "bus"
+# Each request to check a commit starts a new conversation.
+context = "fresh"
+egress = "allowlist"
+allow = ["registries"]

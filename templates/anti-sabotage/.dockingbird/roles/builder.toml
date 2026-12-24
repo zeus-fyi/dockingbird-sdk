@@ -1,0 +1,18 @@
+# The role that writes the code. Copy it to .dockingbird/roles/builder.toml in
+# your repo with its two texts, builder/brief.md and builder/rules.md. A swarm's
+# [[role]] takes it with use = "builder". The role and connection files
+# reference, docs/reference/files/roles-and-connections.md, has every key.
+
+harness = "claude"
+# model and effort: left out here. The project file's [roles.builder] gives
+# them, else its [roles.implementer], else your organisation's store.
+brief = "builder/brief.md"
+instructions = "builder/rules.md"
+workspace = "repo"
+# Messages, files, claims and commits.
+tools = "full"
+# The model's own hosts and the package registries. github is left out: with it
+# a builder could read a finished answer from a public repository.
+egress = "allowlist"
+allow = ["registries"]
+# connections: none. Only the verifier is given the held-out checks.

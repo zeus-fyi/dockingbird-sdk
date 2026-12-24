@@ -184,7 +184,7 @@ connections = ["github-issues"]
 | Page | What it holds |
 |---|---|
 | [your-own-commands.md](../../guides/your-own-commands.md) | the guide to adding a command, step by step |
-| [templates/.dockingbird/app.toml](../../../templates/.dockingbird/app.toml) | a template with a comment on every key |
+| [templates/general/.dockingbird/app.toml](../../../templates/general/.dockingbird/app.toml) | a template with a comment on every key |
 | [commands.md](../commands.md) | `config add`, `config list`, `config remove` and `start --command` |
 | [limits.md](../limits.md) | the session and turn bounds in one table |
 | [roles-and-connections.md](roles-and-connections.md) | the files a swarm's roles and a service connection use |

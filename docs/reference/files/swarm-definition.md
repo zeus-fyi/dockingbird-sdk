@@ -25,7 +25,7 @@ A swarm definition is a TOML file, `swarm.toml`, at `schema = 1`. Keep it at `.d
 | `[placement]` `home.<host>` | string | a home that fixes nothing: one with a checkout of the repository first, then the fewest running agents, then by path | the host's home, by the name its worker publishes or by its folder path |
 | `[placement]` `spread` | `true` or `false` | `false` | `true` lets the fleet place the swarm's roles on more than one host; `fleet where ID` names where each agent runs |
 | `[params]` | table of parameters | none | declared parameters, at most 32, each written `{{name}}` in values and in role texts; [Parameters](#parameters) has their keys |
-| `[[attachments]]` | tables with `path` and `name` | none | files attached to the swarm, sent as they are, with no placeholder expanded |
+| `[attachments]` | table, each key a path inside the definition's folder and its value a name, such as `"plan.md" = "plan"` | none | files attached to the swarm, at most 16 and no two with the same name, sent as they are, with no placeholder expanded |
 
 ## Parameters
 

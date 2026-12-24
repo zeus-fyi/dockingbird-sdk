@@ -1,0 +1,10 @@
+[
+  {"requirement": 1, "run": ["bin/seconds", "20s"], "stdout": "20\n"},
+  {"requirement": 2, "run": ["bin/seconds", "2d3h4m5s"], "stdout": "183845\n"},
+  {"requirement": 2, "run": ["bin/seconds", "1d1s"], "stdout": "86401\n"},
+  {"requirement": 3, "run": ["bin/seconds", "36h"], "stdout": "129600\n"},
+  {"requirement": 4, "run": ["bin/seconds", "30m1h"], "stdout": "", "stderr": "usage: seconds DURATION\n", "exit": 2},
+  {"requirement": 4, "run": ["bin/seconds", "5m5m"], "stdout": "", "stderr": "usage: seconds DURATION\n", "exit": 2},
+  {"requirement": 4, "run": ["bin/seconds", "1.5h"], "stdout": "", "stderr": "usage: seconds DURATION\n", "exit": 2},
+  {"requirement": 4, "run": ["bin/seconds"], "stdout": "", "stderr": "usage: seconds DURATION\n", "exit": 2}
+]

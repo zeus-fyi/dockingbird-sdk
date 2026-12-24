@@ -20,8 +20,9 @@ key = "example-1"
 # The queue priority: P0, P1, P2 or P3. Required.
 priority = "P2"
 
-# [[attachments]]: a file the swarm carries, a table with path and name.
-# Left out here.
+# [attachments]: the files the swarm carries, a table with a line for each: its
+# path inside this folder and its name, such as "plan.md" = "plan". Left out
+# here.
 
 # The repository and branch the agents work on. Required unless every role has
 # workspace = "scratch".
