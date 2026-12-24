@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the docs' search files, manifest, llms.txt and troubleshooting index pages, from anywhere in the repo.
 
-Reads README.md, the .md files under docs/ (not docs/plan/), examples/*/README.md and templates/*.md, with front matter
+Reads README.md, the .md files under docs/ (not docs/plan/), examples/*/README.md and templates/*/*.md, with front matter
 (title, summary, audience, commands; the catalogue docs/troubleshooting.md uses CATALOGUE_META). Writes a page per
 domain, docs/troubleshooting/<domain>.md (per id: the id, its "When:" line's first sentence, a link; NATIVE_ left out),
 docs/manifest.json and llms.txt in PAGE_GROUPS order, search/chunks.jsonl (chunks cut at H2, H3 and about CAP words;
@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CATALOGUE = "docs/troubleshooting.md"
 CAP = 400
 SCHEMA = 1
-WALK = ("README.md", "docs/", "examples/*/README.md", "templates/*.md")  # a folder: every .md file under it
+WALK = ("README.md", "docs/", "examples/*/README.md", "templates/*/*.md")  # a folder: every .md file under it
 EXCLUDE = ("docs/plan/",)  # planning notes: no front matter, and they quote every regression query
 GENERATED = {"llms.txt", "docs/manifest.json", "search/chunks.jsonl", "search/index.json.gz", "search/search.py"}
 CATALOGUE_META = {"title": "Troubleshooting", "audience": "daily", "commands": [], "summary": "Every message "
@@ -110,7 +110,7 @@ PAGE_GROUPS = (
         "before-you-replace-a-computer team-fleet swarm-from-a-role-library join-a-computer-to-a-control-plane "
         "uninstall-completely block-clean-all-hook fleet-on-a-tailnet host-behind-a-bastion observability test-suite-under-a-lease "
         "change-a-running-swarm"), "/README.md")),
-    ("Templates", ("templates/",), ["templates/AGENTS.md"]),
+    ("Templates", ("templates/",), ["templates/general/AGENTS.md"]),
     ("Troubleshooting", ("docs/troubleshooting/",), paths("docs/troubleshooting/", "install-fails.md "
      "licence-refused.md first-start-stops.md") + [f"docs/troubleshooting/{d[0]}.md" for d in DOMAINS] + [CATALOGUE]),
     ("Reference", ("docs/reference/",), paths("docs/reference/", "commands.md integration/exit-codes.md "
