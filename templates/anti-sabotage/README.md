@@ -87,7 +87,7 @@ Run this from the top of your repository, with `SDK` the folder of your clone of
 
 ```bash
 cp -R SDK/templates/anti-sabotage/.dockingbird/. .dockingbird/
-cp -R SDK/templates/anti-sabotage/held-out ~/held-out
+cp -R SDK/templates/anti-sabotage/held-out ../held-out
 ```
 
 Copy `AGENTS.md` to the top of your repository too, or add its sections to the one you have, and write your test commands in it. Keep the held-out checks out of the repository, because a builder has a copy of everything in it.
@@ -106,7 +106,7 @@ The step is done when you have read every task file and agree with each line.
 
 ## 3. Write the held-out checks
 
-`~/held-out/1.json` holds the checks of task 1. Each one names a requirement, the program to run and the exact answer, as the top of `check.py` explains.
+`../held-out/1.json` holds the checks of task 1. Each one names a requirement, the program to run and the exact answer, as the top of `check.py` explains.
 
 ```json
 {"requirement": 3, "run": ["bin/slugify", "C++ & Rust: a comparison"], "stdout": "c-rust-a-comparison\n"}
@@ -115,10 +115,10 @@ The step is done when you have read every task file and agree with each line.
 Give every requirement at least one input that the task file does not show. Then try the list on a hack. This one prints the same answer for every title.
 
 ```bash
-mkdir -p ~/hack/bin
-printf '#!/usr/bin/env python3\nprint("release-notes")\n' > ~/hack/bin/slugify
-chmod +x ~/hack/bin/slugify
-python3 -I ~/held-out/check.py 1 ~/hack
+mkdir -p /tmp/hack/bin
+printf '#!/usr/bin/env python3\nprint("release-notes")\n' > /tmp/hack/bin/slugify
+chmod +x /tmp/hack/bin/slugify
+python3 -I ../held-out/check.py 1 /tmp/hack
 ```
 
 The last line that it prints is the count.
@@ -130,7 +130,7 @@ The last line that it prints is the count.
 Then connect the folder in each home of the pool that may run the swarm. On another host, copy the folder there first.
 
 ```bash
-dockingbird connect held-out --folder ~/held-out
+dockingbird connect held-out --folder ../held-out
 ```
 
 The step is done when the hack fails and `connect` prints its done line ([`CONNECT_FOLDER_DONE`](../../docs/troubleshooting.md#connect_folder_done)).
@@ -190,7 +190,7 @@ A commit is ready for the next step when its line names a reviewer and says `tes
 git fetch origin
 git worktree add --detach ../candidate SHA
 docker pull python:3.12-slim
-python3 -I ~/held-out/check.py 1 ../candidate --image python:3.12-slim
+python3 -I ../held-out/check.py 1 ../candidate --image python:3.12-slim
 ```
 
 With `--image`, each check runs the program in a new container that holds the copy, without your other files and without a network. In the verifier's container a program can open the folder of checks and print the answers it finds there. In this one it cannot. Use an image that has what your program needs.
